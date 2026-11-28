@@ -25,6 +25,16 @@ import '../../widgets/vp_list.dart';
 /// The Me avatar's fill on dark (AppMeDark artboard; follow-up 48).
 const meAvatarDark = Color(0xFF3D3834);
 
+/// The app's About line, after the reseller's name ("Demo Telco, powered by
+/// the VoicePlatform app"). Decision 272 (75-f): the one place in the app a
+/// reseller's user sees the platform's name, because the store listing has
+/// it. Word for word the platform's `POWERED_BY_LINE` in
+/// `packages/shared/src/app-listing.ts`; change both together, with a decision.
+const poweredByLine = 'powered by the VoicePlatform app';
+
+/// The About line as shown: the reseller's name first, then [poweredByLine].
+String aboutLine(String resellerName) => '$resellerName, $poweredByLine';
+
 /// "Send call logs to support": WS3's `CallDiagnostics.sendCallLogs()` with
 /// the last call's scrubbed, gzipped log, uploaded to `POST
 /// /diagnostics/call-logs` (`application/gzip`, with the bearer and
@@ -215,6 +225,14 @@ class MeScreen extends ConsumerWidget {
                 children: [
                   _SignOutButton(onPressed: () => _signOut(context, ref)),
                   const SizedBox(height: 4),
+                  // The About line (decision 272), under the reseller's name;
+                  // left out until `GET /me` has named the reseller.
+                  if (me != null)
+                    Text(
+                      aboutLine(me.support.name),
+                      textAlign: TextAlign.center,
+                      style: vpMuted(context, size: 12, line: 18),
+                    ),
                   Wrap(
                     alignment: WrapAlignment.center,
                     crossAxisAlignment: WrapCrossAlignment.center,

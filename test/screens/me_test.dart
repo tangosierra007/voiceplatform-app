@@ -21,7 +21,8 @@ import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/platform/device_keys.dart';
-import 'package:voiceplatform_app/screens/me/me_screen.dart' show meAvatarDark;
+import 'package:voiceplatform_app/screens/me/me_screen.dart'
+    show meAvatarDark, poweredByLine;
 import 'package:voiceplatform_app/screens/signin/sign_in_screen.dart';
 import 'package:voiceplatform_app/screens/signin/signed_out_screen.dart';
 import 'package:voiceplatform_app/shell/vp_tab_bar.dart';
@@ -114,6 +115,29 @@ void main() {
     );
     expect(find.bySemanticsLabel('Open source licences'), findsOneWidget);
     expect(find.bySemanticsLabel('Sign out'), findsOneWidget);
+  });
+
+  testWidgets('the About line, once, under the reseller (decision 272)', (
+    tester,
+  ) async {
+    // Word for word the platform's POWERED_BY_LINE (app-listing.ts).
+    expect(poweredByLine, 'powered by the VoicePlatform app');
+    usePhone(tester);
+    await tester.pumpWidget(
+      await appUnderTest(clock: () => _now, appVersion: '1.0.3'),
+    );
+    await _settle(tester);
+    await openMe(tester);
+    await tester.scrollUntilVisible(
+      find.text('Demo Telco, powered by the VoicePlatform app'),
+      200,
+      scrollable: _vertical,
+    );
+    expect(
+      find.text('Demo Telco, powered by the VoicePlatform app'),
+      findsOneWidget,
+    );
+    expect(find.textContaining(poweredByLine), findsOneWidget);
   });
 
   testWidgets('holding the call logs row reports the test error', (
