@@ -87,6 +87,17 @@ class PhoneAccessNotifier extends Notifier<PhoneAccess> {
     state = ok ? PhoneAccess.granted : PhoneAccess.refused;
     if (ok) ref.invalidate(phoneContactsProvider);
   }
+
+  /// Back in the foreground (B988): Contacts allowed in Settings while away
+  /// shows the list straight away. Only a refusal is rechecked, and never
+  /// with a dialog; still refused keeps "aren't shown".
+  Future<void> recheck() async {
+    if (state != PhoneAccess.refused) return;
+    final granted = await ref.read(phoneContactsSourceProvider).isGranted();
+    if (!ref.mounted || !granted || state != PhoneAccess.refused) return;
+    state = PhoneAccess.granted;
+    ref.invalidate(phoneContactsProvider);
+  }
 }
 
 /// AppContacts: Colleagues (live presence), Teams, and the phone's own
@@ -103,6 +114,7 @@ class ContactsScreen extends ConsumerStatefulWidget {
 
 class _ContactsScreenState extends ConsumerState<ContactsScreen> {
   final _query = TextEditingController();
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
@@ -112,10 +124,18 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
         (_) => ref.read(phoneAccessProvider.notifier).onTabOpened(),
       );
     }
+    // Back from Settings with Contacts allowed: the list shows (B988).
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (!mounted) return;
+        unawaited(ref.read(phoneAccessProvider.notifier).recheck());
+      },
+    );
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _query.dispose();
     _list?.dispose();
     super.dispose();
