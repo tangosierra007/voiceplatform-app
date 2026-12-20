@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../auth/auth.dart';
 import '../../nav/routes.dart';
+import '../../net/api.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
@@ -157,6 +158,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         textAlign: TextAlign.center,
                         style: vpMuted(context, size: 12, line: 18),
                       ),
+                      const SizedBox(height: 4),
+                      const _VersionLine(),
                       // The artboard's <p> keeps its default 12 px bottom margin.
                       const SizedBox(height: 12),
                     ],
@@ -166,6 +169,41 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The app's version at the foot of the page (TJ, 20 Dec), so whoever signs
+/// in can tell which build they have: "Version 1.0.7 (463)". The version name
+/// and the build number come from package info at start-up (main() puts them
+/// in [ApiConfig]), the same source as Me's version line. Small and faded but
+/// AA for small text: grey-500 on the light canvas 5.2:1, grey-400 on the
+/// dark canvas 6.6:1. Plain text, not tappable; read as "App version ...".
+class _VersionLine extends ConsumerWidget {
+  const _VersionLine();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.vp;
+    final config = ref.watch(apiConfigProvider);
+    final version = config.appVersion;
+    final build = config.appBuild;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: build.isEmpty
+          ? 'App version $version'
+          : 'App version $version, build $build',
+      child: Text(
+        build.isEmpty ? 'Version $version' : 'Version $version ($build)',
+        textAlign: TextAlign.center,
+        style: vpMuted(
+          context,
+          size: 12,
+          line: 18,
+        ).copyWith(color: dark ? c.grey400 : c.grey500),
       ),
     );
   }
