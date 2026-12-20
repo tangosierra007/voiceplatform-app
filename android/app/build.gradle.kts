@@ -149,7 +149,8 @@ abstract class VpNoTestCaCheck : DefaultTask() {
 
 android {
     namespace = "au.com.voiceplatform.app"
-    compileSdk = 36
+    // 37: permission_handler 13 (permission_handler_android 14) compiles against it.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
