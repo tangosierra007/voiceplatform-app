@@ -29,7 +29,11 @@ env:
   FLUTTER_VERSION: "3.47.8"
   JAVA_VERSION: "17"
   # Must match android/app (compileSdk) and Flutter's flutter.ndkVersion.
-  ANDROID_PLATFORM: "platforms;android-36"
+  # compileSdk 37 is SDK platform 37.0 (permission_handler 13).
+  ANDROID_PLATFORM: "platforms;android-37.0"
+  # Plugins that compile with flutter.compileSdkVersion (36 on Flutter 3.47)
+  # and packages/vp_linphone (compileSdk 36).
+  ANDROID_PLATFORM_PLUGINS: "platforms;android-36"
   ANDROID_BUILD_TOOLS: "build-tools;36.0.0"
   ANDROID_NDK: "ndk;28.2.13676358"
   APP_ID: au.com.voiceplatform.app
@@ -105,7 +109,7 @@ jobs:
       - name: Install Android SDK components
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" "$ANDROID_NDK" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$ANDROID_PLATFORM" "$ANDROID_PLATFORM_PLUGINS" "$ANDROID_BUILD_TOOLS" "$ANDROID_NDK" > /dev/null
       - run: flutter pub get
       - name: Debug APK
         run: flutter build apk --debug --build-number=${{ github.run_number }}
@@ -238,7 +242,7 @@ jobs:
         if: steps.secrets.outputs.configured == 'true'
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" "$ANDROID_NDK" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$ANDROID_PLATFORM" "$ANDROID_PLATFORM_PLUGINS" "$ANDROID_BUILD_TOOLS" "$ANDROID_NDK" > /dev/null
       - name: Write the upload keystore
         if: steps.secrets.outputs.configured == 'true'
         env:
