@@ -3,7 +3,7 @@ description: "VoicePlatform phone and desktop app"
 publish_to: 'none'
 
 # versionName+versionCode on Android. Sent as `X-VP-App: android/<version>`.
-version: 1.0.7+8
+version: 1.0.8+9
 
 environment:
   sdk: ^3.13.7
