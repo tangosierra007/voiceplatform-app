@@ -1,0 +1,91 @@
+package au.com.voiceplatform.vp_linphone
+
+/**
+ * B989: a call that rang while another app or the lock screen was in front,
+ * and was then opened from its notification (Answer, a tap on it, or the
+ * full-screen intent), hands the phone back there when the last call ends,
+ * as the phone's own dialler does. Without it the app's tabs (the Keypad)
+ * stayed in front after the hang-up.
+ *
+ * "In front" means the app's activity is started, or it stopped because the
+ * screen went off: it is then still the top app under the lock screen, and
+ * the user goes back to it after unlocking, as before. Calls the user opened
+ * with the app already in front, or reached through the app itself (the
+ * launcher, Recents), keep today's behaviour.
+ *
+ * Decided when the call first rings: once the notification is tapped, the
+ * app's activity starts under [CallActionActivity] and can't tell any more
+ * what was in front before. A process started by a push has no activity, so
+ * a call ringing then rang outside the app.
+ */
+class AppFront {
+    private var started = false
+    private var underLock = false
+    private val rang = HashSet<String>()
+    private val rangOutside = HashSet<String>()
+    private var handBack = false
+
+    /** The app's activity started (it shows). */
+    @Synchronized
+    fun activityStarted() {
+        started = true
+        underLock = false
+    }
+
+    /** The app's activity stopped; [screenOn] false when the screen went off (it's the top app under the lock screen). */
+    @Synchronized
+    fun activityStopped(screenOn: Boolean) {
+        started = false
+        underLock = !screenOn
+    }
+
+    /** The app's activity is gone (destroyed, or the plugin let go of it). */
+    @Synchronized
+    fun activityGone() {
+        started = false
+        underLock = false
+    }
+
+    val inFront: Boolean
+        @Synchronized get() = started || underLock
+
+    /**
+     * [callId]'s incoming notification is shown. It is shown again when the
+     * ringer is silenced or another call ends: only the first show counts.
+     * The first ring with no other call ringing or up starts afresh, so a
+     * hand-back the app never asked for (the call ended away from its
+     * screen) can't move a later call's app.
+     */
+    @Synchronized
+    fun ringing(callId: String, othersLive: Boolean) {
+        if (callId in rang) return
+        if (!othersLive) {
+            rang.clear()
+            rangOutside.clear()
+            handBack = false
+        }
+        rang.add(callId)
+        if (!inFront) rangOutside.add(callId)
+    }
+
+    /** The notification opened the app for [callId] (its token checked). */
+    @Synchronized
+    fun openedFromNotification(callId: String) {
+        if (callId in rangOutside) handBack = true
+    }
+
+    /** At the last call's end: true once if the app should go to the back. */
+    @Synchronized
+    fun takeHandBack(): Boolean {
+        val h = handBack
+        handBack = false
+        rang.clear()
+        rangOutside.clear()
+        return h
+    }
+
+    companion object {
+        /** The process's one, fed by [VpLinphonePlugin], [IncomingCallNotifier] and [CallActionActivity]. */
+        val app = AppFront()
+    }
+}

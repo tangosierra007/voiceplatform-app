@@ -928,6 +928,9 @@ object LinphoneEngine {
     /** A tracked call's state, or null if it isn't tracked (main thread). */
     fun callState(callId: String): CallStateMsg? = calls[callId]?.state
 
+    /** Another call is ringing, being dialled or up (not ended). */
+    fun hasOtherLiveCall(callId: String): Boolean = calls.values.any { it.id != callId && it.state != CallStateMsg.ENDED }
+
     /** Another call is connected, held or being transferred: [callId] would be a waiting call. */
     fun hasOtherCallUp(callId: String): Boolean = calls.values.any {
         it.id != callId && (it.state == CallStateMsg.CONNECTED || it.state == CallStateMsg.HELD_BY_ME ||
