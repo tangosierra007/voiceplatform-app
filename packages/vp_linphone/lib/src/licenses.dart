@@ -20,7 +20,7 @@ const String _notObtained =
 
 /// Kept in step with NOTICE and the licenses/ folder (test/licenses_test.dart).
 const List<BundledLicence> bundledLicences = [
-  // Belledonne Communications, from linphone-sdk 5.5.39 (exact).
+  // Belledonne Communications, from linphone-sdk 5.5.49 (exact).
   BundledLicence('liblinphone', ['LICENSE.liblinphone']),
   BundledLicence('mediastreamer2', ['LICENSE.mediastreamer2']),
   BundledLicence('oRTP', ['LICENSE.ortp']),

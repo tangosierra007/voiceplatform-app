@@ -26,12 +26,12 @@ on:
 permissions: {}
 
 env:
-  FLUTTER_VERSION: "3.50.3"
+  FLUTTER_VERSION: "3.47.8"
   JAVA_VERSION: "17"
   # Must match android/app (compileSdk) and Flutter's flutter.ndkVersion.
   # compileSdk 37 is SDK platform 37.0 (permission_handler 13).
   ANDROID_PLATFORM: "platforms;android-37.0"
-  # Plugins that compile with flutter.compileSdkVersion (36 on Flutter 3.50)
+  # Plugins that compile with flutter.compileSdkVersion (36 on Flutter 3.47)
   # and packages/vp_linphone (compileSdk 36).
   ANDROID_PLATFORM_PLUGINS: "platforms;android-36"
   ANDROID_BUILD_TOOLS: "build-tools;36.0.0"
