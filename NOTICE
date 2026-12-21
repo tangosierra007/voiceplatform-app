@@ -249,16 +249,16 @@ e7db6ca603fd4862010383ff17ffd6cc4ffac1c0; each folder holds its OFL.txt):
 Dart and Flutter packages in the app (pub.dev):
 
 - dio 5.11, MIT (Wen Du)
-- flutter_riverpod 3.4 and riverpod 3.4, MIT (Remi Rousselet)
+- flutter_riverpod 3.5 and riverpod 3.5, MIT (Remi Rousselet)
 - flutter_svg 2.3, MIT (Dan Field); with vector_graphics, BSD-3-Clause (The
   Flutter Authors)
-- go_router 18.1, BSD-3-Clause (The Flutter Authors)
+- go_router 18.2, BSD-3-Clause (The Flutter Authors)
 - json_annotation 4.12, BSD-3-Clause (the Dart project authors)
 - package_info_plus 10.2, BSD-3-Clause (The Chromium Authors)
 - retrofit 4.10, MIT (Trevor Wang)
-- sentry 10.2, BSD-3-Clause (the package's LICENSE names The Chromium Authors)
-- sentry_flutter 10.2.0, MIT (Sentry); bundles the Android SDK
-  io.sentry:sentry-android 8.61.1, MIT (Sentry), with its NDK part
+- sentry 10.9, BSD-3-Clause (the package's LICENSE names The Chromium Authors)
+- sentry_flutter 10.9.0, MIT (Sentry); bundles the Android SDK
+  io.sentry:sentry-android 8.69.0, MIT (Sentry), with its NDK part
   (sentry-native, MIT, Sentry)
 - shared_preferences 2.5, BSD-3-Clause (The Flutter Authors)
 - flutter_secure_storage 11.2, BSD-3-Clause (German Saprykin)
