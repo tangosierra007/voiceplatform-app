@@ -26,13 +26,14 @@ Future<void> _pump(
   StatusStatus status = StatusStatus.available,
   List<CallSnapshot> calls = const [],
   bool offline = false,
+  FakeCallEngine? engine,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       retry: (_, _) => null,
       overrides: [
         callEngineProvider.overrideWithValue(
-          FakeCallEngine(outgoing: OutgoingScript.manual),
+          engine ?? FakeCallEngine(outgoing: OutgoingScript.manual),
         ),
         activeCallsProvider.overrideWith((ref) => Stream.value(calls)),
         myStatusProvider.overrideWith(() => PresetStatus(status)),
@@ -134,4 +135,49 @@ void main() {
       handle.dispose();
     });
   }
+
+  // FU464: refused, failed or cleared, the rail never says Available.
+  testWidgets('own status: not registered says Not connected', (tester) async {
+    final handle = tester.ensureSemantics();
+    final e = FakeCallEngine(
+      outgoing: OutgoingScript.manual,
+      registerAfter: Duration.zero,
+    );
+    addTearDown(e.dispose);
+    await _pump(tester, engine: e);
+    await e.start();
+    const account = SipAccount(
+      authUsername: 'mock-202-pixel8',
+      password: 'test-password',
+      domain: 'sip.demo-co.example',
+      outboundProxy: 'sip:sip.voiceplatform.example:5061;transport=tls',
+      displayName: 'Ava Nguyen',
+      expiresSeconds: 600,
+      instanceId: 'urn:uuid:60000000-0000-4000-8000-000000000001',
+    );
+    Future<void> expectLabel(String label, Color colour) async {
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+      expect(_dot(tester), colour);
+    }
+
+    await e.register(account);
+    await expectLabel('Your status: Available. Change', c.statusOk);
+
+    e.failNextRegistration(RegistrationFailure.forbidden, sipCode: 403);
+    await e.register(account);
+    await expectLabel('Your status: Not connected', c.borderStrong);
+
+    await e.register(account);
+    await expectLabel('Your status: Available. Change', c.statusOk);
+
+    e.failNextRegistration(RegistrationFailure.tls);
+    await e.register(account);
+    await expectLabel('Your status: Not connected', c.borderStrong);
+
+    await e.register(account);
+    await e.unregister();
+    await expectLabel('Your status: Not connected', c.borderStrong);
+    handle.dispose();
+  });
 }

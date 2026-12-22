@@ -313,8 +313,9 @@ void main() {
   });
 
   group('Refused registration', () {
-    testWidgets('the chip says Not connected; a tap asks for new credentials',
-        (tester) async {
+    testWidgets('the chip says Not connected; a tap asks for new credentials', (
+      tester,
+    ) async {
       usePhone(tester);
       final e = await _engine();
       await tester.pumpWidget(await appUnderTest(engine: e));
@@ -343,6 +344,89 @@ void main() {
       await _settle(tester);
       expect(find.text('Not connected'), findsNothing);
       expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+    });
+  });
+
+  // FU464: signed in but not registered never says "Available". A network
+  // failure is "Offline"; every other way is "Not connected".
+  group('Not registered', () {
+    testWidgets('registration cleared (the engine stopped): Not connected', (
+      tester,
+    ) async {
+      usePhone(tester);
+      final e = await _engine();
+      await tester.pumpWidget(await appUnderTest(engine: e));
+      await _settle(tester);
+      expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+
+      await e.stop();
+      await _settle(tester);
+      expect(find.bySemanticsLabel('Status: Not connected'), findsOneWidget);
+      expect(find.bySemanticsLabel('Status: Available'), findsNothing);
+
+      // Registered again: the status is back.
+      await e.start();
+      await e.register(_account);
+      await _settle(tester);
+      expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+      await _end(tester);
+    });
+
+    for (final failure in [
+      RegistrationFailure.tls,
+      RegistrationFailure.timeout,
+      RegistrationFailure.unknown,
+    ]) {
+      testWidgets('a ${failure.name} failure: Not connected', (tester) async {
+        usePhone(tester);
+        final e = await _engine();
+        await tester.pumpWidget(await appUnderTest(engine: e));
+        await _settle(tester);
+
+        e.failNextRegistration(failure);
+        await e.register(_account);
+        await _settle(tester);
+        expect(find.bySemanticsLabel('Status: Not connected'), findsOneWidget);
+        expect(find.bySemanticsLabel('Status: Available'), findsNothing);
+        expect(find.text('Offline'), findsNothing);
+        await _end(tester);
+      });
+    }
+
+    testWidgets('still connecting after 10 s: Not connected; then registered', (
+      tester,
+    ) async {
+      usePhone(tester);
+      final e = await _engine();
+      await tester.pumpWidget(await appUnderTest(engine: e));
+      await _settle(tester);
+
+      e.registerAfter = const Duration(minutes: 1);
+      await e.register(_account);
+      await _settle(tester);
+      // A start or a refresh has its moment first.
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.bySemanticsLabel('Status: Not connected'), findsOneWidget);
+
+      await tester.pump(const Duration(minutes: 1));
+      await _settle(tester);
+      expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a network failure still says Offline', (tester) async {
+      usePhone(tester);
+      final e = await _engine();
+      await tester.pumpWidget(await appUnderTest(engine: e));
+      await _settle(tester);
+
+      e.simulateNetworkLost();
+      await _settle(tester);
+      expect(find.text('Offline'), findsOneWidget);
+      expect(find.text('Not connected'), findsNothing);
+      await _end(tester);
     });
   });
 
