@@ -36,7 +36,8 @@ final biometricsProvider = Provider<Biometrics>((ref) => LocalAuthBiometrics());
 
 /// The Me switch "Unlock with fingerprint or face" (spec 22, Sign-in item 8):
 /// off by default. It gates opening the app only; incoming calls still ring
-/// and can be answered (the call screens are never covered).
+/// and can be answered (the incoming and call screens are never covered,
+/// [isUncoveredCallRoute]).
 final biometricUnlockProvider = NotifierProvider<BiometricUnlockNotifier, bool>(
   BiometricUnlockNotifier.new,
 );
@@ -66,12 +67,22 @@ class BiometricUnlockNotifier extends Notifier<bool> {
 /// Covers the app with an unlock screen when it opens or comes back from the
 /// background, if the switch is on and someone is signed in.
 class AppLock extends ConsumerStatefulWidget {
-  const AppLock({super.key, required this.child, required this.location});
+  const AppLock({
+    super.key,
+    required this.child,
+    required this.location,
+    this.routeChanges,
+  });
 
   final Widget child;
 
-  /// The current route, so the call screens are never covered.
+  /// The current route, so the incoming and call screens are never covered.
   final String Function() location;
+
+  /// Fires on every route change (the router's delegate). The lock decides
+  /// again on each one, so it follows the route itself, not whatever else
+  /// happens to rebuild it (3423 item 5a).
+  final Listenable? routeChanges;
 
   @override
   ConsumerState<AppLock> createState() => _AppLockState();
@@ -84,6 +95,7 @@ class _AppLockState extends ConsumerState<AppLock> {
   @override
   void initState() {
     super.initState();
+    widget.routeChanges?.addListener(_onRoute);
     _listener = AppLifecycleListener(
       onHide: () {
         if (ref.read(biometricUnlockProvider)) setState(() => _locked = true);
@@ -92,15 +104,43 @@ class _AppLockState extends ConsumerState<AppLock> {
   }
 
   @override
+  void didUpdateWidget(AppLock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.routeChanges != widget.routeChanges) {
+      oldWidget.routeChanges?.removeListener(_onRoute);
+      widget.routeChanges?.addListener(_onRoute);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.routeChanges?.removeListener(_onRoute);
     _listener.dispose();
     super.dispose();
   }
 
+  void _onRoute() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _unlock() async {
-    final ok = await ref
-        .read(biometricsProvider)
-        .authenticate('Unlock VoicePlatform');
+    final b = ref.read(biometricsProvider);
+    bool available;
+    try {
+      available = await b.isAvailable();
+    } catch (_) {
+      available = true;
+    }
+    if (!mounted) return;
+    if (!available) {
+      // 3423 item 5d: the phone's screen lock or biometrics went after the
+      // switch was turned on, so no check can pass, and the switch is in Me,
+      // under the lock. Turn it off rather than lock the user out.
+      await ref.read(biometricUnlockProvider.notifier).set(false);
+      if (mounted) setState(() => _locked = false);
+      return;
+    }
+    final ok = await b.authenticate('Unlock VoicePlatform');
     if (ok && mounted) setState(() => _locked = false);
   }
 
@@ -108,10 +148,17 @@ class _AppLockState extends ConsumerState<AppLock> {
   Widget build(BuildContext context) {
     final on = ref.watch(biometricUnlockProvider);
     final signedIn = ref.watch(authProvider) is SignedIn;
-    final show = on && _locked && signedIn && !isCallRoute(widget.location());
+    final show =
+        on && _locked && signedIn && !isUncoveredCallRoute(widget.location());
     return Stack(
       children: [
-        widget.child,
+        // 3423 item 5c: under the lock, TalkBack and Switch Access reach
+        // nothing either. The same widgets either way, so the screen under
+        // the lock keeps its state.
+        ExcludeSemantics(
+          excluding: show,
+          child: IgnorePointer(ignoring: show, child: widget.child),
+        ),
         if (show) Positioned.fill(child: _LockScreen(onUnlock: _unlock)),
       ],
     );

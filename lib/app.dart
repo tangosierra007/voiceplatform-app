@@ -58,6 +58,7 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
             child: AppLock(
               location: () =>
                   router.routerDelegate.currentConfiguration.uri.path,
+              routeChanges: router.routerDelegate,
               child: child ?? const SizedBox.shrink(),
             ),
           ),

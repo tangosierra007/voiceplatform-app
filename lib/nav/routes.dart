@@ -269,6 +269,19 @@ class _Starting extends StatelessWidget {
 bool isCallRoute(String location) =>
     location.startsWith('/incoming/') || location.startsWith('/in-call/');
 
+/// The screens the app lock never covers: the incoming screen
+/// (`/incoming/<id>`) and the call screen (`/in-call/<id>`), so a call can
+/// always be answered and handled. Transfer (`/in-call/<id>/transfer`) is
+/// covered like any other screen: it shows the colleague directory and a
+/// free number field (3423 item 5b).
+bool isUncoveredCallRoute(String location) {
+  final s = location.split('/');
+  return s.length == 3 &&
+      s[0].isEmpty &&
+      (s[1] == 'incoming' || s[1] == 'in-call') &&
+      s[2].isNotEmpty;
+}
+
 /// Where a live call wants the app: the incoming screen of the first call
 /// ringing, else the call screen of the first call up; null with no call.
 String? liveCallRoute(List<CallSnapshot> calls) {
