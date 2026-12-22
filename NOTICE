@@ -217,27 +217,27 @@ Third-party components are listed below with their licences as they are added.
     headers at the pinned commit state Broadcom, LGPL 2.1
     (github.com/Ferenc-/linphone-bv16-floatingpoint, c4a341a3). No store
     release until Belledonne confirms (TJ, 28 Oct).
-- AndroidX Core (androidx.core:core-ktx 1.16.0), The Android Open Source
+- AndroidX Core (androidx.core:core-ktx 1.20.0), The Android Open Source
   Project. Apache-2.0. Used by packages/vp_linphone.
 
 - kotlinx.coroutines (org.jetbrains.kotlinx:kotlinx-coroutines-android
-  1.10.2), JetBrains. Apache-2.0. Used by packages/vp_linphone (Pigeon's
+  1.11.0), JetBrains. Apache-2.0. Used by packages/vp_linphone (Pigeon's
   generated Kotlin).
 
-- AndroidX WorkManager (androidx.work:work-runtime-ktx 2.10.1), The Android
+- AndroidX WorkManager (androidx.work:work-runtime-ktx 2.12.0), The Android
   Open Source Project. Apache-2.0. Used by packages/vp_linphone to register
   again after a phone restart or an app update.
 
-- firebase_core 5.1.0 and firebase_messaging 17.0.1 (pub.dev), BSD-3-Clause
+- firebase_core 5.3.0 and firebase_messaging 17.2.0 (pub.dev), BSD-3-Clause
   (The Chromium Authors). Used by packages/vp_linphone for the FCM token.
   They bring the Firebase Android SDK (com.google.firebase: firebase-common,
   firebase-messaging), Apache-2.0 (Google LLC), and its Google Play services
   client libraries (com.google.android.gms, for example play-services-tasks),
   under the Android Software Development Kit License (Google LLC).
   packages/vp_linphone also reads the token natively (firebase-messaging from
-  firebase-bom 35.1.0, the same SDK).
+  firebase-bom 35.3.0, the same SDK).
 
-- Google Services Gradle plugin (com.google.gms.google-services 4.4.2),
+- Google Services Gradle plugin (com.google.gms.google-services 4.6.0),
   Apache-2.0 (Google LLC). Build only: reads android/app/google-services.json.
 
 Fonts (bundled in assets/fonts/, from github.com/google/fonts at commit
@@ -252,7 +252,7 @@ Dart and Flutter packages in the app (pub.dev):
 
 - dio 5.11, MIT (Wen Du)
 - flutter_riverpod 3.5 and riverpod 3.5, MIT (Remi Rousselet)
-- flutter_svg 2.3, MIT (Dan Field); with vector_graphics, BSD-3-Clause (The
+- flutter_svg 2.6, MIT (Dan Field); with vector_graphics, BSD-3-Clause (The
   Flutter Authors)
 - go_router 18.2, BSD-3-Clause (The Flutter Authors)
 - json_annotation 4.12, BSD-3-Clause (the Dart project authors)
@@ -274,7 +274,7 @@ Dart and Flutter packages in the app (pub.dev):
 - just_audio 0.10, MIT (Ryan Heise and the project contributors), with its
   platform interface and web packages, same licence
 - audio_session 0.2, MIT (Ryan Heise and the project contributors)
-- record 7.1, BSD-3-Clause (openapi4j authors), with its platform packages,
+- record 7.2, BSD-3-Clause (openapi4j authors), with its platform packages,
   same licence
 - path_provider 2.1, BSD-3-Clause (The Flutter Authors)
 - flutter_zxing 3.1, MIT (Khoren Markosyan); bundles zxing-cpp, Apache-2.0
@@ -285,13 +285,13 @@ Dart and Flutter packages in the app (pub.dev):
 
 Development only (code generation and tests; not in the app):
 
-- swagger_parser 1.45, MIT (Roman Laptev)
+- swagger_parser 1.46, MIT (Roman Laptev)
 - build_runner 2.17, BSD-3-Clause (the Dart project authors)
 - json_serializable 6.15, BSD-3-Clause (the Dart project authors)
 - retrofit_generator 10.3, MIT (Trevor Wang)
 - fake_async 1.3, Apache-2.0 (the Dart project authors)
 - yaml 3.1, MIT (the Dart project authors)
-- pigeon 29.0, BSD-3-Clause (The Flutter Authors)
+- pigeon 31.1, BSD-3-Clause (The Flutter Authors)
 
 Each package's transitive dependencies keep their own licences, listed in
 pubspec.lock and shown in the app under Me, Open source licences.
