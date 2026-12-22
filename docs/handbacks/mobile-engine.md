@@ -522,3 +522,15 @@ Branch `feat/engine-diagnostics` from `main` at `dedc9f8`. One PR, not merged.
 1. `CallEngine.exportLastCallLog()` now returns **gzip** (the contract's doc says "the rotating log"; the API takes `application/gzip`). If WS4 reads it as text anywhere, it must gunzip it. Should the contract doc say gzip?
 2. The upload is a hook, not an HTTP call in the plugin: vp_linphone has no API client, and the app's generated one adds the auth and version headers.
 3. Quality units follow liblinphone: jitter is the far end's RTCP report, and the 0..5 estimate is not a calibrated MOS.
+
+## Same-instance re-register (task 3433, 3423 item 6a) `fix/same-instance-reregister`
+
+- **The race:** every `POST /devices/me/sip-credentials` rotates the password. `registerNow` then removed the old account and added a new one with the same user, domain and `+sip.instance`. liblinphone un-REGISTERs an account it removes. The old AuthInfo was gone and the new one matched by user and domain, so the un-REGISTER's 401 was answered with the **new** password. It could reach the registrar after the new REGISTER, and with the same Contact it removed the new binding. The app showed "registered" and got no calls.
+- **The fix, in the order of the engine operations:** on the same Core, with the same identity, proxy and display name, and an old account that has gone to the registrar (any state but None and Cleared), `registerNow` updates that account in place (`updateAccountInPlace`):
+  1. The old AuthInfo goes and the new one goes in.
+  2. The account's params get the new expiry and push parameters (`setParams`).
+  3. `refreshRegister()` sends one REGISTER with the same Contact.
+  No account is removed, so there is no un-REGISTER.
+- **Unchanged:** an account that never went to the registrar, a new identity, or a new instance id (which restarts the Core). These still drop the old account and add a new one, as before.
+- **Tests:** JVM tests in `AccountSetupTest`: the decision table (`AccountSetup.updateInPlace`), and source checks that the in-place path never removes the account and that the order is AuthInfo, then params, then refresh.
+- **Device proof:** Sun 27 T6, with a SIP trace. It isn't in CI.

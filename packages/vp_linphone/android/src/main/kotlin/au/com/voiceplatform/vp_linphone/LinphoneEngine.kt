@@ -62,6 +62,8 @@ object LinphoneEngine {
     private var logFile: CallLogFile? = null
     private var core: Core? = null
     private var account: Account? = null
+    /** What [account] was registered with; read only while [account] is set. */
+    private var accountBinding: AccountSetup.Binding? = null
     private var authInfo: AuthInfo? = null
     private var domain: String? = null
     private var service: EngineService? = null
@@ -473,6 +475,12 @@ object LinphoneEngine {
             log("core restarted for a new instance id")
         }
         val c = requireCore()
+        val binding = AccountSetup.Binding(plan, displayName)
+        val old = account
+        if (old != null && AccountSetup.updateInPlace(accountBinding, sentToRegistrar(old), binding)) {
+            updateAccountInPlace(c, old, authUsername, password, sipDomain, expiresSeconds, pushProvider, pushPrid, pushParam)
+            return
+        }
         dropAccount(c)
         scrubber.clearSecrets()
         scrubber.addSecret(password)
@@ -497,9 +505,55 @@ object LinphoneEngine {
         check(c.addAccount(acc) == 0) { "addAccount failed" }
         c.defaultAccount = acc
         account = acc
+        accountBinding = binding
         authInfo = auth
         domain = sipDomain
         log("register ${if (pushPrid != null) "with" else "without"} push params, expires $expiresSeconds")
+    }
+
+    /** The account has gone to the registrar, so removing it would send an un-REGISTER. */
+    private fun sentToRegistrar(acc: Account): Boolean = when (acc.state) {
+        RegistrationState.None, RegistrationState.Cleared -> false
+        else -> true
+    }
+
+    /**
+     * Same instance and identity (3423 item 6a, [AccountSetup.updateInPlace]):
+     * no removeAccount, so no un-REGISTER can land after the new REGISTER and
+     * take the binding away. The order matters:
+     * 1. The new AuthInfo replaces the old, so every challenge from here on
+     *    is answered with the new password, and only for this account.
+     * 2. The params the API can change on the same identity: expiry and push.
+     * 3. One refresh: a REGISTER with the same Contact replaces the binding.
+     */
+    private fun updateAccountInPlace(
+        c: Core,
+        acc: Account,
+        authUsername: String,
+        password: String,
+        sipDomain: String,
+        expiresSeconds: Int,
+        pushProvider: String?,
+        pushPrid: String?,
+        pushParam: String?,
+    ) {
+        // The old password stays scrubbed too, until the account is dropped.
+        scrubber.addSecret(password)
+        scrubber.addSecret(pushPrid)
+        authInfo?.let { c.removeAuthInfo(it) }
+        c.clearAllAuthInfo()
+        val auth = Factory.instance().createAuthInfo(authUsername, null, password, null, null, sipDomain)
+        c.addAuthInfo(auth)
+        authInfo = auth
+        val params = acc.params.clone()
+        params.isRegisterEnabled = true
+        params.expires = expiresSeconds
+        applyPush(params, pushProvider, pushPrid, pushParam)
+        acc.setParams(params)
+        acc.refreshRegister()
+        c.defaultAccount = acc
+        domain = sipDomain
+        log("account updated in place, no un-REGISTER: ${if (pushPrid != null) "with" else "without"} push params, expires $expiresSeconds")
     }
 
     private fun applyPush(params: org.linphone.core.AccountParams, provider: String?, prid: String?, param: String?) {
