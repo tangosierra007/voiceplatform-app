@@ -72,8 +72,8 @@ object VpPush {
                 override fun sleep() = LinphoneEngine.sleepAfterPush(app)
                 override fun hasLiveCall() = LinphoneEngine.hasLiveCall
                 override fun signOut() = LinphoneEngine.signOutFromPush(app)
-                override fun ownDeviceId() =
-                    PushHandler.deviceIdOfInstance(CredentialStore(app).load()?.instanceId)
+                override fun ownDeviceId() = ownDeviceIdForTest?.invoke()
+                    ?: PushHandler.deviceIdOfInstance(CredentialStore(app).load()?.instanceId)
                 override fun note(message: String) {
                     LinphoneEngine.attach(app)
                     LinphoneEngine.logLine("PUSH", message)
@@ -100,10 +100,15 @@ object VpPush {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
+    /** Tests only: the stored account's device id (Robolectric has no Android Keystore). */
+    @VisibleForTesting
+    internal var ownDeviceIdForTest: (() -> String?)? = null
+
     @VisibleForTesting
     internal fun resetForTest() {
         handler = null
         wakeLog = null
+        ownDeviceIdForTest = null
     }
 
     /** Debug and example-app entry: hand a data message to the handler as FCM would. */
