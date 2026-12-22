@@ -1,5 +1,6 @@
 // Goldens for getting in at 390 x 844 (2x), light and dark, set up as the
-// artboards show them: AppSignIn with Ava's address, AppCode with 4819 typed
+// artboards show them: AppSignIn with Ava's address (plus the version line
+// at the foot, "Version 1.0.7 (463)", which the artboard predates), AppCode with 4819 typed
 // and 0:42 to wait, AppBasic for 204 Warehouse, AppUpdate at 1.0.1 and
 // AppEmergency over the keypad. Side by side with the artboards in
 // test/goldens/compare/signin_side_by_side.png.
@@ -38,8 +39,14 @@ void main() {
   ]) {
     testWidgets('AppSignIn $mode', (tester) async {
       usePhone(tester);
+      // The version line at the foot (TJ, 20 Dec) with a build number.
       await tester.pumpWidget(
-        await appUnderTest(auth: const NotSignedIn(), theme: pref),
+        await appUnderTest(
+          auth: const NotSignedIn(),
+          theme: pref,
+          appVersion: '1.0.7',
+          appBuild: '463',
+        ),
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'ava@democo.example');
@@ -63,6 +70,8 @@ void main() {
             ),
           ),
           theme: pref,
+          appVersion: '1.0.7',
+          appBuild: '463',
         ),
       );
       await tester.pumpAndSettle();
