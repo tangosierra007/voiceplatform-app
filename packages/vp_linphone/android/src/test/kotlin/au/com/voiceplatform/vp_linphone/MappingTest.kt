@@ -148,6 +148,26 @@ class RulesTest {
     }
 
     @Test
+    fun emergencyAsDialledToo() {
+        // "18+31 000" dials 1831000, which the platform routes as 000 (rule 8):
+        // the rule reads the dialled form as well as the typed one.
+        assertEquals("1831000", Rules.dialString("18+31 000"))
+        assertTrue(Rules.isEmergency("18+31 000"))
+        assertEquals("emergency_use_dialler", Rules.callGate("18+31 000", true, true, true))
+        // A "+" stays only in front, once leading whitespace (Kotlin's
+        // isWhitespace(), which the Dart mirror copies) is skipped.
+        assertEquals("+1831000", Rules.dialString("+1831 000"))
+        assertEquals("+1831000", Rules.dialString("\u00a0+1831 000"))
+        assertEquals("+1831106", Rules.dialString("\u2003+1831 106"))
+        assertEquals("1831000", Rules.dialString("\u0085+1831 000"))
+        assertEquals("1832112", Rules.dialString("\ufeff+1832 112"))
+        assertEquals("1831106", Rules.dialString("\u200b+1831 106"))
+        assertEquals("1831000", Rules.dialString("(+1831) 000"))
+        assertFalse(Rules.isEmergency("+1831 000"))
+        assertFalse(Rules.isEmergency("\u2003+1831 106"))
+    }
+
+    @Test
     fun dialStringsKeepAsciiDigitsOnly() {
         // Arabic-Indic, Devanagari and full-width digits are not dialled.
         assertEquals("", Rules.dialString("٠١٢"))

@@ -310,6 +310,36 @@ E	#31#1832 +61 00
 E	1832 1832 0011 61 00
 E	1831 1831 0061 112
 E	#31#*31# +61 (0) 106
+# As the engine dials it (Rules.dialString: a "+" stays only in front): the
+# number dialled is an emergency number, so it goes to the phone's dialler.
+# "18+31 000" dials 1831000, which the platform routes as 000 (rule 8).
+E	18+31 000
+E	18+31000
+E	18+31 112
+E	18+31 106
+E	18+32 000
+E	18+32 112
+E	18+32 106
+E	1+831 000
+E	183+1 112
+E	1+8+3+1+0+0+0
+E	18+31 0000
+E	18+31 0106
+E	18+31 +61 000
+E	18+31 61 112
+E	18+31 0011 61 106
+E	1831 18+31 000
+E	#31#18+32 112
+E	*31#18+31 106
+E	(+1831) 000
+E	(+1832) 112
+E	-+1831 106
+# Kotlin's isWhitespace() is false for next line, a BOM and a zero-width
+# space, so a "+" after one is dropped: these dial 1831000, 1832112 and
+# 1831106.
+E	+1831 000
+E	﻿+1832 112
+E	​+1831 106
 N	0001
 N	1122
 N	00000
@@ -395,3 +425,17 @@ N	#31#1831
 N	1831 1831 0001
 N	#31#1833 112
 N	1831 1831 61 00
+# As the engine dials them these are no emergency numbers either: a "+" in
+# front stays (also after a no-break space, which Kotlin's isWhitespace()
+# is true for), and "*" and "#" stay where they are. "+1831 000" dials
+# +1831000, which the platform does not take as 000 either (task 3304
+# asks planning whether it should).
+N	+1831 000
+N	+1832 112
+N	 +1831 106
+N	 +1831 000
+N	18*31 000
+N	18#31 112
+N	1+8+3+3 000
+N	18+33 000
+N	18+31 0001

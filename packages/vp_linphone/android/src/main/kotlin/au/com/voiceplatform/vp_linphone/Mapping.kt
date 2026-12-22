@@ -181,8 +181,16 @@ object Rules {
      * anything reaches Kotlin; this copy is the native backstop so no INVITE
      * can ever be sent for one. Both are tested against the same table,
      * `test/fixtures/emergency_numbers.txt`.
+     *
+     * The rule reads the number as typed and also as [dialString] dials it;
+     * either one being an emergency number is enough, so this only adds forms.
+     * "18+31 000" dials 1831000, which the platform routes as 000 (CLAUDE.md
+     * rule 8), so it is refused here too.
      */
-    fun isEmergency(number: String): Boolean {
+    fun isEmergency(number: String): Boolean = ruleOn(number) || ruleOn(dialString(number))
+
+    /** The emergency rule on one reading of the number (see [isEmergency]). */
+    private fun ruleOn(number: String): Boolean {
         val kept = number.filter { it in '0'..'9' || it == '+' || it == '*' || it == '#' }
         var rest = kept
         while (CALLER_ID_PREFIX.containsMatchIn(rest)) {
