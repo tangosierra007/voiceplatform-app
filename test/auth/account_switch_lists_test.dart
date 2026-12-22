@@ -244,29 +244,31 @@ void main() {
     }
   });
 
-  test('a list on screen through the sign-out never shows A\'s items to B',
-      () async {
-    signIn(tokenA);
-    final all = lists.first;
-    final seen = <Object?>[];
-    final sub = c.listen<AsyncValue<Object?>>(
-      all.value,
-      (_, v) => seen.add(v.value),
-    );
-    await c.read(all.future);
-    final aItems = c.read(all.value).value;
+  test(
+    'a list on screen through the sign-out never shows A\'s items to B',
+    () async {
+      signIn(tokenA);
+      final all = lists.first;
+      final seen = <Object?>[];
+      final sub = c.listen<AsyncValue<Object?>>(
+        all.value,
+        (_, v) => seen.add(v.value),
+      );
+      await c.read(all.future);
+      final aItems = c.read(all.value).value;
 
-    await auth().signOutLocally();
-    await pumpEventQueue();
-    seen.clear();
-    signIn(tokenB);
-    await pumpEventQueue();
-    releaseB.complete();
-    await pumpEventQueue();
-    expect(c.read(all.value).hasError, isTrue);
-    expect(seen.where((v) => identical(v, aItems)), isEmpty);
-    sub.close();
-  });
+      await auth().signOutLocally();
+      await pumpEventQueue();
+      seen.clear();
+      signIn(tokenB);
+      await pumpEventQueue();
+      releaseB.complete();
+      await pumpEventQueue();
+      expect(c.read(all.value).hasError, isTrue);
+      expect(seen.where((v) => identical(v, aItems)), isEmpty);
+      sub.close();
+    },
+  );
 
   test('sign-out resets the picked line, box and message, the Recents '
       'filter, the live badges and pending voicemail changes', () async {

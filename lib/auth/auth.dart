@@ -11,7 +11,12 @@ import '../diagnostics/refusal_diagnostic.dart' show refusalDiagnosticsProvider;
 import '../diagnostics/scrubber.dart';
 import '../engine/full_screen_access.dart' show fullScreenPromptProvider;
 import '../features/messages/messages_data.dart';
-import '../features/recents/recents_data.dart' show pickedRecentProvider;
+import '../features/recents/recents_data.dart'
+    show
+        openVoicemailProvider,
+        pickedRecentProvider,
+        recentsFilterProvider,
+        voicemailBoxProvider;
 import '../net/api.dart';
 import '../platform/device_keys.dart';
 import '../screens/contacts/colleague_detail.dart'
@@ -25,6 +30,7 @@ import '../screens/keypad/keypad_matches.dart' show pickedMatchProvider;
 import '../screens/keypad/keypad_screen.dart' show dialledProvider;
 import '../shell/shell_status.dart';
 import '../theme/theme_preference.dart';
+import 'account_cache.dart';
 import 'app_lock.dart';
 import 'local_wipe.dart';
 import 'session_store.dart';
@@ -157,6 +163,18 @@ final localDataWipersProvider = Provider<List<Future<void> Function()>>(
       ref.invalidate(pickedPhoneContactProvider);
       ref.invalidate(contactsListPlacesProvider);
       ref.invalidate(contactsOpenTeamsProvider);
+    },
+    // The SMS line, voicemail box and message picked, the Recents filter,
+    // the last live badges and the voicemail changes not yet counted (memory
+    // only): the next account starts on its own, never on the last one's
+    // line or counts (FU463). The lists themselves: AccountCache.
+    () async {
+      ref.invalidate(messagesLineProvider);
+      ref.invalidate(voicemailBoxProvider);
+      ref.invalidate(openVoicemailProvider);
+      ref.invalidate(recentsFilterProvider);
+      ref.invalidate(liveBadgesProvider);
+      ref.invalidate(voicemailPendingProvider);
     },
     // Crash-report scope and the on-disk outbox.
     clearDiagnosticsOnDevice,
@@ -333,6 +351,8 @@ class AuthController extends Notifier<AuthState> {
     await _store.write(
       StoredSession(deviceId: s.deviceId, refreshToken: s.refreshToken),
     );
+    // Anything still kept from before belongs to someone else (FU463).
+    ref.read(accountCacheProvider).dropAll();
     ref.read(accessTokenProvider.notifier).set(s.accessToken);
     // The tab set from the session's own `me`, before `GET /me` answers
     // and before the router shows the shell: Messages already right, no tab
@@ -502,6 +522,9 @@ class AuthController extends Notifier<AuthState> {
       // A missing key is fine.
     }
     ref.read(accessTokenProvider.notifier).set(null);
+    // The lists kept for this account go: none is shown to the next one
+    // (FU463, AccountCache).
+    ref.read(accountCacheProvider).dropAll();
     ref.read(pendingSignInProvider.notifier).set(null);
     // Again, now the token has gone: a `GET /me` answer that landed while
     // the wipers above were awaiting (token still held) may have written
