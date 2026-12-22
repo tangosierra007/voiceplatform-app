@@ -132,7 +132,7 @@ Changed outside `lib/` (approved for 4.2): `android/app/src/main/AndroidManifest
 
 flutter_secure_storage 11.2 (BSD-3-Clause), local_auth 3.0 (BSD-3-Clause), app_links 7.2 (Apache-2.0), android_intent_plus 6.1 (BSD-3-Clause), device_info_plus 13.3 (BSD-3-Clause), and flutter_zxing 3.1 (MIT). flutter_zxing brings camera (BSD-3-Clause), image (MIT), image_picker (BSD-3-Clause, gallery off), zxing-cpp (Apache-2.0) and zint (BSD-3-Clause).
 
-Dev only: pigeon 29.0 (BSD-3-Clause).
+Dev only: pigeon 31.1 (BSD-3-Clause).
 
 ### Deviations and copy not on an artboard (proposed; please confirm)
 
