@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -240,7 +241,11 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
     }
     override fun decline(callId: String) = LinphoneEngine.decline(callId)
     override fun toVoicemail(callId: String, voicemailUser: String) = LinphoneEngine.toVoicemail(callId, voicemailUser)
-    override fun hangup(callId: String) = LinphoneEngine.hangup(callId)
+    override fun hangup(callId: String) {
+        // B989: the Hang up tap isn't "working in the app".
+        AppFront.app.hungUpFromApp(SystemClock.uptimeMillis())
+        LinphoneEngine.hangup(callId)
+    }
     override fun hold(callId: String) = LinphoneEngine.hold(callId)
     override fun resume(callId: String) = LinphoneEngine.resume(callId)
     override fun setMuted(muted: Boolean) = LinphoneEngine.setMuted(muted)

@@ -1265,6 +1265,8 @@ object LinphoneEngine {
     private fun track(call: Call): Tracked {
         val ptr = call.nativePointer
         idByPointer[ptr]?.let { id -> calls[id]?.let { return it } }
+        // B989: a new call with none other live starts the hand-back afresh.
+        AppFront.app.tracked(othersLive = hasLiveCall)
         val id = CallActionGate.randomCallId()
         val t = Tracked(id, call, call.dir == Call.Dir.Incoming, System.currentTimeMillis())
         calls[id] = t
@@ -1337,6 +1339,8 @@ object LinphoneEngine {
 
     private fun emitCall(t: Tracked) {
         val msg = snapshot(t)
+        // B989: touches on the app count from the answer on.
+        if (msg.state == CallStateMsg.CONNECTED) AppFront.app.callUp()
         appContext?.let { TelecomBridge.onSnapshot(it, msg) }
         updateService()
         // A waiting call rings properly once no other call is up.

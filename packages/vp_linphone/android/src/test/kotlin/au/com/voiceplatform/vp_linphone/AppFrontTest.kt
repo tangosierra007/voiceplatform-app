@@ -237,6 +237,127 @@ class AppFrontTest {
         assertFalse(f.moveBackNow(liveCall = false))
     }
 
+    // ---- review 3354 M1: a user working in the app keeps it (lead, 22 Dec)
+
+    /** Over Settings, answered from the notification, the call up. */
+    private fun answeredOverSettings() = inSettings().apply {
+        ringing("c1", othersLive = false)
+        openedFromNotification("c1")
+        activityStarted()
+        callUp()
+    }
+
+    @Test
+    fun aUserWhoNeverTouchedTheAppGoesBack() {
+        assertTrue(answeredOverSettings().moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun addCallWithNothingDialledKeepsTheAppInFront() {
+        // Add call (a touch), the keypad open, then the caller hangs up.
+        val f = answeredOverSettings()
+        f.userInteracted(now = 10_000)
+        assertFalse(f.moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun aBlindTransferKeepsTheAppInFront() {
+        // Transfer, the number typed, Transfer: touches, and no call placed.
+        val f = answeredOverSettings()
+        f.userInteracted(now = 10_000)
+        f.userInteracted(now = 11_000)
+        f.userInteracted(now = 12_000)
+        assertFalse(f.moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun theHangUpTapItselfDoesNotCount() {
+        // 3026 step 2: hung up from the call screen, nothing else touched.
+        val f = answeredOverSettings()
+        f.userInteracted(now = 10_000)
+        f.hungUpFromApp(now = 10_150)
+        assertTrue(f.moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun otherTouchesBeforeTheHangUpStillCount() {
+        // Mute, then Hang up: the user worked in the app.
+        val f = answeredOverSettings()
+        f.userInteracted(now = 5_000)
+        f.userInteracted(now = 10_000)
+        f.hungUpFromApp(now = 10_150)
+        assertFalse(f.moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun aTouchLongBeforeTheAppHangsUpIsNotTheHangUpTap() {
+        val f = answeredOverSettings()
+        f.userInteracted(now = 10_000)
+        f.hungUpFromApp(now = 10_000 + AppFront.HANG_UP_TAP_MS + 1)
+        assertFalse(f.moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun answerOrDeclineOnTheIncomingScreenAreNotTouchesThatCount() {
+        // 3026 steps 3 and 4: the body tapped, then Answer (or Decline) in the app.
+        val f = inSettings()
+        f.ringing("c1", othersLive = false)
+        f.openedFromNotification("c1")
+        f.activityStarted()
+        f.userInteracted(now = 9_000) // Answer on Incoming, before the call is up
+        f.callUp()
+        assertTrue(f.moveBackNow(liveCall = false))
+        // Declined: the call never comes up.
+        val g = inSettings()
+        g.ringing("c1", othersLive = false)
+        g.openedFromNotification("c1")
+        g.activityStarted()
+        g.userInteracted(now = 9_000)
+        assertTrue(g.moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun touchesCountFromTheFirstCallUpOnly() {
+        // A second call coming up (call waiting answered) doesn't wipe touches.
+        val f = answeredOverSettings()
+        f.userInteracted(now = 10_000)
+        f.callUp()
+        assertFalse(f.moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun touchesDoNotCarryOverToTheNextCall() {
+        val f = answeredOverSettings()
+        f.userInteracted(now = 10_000)
+        assertFalse(f.moveBackNow(liveCall = false))
+        f.activityStopped(screenOn = true) // back to Settings by hand
+        f.tracked(othersLive = false)
+        f.ringing("c2", othersLive = false)
+        f.openedFromNotification("c2")
+        f.activityStarted()
+        f.callUp()
+        assertTrue(f.moveBackNow(liveCall = false))
+    }
+
+    // ---- review 3354 L1: a new call starts afresh
+
+    @Test
+    fun aNewCallWithNoneOtherLiveClearsAStaleHandBack() {
+        // The last call ended while the plugin had no activity: never taken.
+        val f = answeredOverSettings()
+        // A call tracked that never reaches its notification, with the app in front.
+        f.activityStarted()
+        f.tracked(othersLive = false)
+        assertFalse(f.moveBackNow(liveCall = false))
+    }
+
+    @Test
+    fun aWaitingCallTrackedKeepsTheFirstCallsHandBack() {
+        val f = answeredOverSettings()
+        f.tracked(othersLive = true)
+        assertTrue(f.moveBackNow(liveCall = false))
+    }
+
     // ---- wiring (the Android parts have no unit test harness here)
 
     private fun src(name: String) = File("src/main/kotlin/au/com/voiceplatform/vp_linphone/$name").readText()
@@ -275,6 +396,42 @@ class AppFrontTest {
         // and before the Dart side hears of the call.
         assertTrue(dialled > call.indexOf("val t = track(call)"))
         assertTrue(dialled < call.indexOf("emitCall(t)"))
+    }
+
+    @Test
+    fun theAppsActivityReportsEveryTouchAndKey() {
+        val main = File("../../../android/app/src/main/kotlin/au/com/voiceplatform/app/MainActivity.kt").readText()
+        val body = main.substringAfter("override fun onUserInteraction() {").substringBefore("\n    }\n")
+        assertTrue("super.onUserInteraction()" in body)
+        assertTrue("AppFront.app.userInteracted(SystemClock.uptimeMillis())" in body)
+    }
+
+    @Test
+    fun theAppsHangUpIsReportedBeforeTheEngineHangsUp() {
+        val plugin = src("VpLinphonePlugin.kt")
+        val body = plugin.substringAfter("override fun hangup(callId: String) {").substringBefore("\n    }\n")
+        val told = body.indexOf("AppFront.app.hungUpFromApp(SystemClock.uptimeMillis())")
+        assertTrue(told >= 0)
+        assertTrue(body.indexOf("LinphoneEngine.hangup(callId)") > told)
+    }
+
+    @Test
+    fun theEngineReportsAConnectedCallAndEachNewCall() {
+        val engine = src("LinphoneEngine.kt")
+        val emit = engine.substringAfter("private fun emitCall(").substringBefore("private fun onCallState(")
+        assertTrue("if (msg.state == CallStateMsg.CONNECTED) AppFront.app.callUp()" in emit)
+        val track = engine.substringAfter("private fun track(call: Call): Tracked {").substringBefore("\n    }\n")
+        // After the lookup of a known call, before the new one is added (so it isn't counted as another).
+        val told = track.indexOf("AppFront.app.tracked(othersLive = hasLiveCall)")
+        assertTrue(told > track.indexOf("idByPointer[ptr]?.let"))
+        assertTrue(told < track.indexOf("calls[id] = t"))
+    }
+
+    @Test
+    fun kotlinSessionMarkersAreIgnored() {
+        // Review 3354 L2: a PC Gradle run leaves android/.kotlin/sessions/*.salive.
+        val ignore = File("../../../android/.gitignore").readText().lines().map { it.trim() }
+        assertTrue(".kotlin/" in ignore)
     }
 
     @Test
