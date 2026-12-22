@@ -6,7 +6,7 @@ publish_to: 'none'
 version: 1.0.7+8
 
 environment:
-  sdk: ^3.13.7
+  sdk: ^3.14.4
 
 # Every dependency is listed with its licence in NOTICE.
 dependencies:
