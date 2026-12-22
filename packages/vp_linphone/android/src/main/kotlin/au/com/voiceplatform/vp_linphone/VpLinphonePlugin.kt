@@ -38,10 +38,9 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
         override fun onRegistration(event: RegistrationMsg) = send { it.onRegistration(event) }
         override fun onCall(call: CallMsg) {
             send { it.onCall(call) }
-            if (call.state == CallStateMsg.ENDED && !LinphoneEngine.hasLiveCall) {
-                showOverLock(false)
-                moveToBackAfterLastCall()
-            }
+            if (call.state == CallStateMsg.ENDED && !LinphoneEngine.hasLiveCall) showOverLock(false)
+            // B989: after the lock-screen flags; moveBackNow checks it was the last call.
+            if (call.state == CallStateMsg.ENDED) moveToBackAfterLastCall()
         }
         override fun onAudio(audio: AudioMsg) = send { it.onAudio(audio) }
         override fun onInputLevel(dbm0: Double) = send { it.onInputLevel(dbm0) }

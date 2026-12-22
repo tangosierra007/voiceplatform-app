@@ -283,13 +283,11 @@ class AppFrontTest {
         // call from the Dart side.
         val plugin = src("VpLinphonePlugin.kt")
         val onCall = plugin.substringAfter("override fun onCall(call: CallMsg) {").substringBefore("\n        }\n")
-        val ended = onCall.indexOf("if (call.state == CallStateMsg.ENDED && !LinphoneEngine.hasLiveCall) {")
-        assertTrue(ended >= 0)
+        val lock = onCall.indexOf("if (call.state == CallStateMsg.ENDED && !LinphoneEngine.hasLiveCall) showOverLock(false)")
+        assertTrue(lock >= 0)
         // The event goes to Dart first; the lock-screen flags come off before the move.
-        assertTrue(onCall.indexOf("send { it.onCall(call) }") in 0 until ended)
-        val lock = onCall.indexOf("showOverLock(false)", ended)
-        assertTrue(lock > ended)
-        assertTrue(onCall.indexOf("moveToBackAfterLastCall()", ended) > lock)
+        assertTrue(onCall.indexOf("send { it.onCall(call) }") in 0 until lock)
+        assertTrue(onCall.indexOf("if (call.state == CallStateMsg.ENDED) moveToBackAfterLastCall()") > lock)
         assertFalse("moveToBackAfterCall" in src("Messages.g.kt"), "no new host API for the shared Dart side")
     }
 
