@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 
@@ -120,7 +121,18 @@ class _AppLockState extends ConsumerState<AppLock> {
   }
 
   void _onRoute() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // The router can announce a route while the tree is still building (the
+    // first route, a redirect): decide again once that frame is done, never
+    // in the middle of its build.
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      binding.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      setState(() {});
+    }
   }
 
   Future<void> _unlock() async {

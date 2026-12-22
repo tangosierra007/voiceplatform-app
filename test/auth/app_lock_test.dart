@@ -23,6 +23,7 @@ void main() {
     WidgetTester tester,
     FakeBiometrics bio, {
     String at = '/recents',
+    Widget extra = const SizedBox.shrink(),
   }) async {
     SharedPreferences.setMockInitialValues({
       BiometricUnlockNotifier.storageKey: true,
@@ -47,11 +48,12 @@ void main() {
             location: () => route.value,
             routeChanges: route,
             child: Scaffold(
-              body: Center(
-                child: ElevatedButton(
-                  onPressed: () {},
-                  child: const Text(under),
-                ),
+              body: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  ElevatedButton(onPressed: () {}, child: const Text(under)),
+                  extra,
+                ],
               ),
             ),
           ),
@@ -80,6 +82,32 @@ void main() {
     route.value = '/recents';
     await tester.pump();
     expect(unlock, findsOneWidget);
+  });
+
+  testWidgets('a route announced during a build is decided after that frame', (
+    tester,
+  ) async {
+    // As the router does with its first route or a redirect: the change
+    // comes while widgets under the lock are building.
+    final tick = ValueNotifier(0);
+    addTearDown(tick.dispose);
+    await pumpLock(
+      tester,
+      FakeBiometrics(),
+      extra: ValueListenableBuilder<int>(
+        valueListenable: tick,
+        builder: (context, n, _) {
+          if (n == 1) route.value = '/incoming/call-2';
+          return const SizedBox.shrink();
+        },
+      ),
+    );
+    expect(unlock, findsOneWidget);
+    tick.value = 1;
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.pump();
+    expect(unlock, findsNothing);
   });
 
   testWidgets('5b: Transfer is covered', (tester) async {
