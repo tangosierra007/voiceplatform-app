@@ -6,6 +6,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.PowerManager
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -37,7 +38,10 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
         override fun onRegistration(event: RegistrationMsg) = send { it.onRegistration(event) }
         override fun onCall(call: CallMsg) {
             send { it.onCall(call) }
-            if (call.state == CallStateMsg.ENDED && !LinphoneEngine.hasLiveCall) showOverLock(false)
+            if (call.state == CallStateMsg.ENDED && !LinphoneEngine.hasLiveCall) {
+                showOverLock(false)
+                moveToBackAfterLastCall()
+            }
         }
         override fun onAudio(audio: AudioMsg) = send { it.onAudio(audio) }
         override fun onInputLevel(dbm0: Double) = send { it.onInputLevel(dbm0) }
@@ -62,9 +66,14 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
             if (a === activity) LinphoneEngine.onAppResumed()
         }
         override fun onActivityCreated(a: Activity, state: Bundle?) {}
-        override fun onActivityStarted(a: Activity) {}
+        // B989: whether the app is in front when a call rings ([AppFront]).
+        override fun onActivityStarted(a: Activity) {
+            if (a === activity) AppFront.app.activityStarted()
+        }
         override fun onActivityPaused(a: Activity) {}
-        override fun onActivityStopped(a: Activity) {}
+        override fun onActivityStopped(a: Activity) {
+            if (a === activity) AppFront.app.activityStopped(screenOn = screenOn())
+        }
         override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
         override fun onActivityDestroyed(a: Activity) {}
     }
@@ -135,7 +144,12 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
         activity?.application?.unregisterActivityLifecycleCallbacks(resumeCallbacks)
         activityBinding = null
         activity = null
+        AppFront.app.activityGone()
     }
+
+    /** False once the screen has gone off (PowerManager.isInteractive); true where it can't be told. */
+    private fun screenOn(): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isInteractive != false
 
     /**
      * The launcher activity is exported, so its intent extras are never
@@ -155,6 +169,23 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
         val a = activity ?: return
         a.setShowWhenLocked(on)
         a.setTurnScreenOn(on)
+    }
+
+    /**
+     * B989: the last call ended. If it rang while another app or the lock
+     * screen was in front and the user opened it from its notification, the
+     * app's task goes to the back, so that app (or the lock screen) shows
+     * again, as the phone's own dialler does. The activity isn't finished:
+     * the app stays warm, and its tabs are where the app's call flow left
+     * them. Only the plugin with the app's activity takes the hand-back (a
+     * plugin on another Flutter engine has none); [AppFront.moveBackNow]
+     * decides the rest.
+     */
+    private fun moveToBackAfterLastCall() {
+        val a = activity ?: return
+        if (!AppFront.app.moveBackNow(liveCall = LinphoneEngine.hasLiveCall)) return
+        LinphoneEngine.logLine("TELECOM", "last call ended: back to the app or lock screen in front when it rang")
+        a.moveTaskToBack(true)
     }
 
     // ---- host API
