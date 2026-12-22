@@ -120,3 +120,55 @@ class RegistrationRefusedNotifier extends Notifier<bool> {
     return false;
   }
 }
+
+/// Not registered for any other reason (FU464): the registration was
+/// cleared (an unregister, or the engine's service stopped), failed for TLS,
+/// a timeout or an unknown cause, or is still starting after [grace]. The
+/// status chip and the rail say "Not connected", never "Available": calls
+/// can't reach this phone. A network failure is [offlineProvider]'s, a
+/// refused password [registrationRefusedProvider]'s.
+///
+/// Before the engine has said anything (a late start of the app's side), it
+/// claims nothing: the status shows as before.
+final notConnectedProvider = NotifierProvider<NotConnectedNotifier, bool>(
+  NotConnectedNotifier.new,
+);
+
+class NotConnectedNotifier extends Notifier<bool> {
+  /// How long a start or a refresh (none, then progress) may take before the
+  /// chip says so.
+  static const grace = Duration(seconds: 10);
+
+  Timer? _starting;
+
+  @override
+  bool build() {
+    final sub = ref.watch(callEngineProvider).registration.listen(_on);
+    ref.onDispose(() {
+      sub.cancel();
+      _starting?.cancel();
+    });
+    return false;
+  }
+
+  void _on(RegistrationEvent r) {
+    if (r.state == RegistrationState.none ||
+        r.state == RegistrationState.progress) {
+      // What shows now stays meanwhile: "Not connected" after a failure or a
+      // clear, the status otherwise.
+      _starting ??= Timer(grace, () {
+        _starting = null;
+        state = true;
+      });
+      return;
+    }
+    _starting?.cancel();
+    _starting = null;
+    state = switch (r.state) {
+      RegistrationState.ok => false,
+      RegistrationState.failed =>
+        r.failure != RegistrationFailure.network && !isRegistrationRefusal(r),
+      _ => true,
+    };
+  }
+}

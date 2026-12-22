@@ -647,8 +647,7 @@ class _StatusChip extends ConsumerWidget {
         border: Colors.transparent,
       );
     }
-    // The edge refused the SIP credentials (task 3445). The other ways of
-    // not being registered still show the status (FU464).
+    // The edge refused the SIP credentials (task 3445): a tap asks again.
     if (ref.watch(registrationRefusedProvider)) {
       return _Chip(
         label: 'Not connected',
@@ -665,6 +664,20 @@ class _StatusChip extends ConsumerWidget {
             ),
           );
         },
+      );
+    }
+    // Not registered any other way (cleared, a TLS, timeout or unknown
+    // failure, or still starting after a while): calls can't reach this
+    // phone, so never "Available" (FU464). The engine retries by itself or
+    // on the next return to the app; nothing to tap, as with Offline.
+    if (ref.watch(notConnectedProvider)) {
+      return _Chip(
+        label: 'Not connected',
+        dot: c.statusBad,
+        background: c.surfaceRaised,
+        foreground: c.textMuted,
+        border: Colors.transparent,
+        semantics: 'Status: Not connected',
       );
     }
     final s = ref.watch(myStatusProvider) ?? StatusStatus.available;
