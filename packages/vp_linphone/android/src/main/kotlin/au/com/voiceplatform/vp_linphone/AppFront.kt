@@ -74,6 +74,20 @@ class AppFront {
         if (callId in rangOutside) handBack = true
     }
 
+    /**
+     * The user placed a call from the app (the keypad, Recents, Add call, a
+     * transfer's consult call): they are using the app, so its end doesn't
+     * hand the phone back. This also drops a hand-back left over from a call
+     * that ended away from its screen (Add call, then the caller hung up), so
+     * it can't move the app when this outgoing call ends. A later incoming
+     * call starts afresh in [ringing].
+     */
+    @Synchronized
+    fun dialled() {
+        handBack = false
+        rangOutside.clear()
+    }
+
     /** At the last call's end: true once if the app should go to the back. */
     @Synchronized
     fun takeHandBack(): Boolean {
@@ -85,7 +99,7 @@ class AppFront {
     }
 
     companion object {
-        /** The process's one, fed by [VpLinphonePlugin], [IncomingCallNotifier] and [CallActionActivity]. */
+        /** The process's one, fed by [VpLinphonePlugin], [IncomingCallNotifier], [CallActionActivity] and [LinphoneEngine]. */
         val app = AppFront()
     }
 }

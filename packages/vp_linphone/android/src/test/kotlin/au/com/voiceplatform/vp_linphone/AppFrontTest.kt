@@ -132,6 +132,46 @@ class AppFrontTest {
     }
 
     @Test
+    fun aHandBackNeverTakenDoesNotMoveALaterOutgoingCall() {
+        // Opened from the notification over Settings; the user went to Add
+        // call (the keypad) and the caller hung up, so the hand-back was
+        // never taken. Then the user calls out from the keypad: when that
+        // call ends on its screen, the app stays in front.
+        val f = inSettings()
+        f.ringing("c1", othersLive = false)
+        f.openedFromNotification("c1")
+        f.activityStarted()
+        f.dialled()
+        assertFalse(f.takeHandBack())
+    }
+
+    @Test
+    fun aCallPlacedDuringTheCallKeepsTheUserInTheApp() {
+        // Answered from the notification over Settings, then Add call and a
+        // second call dialled: the user is using the app, so no hand-back.
+        val f = inSettings()
+        f.ringing("c1", othersLive = false)
+        f.openedFromNotification("c1")
+        f.activityStarted()
+        f.dialled()
+        // A late re-show of the first call's notification changes nothing.
+        f.ringing("c1", othersLive = true)
+        f.openedFromNotification("c1")
+        assertFalse(f.takeHandBack())
+    }
+
+    @Test
+    fun anIncomingCallAfterAnOutgoingOneStillHandsBack() {
+        // dialled() only drops what came before: a later call that rings
+        // over Settings and is opened from its notification hands back.
+        val f = inSettings()
+        f.dialled()
+        f.ringing("c2", othersLive = false)
+        f.openedFromNotification("c2")
+        assertTrue(f.takeHandBack())
+    }
+
+    @Test
     fun aTokenForAnotherCallChangesNothing() {
         val f = inSettings()
         f.ringing("c1", othersLive = false)
@@ -166,6 +206,17 @@ class AppFrontTest {
         assertTrue("if (a === activity) AppFront.app.activityStopped(screenOn = screenOn())" in plugin)
         val detach = plugin.substringAfter("override fun onDetachedFromActivity() {").substringBefore("\n    }\n")
         assertTrue("AppFront.app.activityGone()" in detach)
+    }
+
+    @Test
+    fun aPlacedCallDropsTheHandBack() {
+        val call = src("LinphoneEngine.kt").substringAfter("fun call(number: String, callerId: String?): String {")
+            .substringBefore("\n    }\n")
+        val dialled = call.indexOf("AppFront.app.dialled()")
+        // Once the INVITE exists (a refused or failed call changes nothing),
+        // and before the Dart side hears of the call.
+        assertTrue(dialled > call.indexOf("val t = track(call)"))
+        assertTrue(dialled < call.indexOf("emitCall(t)"))
     }
 
     @Test

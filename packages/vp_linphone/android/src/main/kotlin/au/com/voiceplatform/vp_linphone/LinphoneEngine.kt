@@ -695,6 +695,8 @@ object LinphoneEngine {
             ?: throw VpFlutterError("invalid_state", "Call could not be placed")
         val t = track(call)
         log("call ${t.id} outgoing")
+        // B989: a call the user placed from the app never hands the phone back.
+        AppFront.app.dialled()
         service?.let { TelecomBridge.placeOutgoing(it, TelecomBridge.CallInfo(t.id, false, Rules.dialString(number), null)) }
         emitCall(t)
         return t.id

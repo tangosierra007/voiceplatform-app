@@ -154,4 +154,31 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await e.dispose();
   });
+
+  testWidgets('an outgoing call ended on its screen: asked once, and the '
+      'engine keeps the app in front', (tester) async {
+    // The ask is the same for every call; the engine says no for a call the
+    // user placed (AppFront.dialled), including after an earlier hand-back
+    // that was never taken (the Add call case above).
+    usePhone(tester);
+    final e = await _engine();
+    final extras = FakeExtras();
+    await tester.pumpWidget(await appUnderTest(engine: e, extras: extras));
+    await _settle(tester);
+    late String id;
+    await tester.runAsync(() async => id = await e.call('+61491570737'));
+    await _settle(tester);
+    expect(find.byType(InCallScreen), findsOneWidget);
+    await tester.runAsync(() async => e.remoteAnswer(id));
+    await _settle(tester);
+    expect(extras.moveToBackAsks, 0, reason: 'not while the call is up');
+    await tester.runAsync(() async => e.remoteHangup(id));
+    await _settle(tester);
+    expect(extras.moveToBackAsks, 1);
+    expect(find.byType(InCallScreen), findsNothing);
+    expect(find.byType(VpTabBar), findsOneWidget);
+    expect(find.byType(KeypadScreen), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await e.dispose();
+  });
 }
