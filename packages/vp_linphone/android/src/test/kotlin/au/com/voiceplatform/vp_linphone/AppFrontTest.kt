@@ -420,11 +420,12 @@ class AppFrontTest {
         val engine = src("LinphoneEngine.kt")
         val emit = engine.substringAfter("private fun emitCall(").substringBefore("private fun onCallState(")
         assertTrue("if (msg.state == CallStateMsg.CONNECTED) AppFront.app.callUp()" in emit)
-        val track = engine.substringAfter("private fun track(call: Call): Tracked {").substringBefore("\n    }\n")
+        // Not named after the function: the Play track guard reads a variable of that name as a track setting.
+        val newCall = engine.substringAfter("private fun track(call: Call): Tracked {").substringBefore("\n    }\n")
         // After the lookup of a known call, before the new one is added (so it isn't counted as another).
-        val told = track.indexOf("AppFront.app.tracked(othersLive = hasLiveCall)")
-        assertTrue(told > track.indexOf("idByPointer[ptr]?.let"))
-        assertTrue(told < track.indexOf("calls[id] = t"))
+        val told = newCall.indexOf("AppFront.app.tracked(othersLive = hasLiveCall)")
+        assertTrue(told > newCall.indexOf("idByPointer[ptr]?.let"))
+        assertTrue(told < newCall.indexOf("calls[id] = t"))
     }
 
     @Test
