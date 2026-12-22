@@ -194,6 +194,10 @@ final authProvider = NotifierProvider<AuthController, AuthState>(
 class AuthController extends Notifier<AuthState> {
   Completer<bool>? _refreshing;
 
+  /// Bumped by [signOutLocally]. A refresh that was in flight when the phone
+  /// signed out never writes its session back (3423 item 6b).
+  int _sessionEpoch = 0;
+
   @override
   AuthState build() {
     scheduleMicrotask(_restore);
@@ -399,6 +403,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<bool> _refresh() async {
+    final epoch = _sessionEpoch;
     final stored = await _store.read();
     if (stored == null) return false;
     final ts = _now().toUtc().toIso8601String();
@@ -414,6 +419,17 @@ class AuthController extends Notifier<AuthState> {
           signature: signature,
         ),
       );
+      // Write only over the session this refresh started from: not after a
+      // sign-out (the store was cleared and the device key deleted), and not
+      // over another session written meanwhile. Checked straight before the
+      // write, with no await between (3423 item 6b).
+      final current = await _store.read();
+      if (epoch != _sessionEpoch ||
+          current == null ||
+          current.deviceId != stored.deviceId ||
+          current.refreshToken != stored.refreshToken) {
+        return false;
+      }
       await _store.write(
         StoredSession(deviceId: stored.deviceId, refreshToken: t.refreshToken),
       );
@@ -440,7 +456,11 @@ class AuthController extends Notifier<AuthState> {
         } else {
           await signOutLocally(notice: SignInFailure.signInAgainNotice(info));
         }
-      } else if (status == 403 && data is Map<String, Object?>) {
+      } else if (status == 403 &&
+          data is Map<String, Object?> &&
+          data['error'] == 'licence_basic') {
+        // Only the platform's licence refusal (the contract's one 403 here).
+        // Any other 403, such as a proxy's JSON, signs no one out (3423 6d).
         await signOutLocally();
         final refusal = LicenceRefusal.fromJson(data);
         // After the wipe, so it outlives this sign-out (Q364-1).
@@ -490,6 +510,7 @@ class AuthController extends Notifier<AuthState> {
   /// key, and each store in [localDataWipersProvider] (settings, the
   /// address-book values held for the scrubber, playback).
   Future<void> signOutLocally({String? notice}) async {
+    _sessionEpoch++;
     for (final wipe in ref.read(localDataWipersProvider)) {
       try {
         await wipe();

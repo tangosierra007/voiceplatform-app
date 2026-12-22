@@ -546,6 +546,9 @@ class MockServer {
     if (token == SignInFixtures.basicRefreshToken) {
       return r.json(403, _basicRefusal());
     }
+    if (token == SignInFixtures.otherForbiddenRefreshToken) {
+      return r.json(403, {'error': 'forbidden', 'message': 'Blocked'});
+    }
     if (ts.difference(now()).abs() > const Duration(minutes: 2)) {
       return r.error(400, 'validation', 'timestamp must be within 2 minutes');
     }

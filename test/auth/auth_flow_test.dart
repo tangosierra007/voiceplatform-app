@@ -391,6 +391,46 @@ void main() {
       expect(c.read(authProvider), isA<LicenceRefused>());
     });
 
+    test('3423 6d: a 403 that is not licence_basic signs no one out', () async {
+      await signIn();
+      await store.write(
+        StoredSession(
+          deviceId: uid(0x6, 1),
+          refreshToken: SignInFixtures.otherForbiddenRefreshToken,
+        ),
+      );
+      expect(await auth().refresh(), isFalse);
+      expect(c.read(authProvider), isA<SignedIn>());
+      expect(
+        store.session?.refreshToken,
+        SignInFixtures.otherForbiddenRefreshToken,
+      );
+      expect(keys.deletes, 0);
+    });
+
+    test('3423 6b: a refresh in flight at sign-out never writes the session '
+        'back', () async {
+      await signIn();
+      // Started first: it reads the stored session, then waits on the server.
+      final inFlight = auth().refresh();
+      await auth().signOutLocally();
+      expect(store.session, isNull);
+      expect(await inFlight, isFalse);
+      expect(store.session, isNull, reason: 'not written back');
+      expect(c.read(accessTokenProvider), isNull);
+      expect(c.read(authProvider), isA<NotSignedIn>());
+    });
+
+    test('3423 6b: the refresh after a sign-in again still works', () async {
+      await signIn();
+      await auth().signOutLocally();
+      now = now.add(const Duration(seconds: 61)); // past the email resend wait
+      await signIn();
+      final before = store.session!.refreshToken;
+      expect(await auth().refresh(), isTrue);
+      expect(store.session!.refreshToken, isNot(before));
+    });
+
     test('a 401 on an API call refreshes once and retries', () async {
       await signIn();
       now = now.add(const Duration(minutes: 16));
