@@ -12,7 +12,6 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
 import org.linphone.core.Account
 import org.linphone.core.AudioDevice
-import org.linphone.core.AuthInfo
 import org.linphone.core.Call
 import org.linphone.core.CallParams
 import org.linphone.core.Core
@@ -32,8 +31,8 @@ import org.linphone.core.TransportType
  * (the foreground service) and lives exactly as long as it does. Everything
  * here runs on the main looper, where liblinphone iterates.
  *
- * Credentials: the password is handed to liblinphone's in-memory AuthInfo, to
- * the log scrubber and to [CredentialStore] (Keystore-encrypted, so a push can
+ * Credentials: the password is handed to liblinphone's in-memory AuthInfo (the
+ * Core's own copy, removed on sign-out: [CoreAuth]), to the log scrubber and to [CredentialStore] (Keystore-encrypted, so a push can
  * re-register while the app is not running). The Core's config has no file;
  * the password is never logged and never in an event.
  */
@@ -62,7 +61,6 @@ object LinphoneEngine {
     private var logFile: CallLogFile? = null
     private var core: Core? = null
     private var account: Account? = null
-    private var authInfo: AuthInfo? = null
     private var domain: String? = null
     private var service: EngineService? = null
 
@@ -265,7 +263,6 @@ object LinphoneEngine {
         endTrackedCalls()
         core = null
         account = null
-        authInfo = null
         domain = null
         calls.clear()
         idByPointer.clear()
@@ -492,12 +489,15 @@ object LinphoneEngine {
         applyPush(params, pushProvider, pushPrid, pushParam)
 
         val auth = factory.createAuthInfo(authUsername, null, password, null, null, sipDomain)
-        c.addAuthInfo(auth)
-        val acc = c.createAccount(params)
-        check(c.addAccount(acc) == 0) { "addAccount failed" }
+        CoreAuth.add(c, auth)
+        val acc = try {
+            c.createAccount(params).also { check(c.addAccount(it) == 0) { "addAccount failed" } }
+        } catch (t: Throwable) {
+            CoreAuth.forgetAll(c)
+            throw t
+        }
         c.defaultAccount = acc
         account = acc
-        authInfo = auth
         domain = sipDomain
         log("register ${if (pushPrid != null) "with" else "without"} push params, expires $expiresSeconds")
     }
@@ -532,6 +532,9 @@ object LinphoneEngine {
         val c = core
         val acc = account
         if (c == null || acc == null) {
+            // A Core with no account can still hold a password (a register
+            // that failed after its AuthInfo went in).
+            c?.let { CoreAuth.forgetAll(it) }
             scrubber.clearSecrets()
             return done()
         }
@@ -568,6 +571,13 @@ object LinphoneEngine {
         appContext = null
     }
 
+    /** A JVM test's stand-in Core and account (liblinphone's own need the native library). */
+    @VisibleForTesting
+    internal fun useCoreForTest(c: Core?, acc: Account?) {
+        core = c
+        account = acc
+    }
+
     private val unregisterTimeout = Runnable { finishUnregister() }
 
     private fun finishUnregister() {
@@ -578,13 +588,11 @@ object LinphoneEngine {
         done?.invoke()
     }
 
-    /** Forgets the account and its password (liblinphone's copy and ours). */
+    /** Forgets the account and its password (liblinphone's own AuthInfo objects, and ours). */
     private fun dropAccount(c: Core) {
         account?.let { c.removeAccount(it) }
-        authInfo?.let { c.removeAuthInfo(it) }
-        c.clearAllAuthInfo()
+        CoreAuth.forgetAll(c)
         account = null
-        authInfo = null
         scrubber.clearSecrets()
     }
 
