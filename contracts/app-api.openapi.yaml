@@ -1242,7 +1242,7 @@ components:
       description: >-
         Android sends provider and token only, as before; environment and kind are APNs
         only and refused with fcm. An iPhone puts each of its two tokens: kind voip (the
-        PushKit token; incoming_call is a VoIP push, and from #899 so is call_cancelled)
+        PushKit token; incoming_call and call_cancelled are VoIP pushes)
         and kind alert (the default; every other type), each with the APNs environment of
         its build. An APNs token is 64 to 200 hex characters; any other token is refused
         with 400.
@@ -1533,21 +1533,22 @@ components:
         - `incoming_call`: a VoIP push (`apns-push-type: voip`, topic
           `au.com.voiceplatform.app.voip`, to the PushKit token). PushKit hands the app the
           whole payload, which is exactly `{"type", "pushId", "sentAt"}`, with no `aps`.
-        - `call_cancelled`: from #899, after iOS's device proof: a VoIP push like
-          `incoming_call`, exactly `{"type", "pushId", "sentAt"}` with no `aps`, under its
-          call's `pushId`, and only to an iPhone whose branch never got the call's INVITE
-          (the SIP CANCEL ends a call that rang). Because it is a VoIP push, the app must
-          report it to CallKit under the call's UUID (CallKit answers `callUUIDAlreadyExists`
-          while the call still shows) and then end it at once (`.remoteEnded`), or iOS kills
-          the app and in time stops its VoIP pushes. That is the device proof #899 is gated
-          on. Until then `call_cancelled` is not sent to APNs.
+        - `call_cancelled`: a VoIP push like `incoming_call`, exactly
+          `{"type", "pushId", "sentAt"}` with no `aps`, under its call's `pushId`, and only
+          to an iPhone whose branch never got the call's INVITE (the SIP CANCEL ends a call
+          that rang). It goes only after its call's `incoming_call` went to that iPhone: a
+          cancel that comes first stops that `incoming_call`, and neither is sent. Because
+          it is a VoIP push, the app must report it to CallKit under the call's UUID
+          (CallKit answers `callUUIDAlreadyExists` while the call still shows) and then end
+          it at once (`.remoteEnded`), or iOS kills the app and in time stops its VoIP
+          pushes. #899 made it so, gated on iOS's device proof of that.
         - Every other type: an alert (`apns-push-type: alert`, topic
           `au.com.voiceplatform.app`, to the alert token). The payload is
           `{"aps": {"alert": {"loc-key": "push.<type>"}, "mutable-content": 1}, "type",
           "pushId", "sentAt"}`, plus `"deviceId"` on `signed_out`. The app localises the
           `loc-key`; the text is never content. iOS shows an alert to the user.
         - Headers: `apns-priority: 10`. `apns-id` is the `pushId`, except on a
-          `call_cancelled` (from #899), whose `apns-id` is a random id of its own.
+          `call_cancelled`, whose `apns-id` is a random id of its own.
           `apns-expiration` is `sentAt` plus the type's time to live, in epoch seconds:
           10 s for `incoming_call` and `call_cancelled`, 1 h for `voicemail`, `message` and
           `config`, 24 h for `signed_out`.
@@ -1561,7 +1562,7 @@ components:
           }
         pushId:
           type: string
-          description: "For de-duplication and the Homer trace. Random per push, and per device for a call push: an `incoming_call`'s is the edge's lower-case v4 UUID (#888), and a push-woken device's INVITE carries the same id in `X-VP-Push-Id`, so the app matches the call to its push by it; an INVITE without the header means unknown (match by time), not 'not pushed'. A `call_cancelled` reuses its call's `pushId` on an iPhone (from #899), so it is never a duplicate of its call's push; on Android it has a fresh one."
+          description: "For de-duplication and the Homer trace. Random per push, and per device for a call push: an `incoming_call`'s is the edge's lower-case v4 UUID (#888), and a push-woken device's INVITE carries the same id in `X-VP-Push-Id`, so the app matches the call to its push by it; an INVITE without the header means unknown (match by time), not 'not pushed'. A `call_cancelled` reuses its call's `pushId` on an iPhone, so it is never a duplicate of its call's push; on Android it has a fresh one."
         sentAt: { type: string, format: date-time }
         deviceId:
           type: string
@@ -1575,18 +1576,22 @@ components:
         # fcm: data, or none. apns: voip, alert, or none. none means never sent by design.
         # fcm-push-id and apns-push-id: the pushId sent. random: a fresh v4 UUID per push.
         # call: the call's own id, which the edge names. apns-id: the header. push-id means
-        # the pushId; random means an id of its own.
+        # the pushId; random means an id of its own. call_cancelled's apns line is for a
+        # cancel the edge names (a pushId) after its call's incoming_call went out; the
+        # gateway sends no other cancel to an iPhone.
         by-type:
           incoming_call:
             fcm: data
-            fcm-push-id: random
+            fcm-push-id: call
             apns: voip
-            apns-push-id: random
+            apns-push-id: call
             apns-id: push-id
           call_cancelled:
             fcm: data
             fcm-push-id: random
-            apns: none
+            apns: voip
+            apns-push-id: call
+            apns-id: random
           voicemail:
             fcm: data
             fcm-push-id: random
