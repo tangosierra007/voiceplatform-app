@@ -229,7 +229,8 @@ object LinphoneEngine {
         if (core != null) return
         initLogging(context)
         val factory = Factory.instance()
-        // A config with no file: nothing (auth info included) is written to disk.
+        // A config with no file: nothing from it (auth info included) is written
+        // to disk. liblinphone's call-history database is separate: [CoreHistory].
         val config = factory.createConfigFromString("")
         lastInstance?.let { config.setString("misc", "uuid", it) }
         // Telecom owns hold (VpConnection.onHold) and takes the audio focus just
@@ -560,6 +561,23 @@ object LinphoneEngine {
         CredentialStore(context).clear()
         VpPush.forget(context)
         logFile?.clear()
+        forgetCoreHistory(context)
+    }
+
+    /**
+     * liblinphone's call history ([CoreHistory]): a running Core empties its
+     * call log (its database stays open); with no Core the database files go,
+     * and the next Core starts a new one.
+     */
+    private fun forgetCoreHistory(context: Context) {
+        val c = core
+        if (c != null) {
+            c.clearCallLogs()
+            log("call history cleared")
+        } else {
+            val gone = CoreHistory.delete(context.filesDir)
+            if (gone.isNotEmpty()) log("call history deleted")
+        }
     }
 
     @VisibleForTesting
