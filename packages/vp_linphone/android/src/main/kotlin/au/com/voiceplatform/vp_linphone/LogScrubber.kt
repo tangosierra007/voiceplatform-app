@@ -48,7 +48,10 @@ class LogScrubber {
             Regex("""(?i)\b(response|rspauth|nextnonce|cnonce|nonce|opaque|nc)\s*=\s*("[^"]*"|[^,\s;>]+)""") to "$1=$REDACTED",
             // password=..., pass=..., passwd: ..., ha1 = "...", JSON "password":"..."
             Regex("""(?i)\b(password|passwd|pass|pwd|ha1|secret)("?\s*[=:]\s*)("[^"]*"|[^\s,;&>"}]+)""") to "$1$2$REDACTED",
-            // RFC 8599 push token and other tokens, also as JSON keys.
+            // RFC 8599 push token. An APNs pn-prid holds two tokens joined by
+            // "&" (remote and VoIP), so "&" doesn't end its value (iOS review).
+            Regex("""(?i)\b(pn-prid)("?\s*[=:]\s*)("[^"]*"|[^;,\s>"}]+)""") to "$1$2$REDACTED",
+            // Other tokens, also as JSON keys.
             Regex("""(?i)\b(pn-prid|prid|token|access_token|refresh_token)("?\s*[=:]\s*)("[^"]*"|[^;,\s>&"}]+)""") to "$1$2$REDACTED",
             Regex("""(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+""") to "Bearer $REDACTED",
             // SDES-SRTP master key and salt (RFC 4568 a=crypto key-params,
@@ -61,10 +64,47 @@ class LogScrubber {
         // Runs of 6 or more digits, allowing up to two of " -()./" between
         // digits (0491 570 737, 0491.570.737, (03) 5550 1201). A dotted IPv4
         // address is kept: it is not a phone number and helps support.
-        private val DIGITS = Regex("""\+?\d(?:[ ()\-./]{0,2}\d){5,}""")
+        private const val SEPARATORS = " ()-./"
         private val IPV4 = Regex("""^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$""")
 
-        private fun digits(s: String): String =
-            DIGITS.replace(s) { m -> if (IPV4.matches(m.value)) m.value else NUMBER }
+        private fun isDigit(c: Char) = c in '0'..'9'
+
+        /**
+         * The same matches as the Dart rule `\+?\d(?:[ ()\-./]{0,2}\d){5,}`,
+         * found in one pass with no regex. Java's regex recursed once per
+         * digit there, so an extremely long run of digits overflowed the
+         * stack (iOS review, finding 3).
+         */
+        private fun digits(s: String): String {
+            val out = StringBuilder(s.length)
+            var copied = 0
+            var i = 0
+            while (i < s.length) {
+                if (!isDigit(s[i])) {
+                    i++
+                    continue
+                }
+                val start = if (i > 0 && s[i - 1] == '+') i - 1 else i
+                var count = 1
+                var end = i + 1 // just after the run's last digit
+                while (true) {
+                    var k = end
+                    while (k < s.length && k - end < 2 && s[k] in SEPARATORS) k++
+                    if (k < s.length && isDigit(s[k])) {
+                        count++
+                        end = k + 1
+                    } else {
+                        break
+                    }
+                }
+                if (count >= 6) {
+                    val run = s.substring(start, end)
+                    out.append(s, copied, start).append(if (run.length <= 15 && IPV4.matches(run)) run else NUMBER)
+                    copied = end
+                }
+                i = end
+            }
+            return out.append(s, copied, s.length).toString()
+        }
     }
 }

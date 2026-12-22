@@ -116,6 +116,12 @@ void main() {
       );
     });
 
+    // iOS review, finding 3 (found in vp_linphone's Kotlin rule; this rule is checked too).
+    test('an extremely long run of digits is still removed', () {
+      expect(s.scrub('a ${'5' * 100000} b'), 'a [n] b');
+      expect(s.scrub('a ${List.filled(50000, '05').join(' ')} b'), 'a [n] b');
+    });
+
     test('phone numbers: any 6+ digit run, with separators', () {
       for (final n in [
         '0491570737',

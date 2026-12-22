@@ -60,6 +60,12 @@ void main() {
     expect(sixDigits.hasMatch(s.scrub('a 0355501201 b 61355501201')), isFalse);
   });
 
+  // iOS review, finding 3 (found in the Kotlin rule; the Dart rule is checked too).
+  test('an extremely long run of digits is still removed', () {
+    expect(s.scrub('a ${'5' * 100000} b'), 'a [n] b');
+    expect(s.scrub('a ${List.filled(50000, '05').join(' ')} b'), 'a [n] b');
+  });
+
   test('short numbers, ports and addresses survive', () {
     const line = 'ext 204 port 5061 ip 192.0.2.20 code 486';
     expect(s.scrub(line), line);

@@ -108,6 +108,12 @@ final class DiagnosticsScrubber {
       RegExp(r'''\b(response|rspauth|nextnonce|cnonce|nonce|opaque|nc)\s*=\s*("[^"]*"|'[^']*'|[^,\s;>]+)''', caseSensitive: false),
       (m) => '${m[1]}=$redacted',
     ),
+    // RFC 8599 push token. An APNs pn-prid holds two tokens joined by "&"
+    // (remote and VoIP), so "&" doesn't end its value (iOS review).
+    (
+      RegExp(r'''\b(pn-prid)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;>"'}]+)''', caseSensitive: false),
+      (m) => '${m[1]}${m[2]}$redacted',
+    ),
     // Password, secret and token pairs, with plain or quoted keys and values.
     (
       RegExp(r'''\b(\w*(?:password|passwd|secret|token)|pass|pwd|ha1|pn-prid|prid)(["']?\s*[=:]\s*)''' + _value, caseSensitive: false),

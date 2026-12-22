@@ -30,6 +30,11 @@ const sharedScrubCases = <(String, String)>[
     'Contact: <sip:app-x@192.0.2.10;transport=tls;pn-provider=fcm;pn-prid=dXk3:APA91bH-x_y;pn-param=voiceplatform-app>',
     'Contact: <sip:app-x@192.0.2.10;transport=tls;pn-provider=fcm;pn-prid=[scrubbed];pn-param=voiceplatform-app>',
   ),
+  // An APNs pn-prid: two tokens joined by "&" (fake, low-entropy values).
+  (
+    'Contact: <sip:app-x@192.0.2.10;pn-provider=apns;pn-prid=FAKEAPNSREMOTEAAAA:remote&FAKEAPNSVOIPBBBB:voip;pn-param=ABCD.app>',
+    'Contact: <sip:app-x@192.0.2.10;pn-provider=apns;pn-prid=[scrubbed];pn-param=ABCD.app>',
+  ),
   (
     'Authorisation Bearer abc.def-ghi_jkl ok',
     'Authorisation Bearer [scrubbed] ok',

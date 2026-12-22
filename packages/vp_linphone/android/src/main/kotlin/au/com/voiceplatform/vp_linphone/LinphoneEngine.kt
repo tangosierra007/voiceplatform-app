@@ -1484,8 +1484,11 @@ object LinphoneEngine {
         override fun onLastCallEnded(core: Core) {
             main.removeCallbacks(levelTick)
             updateService()
-            // A few seconds more so the call's teardown is in the log.
-            main.postDelayed({ logFile?.endCall() }, 3000)
+            // A few seconds more so the call's teardown is in the log. A call
+            // that starts in those seconds ends this tail and gets its own log;
+            // the delayed end then leaves that new call alone (iOS review).
+            val ending = logFile?.beginTail()
+            main.postDelayed({ logFile?.endTail(ending) }, 3000)
             // A background registration's Core no service took over stops now (posted: not in its own callback).
             main.post { headless.onLastCallEnded() }
         }
