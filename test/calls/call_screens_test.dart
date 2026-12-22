@@ -312,6 +312,40 @@ void main() {
     });
   });
 
+  group('Refused registration', () {
+    testWidgets('the chip says Not connected; a tap asks for new credentials',
+        (tester) async {
+      usePhone(tester);
+      final e = await _engine();
+      await tester.pumpWidget(await appUnderTest(engine: e));
+      await _settle(tester);
+      expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+
+      e.failNextRegistration(RegistrationFailure.badCredentials, sipCode: 401);
+      await e.register(_account);
+      await _settle(tester);
+      expect(find.text('Not connected'), findsOneWidget);
+
+      final retries = ProviderScope.containerOf(
+        tester.element(find.byType(KeypadScreen)),
+      ).read(registrationRetriesProvider);
+      var asked = 0;
+      final sub = retries.requests.listen((_) => asked++);
+      addTearDown(sub.cancel);
+      await tester.tap(
+        find.bySemanticsLabel('Status: Not connected. Try again'),
+      );
+      await _settle(tester);
+      expect(asked, 1);
+
+      // New credentials, taken.
+      await e.register(_account);
+      await _settle(tester);
+      expect(find.text('Not connected'), findsNothing);
+      expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+    });
+  });
+
   group('Microphone', () {
     testWidgets('refused: AppMicrophone; Open Settings; desk phone instead', (
       tester,
