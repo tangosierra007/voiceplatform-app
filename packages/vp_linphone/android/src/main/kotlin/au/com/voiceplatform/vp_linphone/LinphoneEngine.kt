@@ -236,6 +236,8 @@ object LinphoneEngine {
         // after placeCall. Left at its default, liblinphone reads that as a loss
         // and pauses a call already answered, for good: *97 on a fresh start.
         config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
+        // A REFER from the far end never makes this device call anyone (default 1: liblinphone dials the Refer-To itself).
+        config.setInt("sip", "auto_accept_refer", 0)
         val c = factory.createCoreWithConfig(config, context)
         coreInstance = lastInstance
         try {
