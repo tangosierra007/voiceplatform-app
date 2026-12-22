@@ -86,8 +86,10 @@ abstract class SigninClient {
   /// on its next connection, once. Revokes the device as Sign out does (its registration.
   /// removed, tokens and push token ended, audited `app.device_revoked` with reason.
   /// `signed_out`). Accepted up to 30 days after the timestamp. 204 also when the device was.
-  /// already revoked; 401 `refresh_invalid` for a wrong signature, token or age. On 204 or any.
-  /// 4xx the app drops the record; on no answer or a 5xx it keeps it for the next connection.
+  /// already revoked; 401 `refresh_invalid` for a wrong signature, token or age. Limited per.
+  /// source address: 30 posts in 10 minutes, then 503 `rate_limited` with Retry-After (FU347).
+  /// On 204 or any 4xx the app drops the record; on no answer or a 5xx it keeps it for the next.
+  /// connection.
   @POST('/auth/sign-out')
   Future<void> postAuthSignOut({
     @Body() required RefreshInput body,
