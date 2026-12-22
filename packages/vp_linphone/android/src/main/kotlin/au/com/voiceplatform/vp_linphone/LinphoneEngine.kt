@@ -251,6 +251,7 @@ object LinphoneEngine {
         }
         core = c
         log("core started ${c.version}")
+        log("auto_accept_refer ${c.config.getInt("sip", "auto_accept_refer", 1)}")
         emitAudio()
     }
 
@@ -1373,6 +1374,8 @@ object LinphoneEngine {
             judge = { s -> endIfInsecure(t, s) },
         )
         if (endingNow) return
+        // A far end's REFER (auto_accept_refer 0: nothing dialled) is an event, not a state: the call stays as it was.
+        if (state == Call.State.Referred && !t.transferring) return
         var mapped = Mapping.callState(state) ?: return
         if (mapped == CallStateMsg.CONNECTED && t.connectedAt == null) t.connectedAt = System.currentTimeMillis()
         if (t.transferring && mapped != CallStateMsg.ENDED) mapped = CallStateMsg.TRANSFERRING
