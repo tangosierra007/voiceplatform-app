@@ -26,6 +26,8 @@ class PushReceiver : BroadcastReceiver() {
             "type" to extras.getString("type"),
             "pushId" to extras.getString("pushId"),
             "sentAt" to extras.getString("sentAt"),
+            // signed_out only: the device it signs out (contract, PushMessage).
+            "deviceId" to extras.getString("deviceId"),
         )
         VpPush.get(context).onMessage(data)
     }
@@ -70,6 +72,12 @@ object VpPush {
                 override fun sleep() = LinphoneEngine.sleepAfterPush(app)
                 override fun hasLiveCall() = LinphoneEngine.hasLiveCall
                 override fun signOut() = LinphoneEngine.signOutFromPush(app)
+                override fun ownDeviceId() =
+                    PushHandler.deviceIdOfInstance(CredentialStore(app).load()?.instanceId)
+                override fun note(message: String) {
+                    LinphoneEngine.attach(app)
+                    LinphoneEngine.logLine("PUSH", message)
+                }
                 override fun deliver(push: PushHandler.PushData) {
                     val msg = PushMsg(push.type, push.pushId, push.sentAt)
                     if (appListeners.isEmpty()) addPending(app, msg) else appListeners.forEach { it.onPush(msg) }
@@ -99,8 +107,8 @@ object VpPush {
     }
 
     /** Debug and example-app entry: hand a data message to the handler as FCM would. */
-    fun simulate(context: Context, type: String, pushId: String, sentAt: String? = null): Boolean =
-        get(context).onMessage(mapOf("type" to type, "pushId" to pushId, "sentAt" to sentAt))
+    fun simulate(context: Context, type: String, pushId: String, sentAt: String? = null, deviceId: String? = null): Boolean =
+        get(context).onMessage(mapOf("type" to type, "pushId" to pushId, "sentAt" to sentAt, "deviceId" to deviceId))
 
     private fun addPending(context: Context, msg: PushMsg) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
