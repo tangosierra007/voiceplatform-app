@@ -3,7 +3,7 @@ description: "VoicePlatform phone and desktop app"
 publish_to: 'none'
 
 # versionName+versionCode on Android. Sent as `X-VP-App: android/<version>`.
-version: 1.0.6+7
+version: 1.0.7+8
 
 environment:
   sdk: ^3.13.7
@@ -31,8 +31,9 @@ dependencies:
   flutter_zxing: ^3.1.0
   device_info_plus: ^13.3.0
   sentry_flutter: 10.2.0
-  # 12.x: 13 and later compile against SDK 37, which CI doesn't install.
-  permission_handler: ^12.0.1
+  # 13.x compiles against Android SDK 37 (android/app compileSdk 37, and CI
+  # installs platform 37.0).
+  permission_handler: ^13.1.1
   flutter_contacts: ^2.6.0
   just_audio: ^0.10.6
   audio_session: ^0.2.4
