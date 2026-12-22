@@ -28,6 +28,9 @@ A normal permission with no declaration form; listed here for the permissions re
 - User-visible: yes, the ongoing call notification and Android's microphone indicator.
 - Video: the same video, TJ's unlisted demo video, covers it (entered 22 Dec).
 - Console task chosen: background audio input (microphone).
+- **Wording to fix in Play Console (found by task 3454, for TJ):** the app also uses the microphone outside calls, while it's open on screen, when the user records a voicemail greeting. No foreground service is involved. So "The microphone is used only while a call is in progress" is true of the foreground service, not of the app. Proposed text:
+
+  > During a call the app captures the user's voice from the microphone and sends it to the other party. The microphone foreground service runs only while a call is in progress, and stops when the call ends. Outside calls, the app uses the microphone only while it's open on screen, when the user records a voicemail greeting. The user is asked for microphone permission when their first call starts or when they first record a greeting. The app doesn't record calls.
 
 ## Full-screen intent (`USE_FULL_SCREEN_INTENT`)
 

@@ -4,6 +4,7 @@
 FOR TJ'S APPROVAL (task 3346, 22 Dec 2026). Not published yet: the public page (gh-pages, privacy/index.html) still shows the 4 November text until TJ approves this and it is published.
 What changed: rows for the account you sign in with, the mobile and forwarding numbers, and the numbers you call or text (Play Data safety: User IDs, Phone number, Contacts); the contacts wording; a keeping period for the mobile and forwarding numbers; and a new "How to request deletion of your data" section, which the Play data-deletion link (this page) must show.
 New promises for TJ to check: we check a deletion request with the workplace before deleting; we tell the person by email when it's done; the "Delete my data" subject line; texts, call history and call recordings on the workplace's lines are the workplace's to delete early.
+Task 3454 (23 Dec): the default keeping periods for call recordings, voicemail messages and texts now match the platform's (decisions 130, 280 and 316, TJ's); the device key, the voicemail PIN and the audit record of account actions are added.
 When publishing: replace the date placeholder below with the publishing date, and delete this comment.
 -->
 
@@ -16,15 +17,16 @@ This policy covers the VoicePlatform app for Android (package `au.com.voiceplatf
 | What | Why | Where it goes |
 | --- | --- | --- |
 | Your work email address | To sign you in. You type it, or scan a sign-in code from the portal. | VoicePlatform's servers, and the email service that delivers your sign-in email. |
-| The account you sign in with | To keep you signed in, and to tie your calls, texts, greetings and devices to your workplace's account. The app sends a sign-in token with each request, and a device identifier when it renews your sign-in. | VoicePlatform's servers. |
+| The account you sign in with | To keep you signed in, and to tie your calls, texts, greetings and devices to your workplace's account. The app sends a sign-in token with each request, and a device identifier when it renews your sign-in. At sign-in it also sends the public half of a key it keeps in your phone's secure storage, so only your phone can renew your sign-in. | VoicePlatform's servers. |
 | Mobile and forwarding numbers you enter | Only if you fill them in under "When I don't answer" in Me, so calls you don't answer can ring your mobile or go to another number. Clearing a field removes the number. | VoicePlatform's servers, with your workplace's account. |
 | Numbers you call or text | To connect your calls and texts. Each number is kept in your call history (with the time and length of the call) and in your message threads, which you can see in the app. | Your workplace's account on VoicePlatform, and the phone carriers that connect calls and texts outside your workplace. |
 | Your phone's model and the app version | To show your signed-in devices in the app and the portal, and to tell you when an update is needed. | VoicePlatform's servers. |
-| Your phone's internet (IP) address | To connect your calls, and to limit repeated sign-in attempts. | VoicePlatform's servers, where it's kept with your sign-in requests for a short time and with your call records. |
+| Your phone's internet (IP) address | To connect your calls, and to limit repeated sign-in attempts. | VoicePlatform's servers, where it's kept with your sign-in requests for a short time, with your call records, and in our record of account actions such as signing in. |
 | A push token from Google Firebase Cloud Messaging | To wake the app when a call or text comes in. Push messages carry no names, numbers or message text. | VoicePlatform's servers and Google, which delivers the push. |
 | Crash and error reports | To find and fix faults. Each report is cleaned on your phone before it's sent: passwords, sign-in codes, tokens, email addresses, phone numbers and anything from your phone's contacts are removed. Short numbers such as internal extensions can remain. A report also carries technical details such as your phone's model, its Android version and the app version. No screenshots are included and no IP address is attached. | A crash reporting server we run ourselves (GlitchTip), not a third-party service. |
 | Call logs you choose to send | Only when you tap "Send call logs to support". The log of your last call is cleaned on your phone the same way, then cleaned again on our servers. | VoicePlatform's servers, seen by platform and reseller support for your workplace. |
 | Voicemail greetings you record | So callers hear your greeting. | Your workplace's voicemail on VoicePlatform. |
+| A voicemail PIN, if you change it in the app | To protect your voicemail box. | Your workplace's voicemail on VoicePlatform, stored as a hash, never as the PIN itself. |
 | Texts you send and read | To send and show texts on your workplace's mobile line. | Your workplace's account on VoicePlatform, like texts sent from the portal. |
 | Your voice during a call | To carry the call to the other person. | Passes through VoicePlatform's servers while the call is in progress. It isn't end-to-end encrypted, and the app doesn't record or store it. |
 
@@ -50,8 +52,10 @@ We don't sell your data or share it for advertising. Google delivers push messag
 ## How long we keep it
 
 - Call and billing records: up to 10 years.
-- Call recordings, if your workplace records calls: 90 days by default. Your workplace can choose a different period.
-- Voicemail messages and texts: 365 days by default. Your workplace can choose a different period.
+- Call recordings, if your workplace records calls: 365 days by default. Your workplace can choose a different period.
+- Voicemail messages: 60 days by default. Your workplace can choose a different period.
+- Texts: 365 days by default. Your workplace can choose a different period.
+- Our record of account actions, such as signing in: 2 years, then archived for 7 years.
 - Crash reports: 90 days.
 - Call logs you send to support: 30 days.
 - Mobile and forwarding numbers you enter: until you clear them, or your account is deleted.
