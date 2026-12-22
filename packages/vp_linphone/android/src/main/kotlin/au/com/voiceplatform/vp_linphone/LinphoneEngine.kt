@@ -236,6 +236,11 @@ object LinphoneEngine {
         // after placeCall. Left at its default, liblinphone reads that as a loss
         // and pauses a call already answered, for good: *97 on a fresh start.
         config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
+        // A second call from a number already on a call with this phone (the same
+        // caller again, a queue or hunt group presenting the same number) must
+        // ring as a waiting call. Left at its default (1), liblinphone answers it
+        // 486 "Busy - duplicated call" itself, and the user never sees it.
+        config.setInt("sip", "reject_duplicated_calls", 0)
         val c = factory.createCoreWithConfig(config, context)
         coreInstance = lastInstance
         try {

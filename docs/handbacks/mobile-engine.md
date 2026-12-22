@@ -22,6 +22,7 @@ Branch `feat/linphone-plugin` from `main` at `0524434`. One PR, not merged.
   - Video off, chat off, liblinphone's own push handling off.
   - DTMF by RFC 4733 only (no SIP INFO).
   - Incoming timeout 600 s, so the platform's no-answer timer decides when ringing stops.
+  - `[sip] reject_duplicated_calls` is 0: a second call from a number already on a call with the phone rings as a waiting call. liblinphone's default (1) answers it 486 "Busy - duplicated call" by itself.
 - **Codecs:** opus, G722, PCMA, PCMU in that order, plus telephone-event. Every other payload type is disabled.
 - **Registration:**
   - Identity `sip:<authUsername>@<domain>`. Server (Request-URI) `sip:<domain>;transport=tls`.
