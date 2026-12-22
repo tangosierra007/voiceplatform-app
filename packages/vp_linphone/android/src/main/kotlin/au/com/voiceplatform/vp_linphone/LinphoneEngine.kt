@@ -852,8 +852,12 @@ object LinphoneEngine {
             params.isLocalParticipantEnabled = true
             val conference = c.createConferenceWithParams(params)
                 ?: throw VpFlutterError("invalid_state", "Merge failed")
-            if (conference.addParticipants(arrayOf(a.call, b.call)) != 0) {
-                throw VpFlutterError("invalid_state", "Merge failed")
+            // One call at a time, each 0 on success, as above. The plural
+            // addParticipants passes liblinphone's bool straight through (1 on
+            // success), so `!= 0` threw on every merge that worked (3423 item 1).
+            // liblinphone's plural adds the calls one by one too.
+            for (call in arrayOf(a.call, b.call)) {
+                if (conference.addParticipant(call) != 0) throw VpFlutterError("invalid_state", "Merge failed")
             }
         }
         log("merge ${a.id} ${b.id}")
