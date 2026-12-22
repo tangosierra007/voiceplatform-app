@@ -436,7 +436,7 @@ paths:
   /devices/me/push-token:
     put:
       tags: [device]
-      summary: Store or replace this device's FCM token (APNs later)
+      summary: Store or replace this device's FCM token, or one of its two APNs tokens
       requestBody:
         required: true
         content:
@@ -1228,14 +1228,30 @@ components:
           { type: string, examples: ["sip:sip.voiceplatform.com.au:5061;transport=tls"] }
         displayName: { type: string }
         expiresSeconds: { type: integer, examples: [600] }
-        pushParam: { type: string, const: voiceplatform-app }
+        pushParam:
+          type: string
+          pattern: "^(voiceplatform-app|[A-Z0-9]{10}\\.au\\.com\\.voiceplatform\\.app\\.voip)$"
+          description: "The contact's RFC 8599 `pn-param`, per platform: `voiceplatform-app` on Android (`pn-provider=fcm`), `<Team ID>.au.com.voiceplatform.app.voip` on iOS (`pn-provider=apns`). Absent on iOS while the platform has no Team ID: the app then registers without `pn-` parameters. The edge refuses any other."
 
     PushTokenInput:
       type: object
+      description: >-
+        Android sends provider and token only, as before; environment and kind are APNs
+        only and refused with fcm. An iPhone puts each of its two tokens: kind voip (the
+        PushKit token; only incoming_call is a VoIP push) and kind alert (the default;
+        every other type), each with the APNs environment of its build. An APNs token is hex.
       required: [provider, token]
       properties:
         provider: { type: string, enum: [fcm, apns] }
         token: { type: string, maxLength: 4096 }
+        environment:
+          type: string
+          enum: [sandbox, production]
+          description: "APNs only. Default production (TestFlight and the App Store)"
+        kind:
+          type: string
+          enum: [voip, alert]
+          description: "APNs only. Default alert"
 
     ViaDeskPhoneInput:
       type: object
@@ -1499,9 +1515,26 @@ components:
 
     PushMessage:
       description: |
-        FCM data message, high priority, from the push gateway (WS2). Carries no caller or
-        message content (APP5): the app wakes and fetches. Incoming-call facts come in the SIP
-        INVITE headers (spec 22, Incoming call path), not the push.
+        The push from the push gateway (WS2). Carries no caller or message content (APP5):
+        the app wakes and fetches. Incoming-call facts come in the SIP INVITE headers (spec
+        22, Incoming call path), not the push. The gateway refuses any other field, and
+        `deviceId` is on `signed_out` only, which always carries it.
+
+        Android (FCM): a data-only message, high priority; `data` is exactly these fields.
+
+        iPhone (APNs), by type:
+        - `incoming_call`: a VoIP push (`apns-push-type: voip`, topic
+          `au.com.voiceplatform.app.voip`, to the PushKit token). PushKit hands the app the
+          whole payload, which is exactly `{"type", "pushId", "sentAt"}`, with no `aps`.
+        - `call_cancelled`: never sent to APNs; the SIP CANCEL ends the call.
+        - Every other type: an alert (`apns-push-type: alert`, topic
+          `au.com.voiceplatform.app`, to the alert token). The payload is
+          `{"aps": {"alert": {"loc-key": "push.<type>"}, "mutable-content": 1}, "type",
+          "pushId", "sentAt"}`, plus `"deviceId"` on `signed_out`. The app localises the
+          `loc-key`; the text is never content.
+        - Both: `apns-priority: 10`; `apns-id` is the `pushId`; `apns-expiration` is the
+          type's time to live: 10 s for `incoming_call`, 1 h for `voicemail`, `message` and
+          `config`, 24 h for `signed_out`.
       type: object
       required: [type, pushId]
       properties:
@@ -1513,3 +1546,7 @@ components:
         pushId:
           { type: string, description: "Random per push, for de-duplication and the Homer trace" }
         sentAt: { type: string, format: date-time }
+        deviceId:
+          type: string
+          format: uuid
+          description: "signed_out only, and always on it: the app device signed out, the id the app got at sign-in. The app acts only when it is its own device id (a push can arrive late, after another sign-in on the phone). The API sends it only once that device's SIP registration and PushKit token are gone."
