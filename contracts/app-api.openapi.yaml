@@ -1567,3 +1567,55 @@ components:
           type: string
           format: uuid
           description: "signed_out only, and always on it: the app device signed out, the id the app got at sign-in. The app acts only when it is its own device id (a push can arrive late, after another sign-in on the phone). The API sends it only once that device's SIP registration and PushKit token are gone."
+      x-vp-push:
+        # How the push gateway in this commit sends each type, in a form a test reads
+        # (apps/push/src/push-contract.test.ts, FU 455): it sends every type through the
+        # gateway's own code to a fake FCM and a fake APNs, and fails on any difference.
+        # A change to the code, such as #888's or #899's, changes these lines with it.
+        # fcm: data, or none. apns: voip, alert, or none. none means never sent by design.
+        # fcm-push-id and apns-push-id: the pushId sent. random: a fresh v4 UUID per push.
+        # call: the call's own id, which the edge names. apns-id: the header. push-id means
+        # the pushId; random means an id of its own.
+        by-type:
+          incoming_call:
+            fcm: data
+            fcm-push-id: random
+            apns: voip
+            apns-push-id: random
+            apns-id: push-id
+          call_cancelled:
+            fcm: data
+            fcm-push-id: random
+            apns: none
+          voicemail:
+            fcm: data
+            fcm-push-id: random
+            apns: alert
+            apns-push-id: random
+            apns-id: push-id
+          message:
+            fcm: data
+            fcm-push-id: random
+            apns: alert
+            apns-push-id: random
+            apns-id: push-id
+          signed_out:
+            fcm: data
+            fcm-push-id: random
+            apns: alert
+            apns-push-id: random
+            apns-id: push-id
+          config:
+            fcm: data
+            fcm-push-id: random
+            apns: alert
+            apns-push-id: random
+            apns-id: push-id
+        # Every APNs push. apns-push-type is the type's apns transport, and
+        # apns-expiration is sentAt plus the type's time to live, in epoch seconds.
+        apns-headers:
+          apns-push-type: transport
+          apns-topic-voip: au.com.voiceplatform.app.voip
+          apns-topic-alert: au.com.voiceplatform.app
+          apns-priority: "10"
+          apns-expiration: sent-at+ttl
