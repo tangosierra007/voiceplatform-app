@@ -1,6 +1,8 @@
-# Play Console declarations (draft texts)
+# Play Console declarations (as entered)
 
 Draft for task 5.4, from spec 22 (Android specifics, decision 141). Paste into Play Console at the first upload (see `release-checklist.md`).
+
+**Entered in Play Console on 22 Dec 2026.** Planning finished the entries at 22:15, in TJ's Chrome, at TJ's request. TJ typed the reviewer sign-in details himself. Nothing has been sent for review. The answers as entered are in "App content as entered" and "Store settings and listing" below.
 
 ## Foreground service types
 
@@ -16,14 +18,16 @@ A normal permission with no declaration form; listed here for the permissions re
 
 - User-visible: yes, the ongoing call notification and the in-call screen.
 - Can't be deferred or interrupted: the call would drop.
-- Video: **to record** (TJ). Show an incoming call on a locked phone, answer, lock the screen and keep talking, hang up, then show the notification has gone.
+- Video: **TJ's unlisted demo video** (entered 22 Dec). It was planned to show an incoming call on a locked phone, answer, lock the screen and keep talking, hang up, then show the notification has gone.
+- Console task chosen: VoIP / telecom (phone call).
 
 ### `FOREGROUND_SERVICE_MICROPHONE` (type `microphone`)
 
 > During a call the app captures the user's voice from the microphone and sends it to the other party. The microphone is used only while a call is in progress, inside the same foreground service, and the user is asked for microphone permission when their first call starts. The app doesn't record calls.
 
 - User-visible: yes, the ongoing call notification and Android's microphone indicator.
-- Video: the same video as above covers it.
+- Video: the same video, TJ's unlisted demo video, covers it (entered 22 Dec).
+- Console task chosen: background audio input (microphone).
 
 ## Full-screen intent (`USE_FULL_SCREEN_INTENT`)
 
@@ -37,10 +41,28 @@ Since 1.0.2 (task 2): if access is off, the app asks once after sign-in and agai
 
 For the reviewer: the app does not request `CALL_PHONE` (emergency calls open the phone's own dialler with `ACTION_DIAL`), `READ_PHONE_STATE`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, location, SMS or call log permissions.
 
-## Other declarations at the first release
+## App content as entered (22 Dec 2026)
 
-- Ads: no ads.
-- Data safety: `data-safety.md`.
-- Privacy policy URL: where `privacy-policy.md` is published.
-- App access: sign-in needed; reviewer account at review time (`reviewer-notes.md`).
-- Government app, financial features, health: no.
+| Item | Entered |
+| --- | --- |
+| Privacy policy | The published copy of `privacy-policy.md` (its link is in `listing.md`). |
+| App access | Restricted: sign-in needed. Sign-in details for the store reviewer are saved as "Store reviewer account", typed by TJ (`reviewer-notes.md`). The reviewer account must be open whenever the app is in review. |
+| Ads | No ads. |
+| Content rating | Everyone; PEGI Parental guidance. The questionnaire says users interact (calls and texts between users). |
+| Target audience | 18 and over. |
+| Data safety | As in `data-safety.md`. |
+| Advertising ID | No (the app uses none). |
+| Government app | No. |
+| Financial features | None. |
+| Health | None. |
+| Foreground services | Microphone (background audio input) and phone call (VoIP / telecom), both with TJ's unlisted demo video. See "Foreground service types" above. |
+
+## Store settings and listing as entered (22 Dec 2026)
+
+- **App category:** Business.
+- **Store contact:** the public support contact (see Play Console). It is shown on the store listing.
+- **Default store listing (en-AU):** from `store-assets\listing-10nov` (outside this repo):
+  - name, short and full description, icon and feature graphic;
+  - 4 screenshots, in order 01 to 04.
+  - The screenshots were padded at the edges to 9:16 (1215 x 2160), because Play now asks for that shape.
+  - AI asset label: "Don't label".

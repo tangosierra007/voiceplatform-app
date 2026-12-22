@@ -6,7 +6,11 @@ Brought into line on 22 Dec 2026 with the form as filled in Play Console that ev
 - TJ's answers of 20:55: Phone number, User IDs and Contacts are now declared (collected, not shared).
 - Three choices made while filling in the form: no account creation in the app, the privacy policy page as the data-deletion link, and Analytics added as a purpose for Crash logs and Diagnostics.
 
-Nothing goes to Google's review until it is sent from Publishing overview.
+Checked again against what planning entered in Play Console, finished at 22:15 on 22 Dec:
+- Contacts: collected, required.
+- Device or other IDs: Fraud prevention, security and compliance is a purpose.
+
+Nothing goes to Google's review until it is sent from Publishing overview. The other App content answers are in `declarations.md`.
 
 ## Overview questions
 
@@ -16,7 +20,7 @@ Nothing goes to Google's review until it is sent from Publishing overview.
 | Is all user data collected by the app encrypted in transit? | **Yes.** Call audio always uses SRTP: it is mandatory on every app call (APP13), and the app refuses or ends a call that would carry plain RTP. SIP signalling uses TLS; the API and GlitchTip use HTTPS. |
 | Account creation | **"My app does not allow users to create an account".** Accounts come through the user's employment: the workplace's administrator creates them (enterprise accounts), and there is no sign-up in the app (`reviewer-notes.md`). |
 | Do you provide a way for users to request that their data is deleted? | **Yes.** Users ask their workplace's administrator, their phone provider or VoicePlatform support, and the data is deleted within 30 days. The steps are in the privacy policy, under "How to request deletion of your data". |
-| Data deletion link | **The privacy policy page:** https://tangosierra007.github.io/voiceplatform-app/privacy/ (the published copy of `privacy-policy.md`). Google expects the page this link opens to show the deletion steps. So the published page must carry the "How to request deletion of your data" section before the form goes to review. |
+| Data deletion link | **The privacy policy page:** the published copy of `privacy-policy.md` (its link is in `listing.md`). Google expects the page this link opens to show the deletion steps. So the published page must carry the "How to request deletion of your data" section before the form goes to review. |
 
 ## Data types
 
@@ -28,7 +32,7 @@ Nothing goes to Google's review until it is sent from Publishing overview.
 | Personal info | User IDs (the account's sign-in token on every request; the server's device id on sign-in refresh) | Yes | No | No | App functionality, Account management | No |
 | Personal info | Phone number (the mobile and forwarding numbers on "When I don't answer", only if the user fills them in) | Yes | No | Yes (sent only if the user fills them in; a blank field clears it) | App functionality | No |
 | Personal info | Name, address, other | No | | | | |
-| Device or other IDs | Device or other IDs (FCM push token, device id) | Yes | No | No | App functionality (incoming calls) | No |
+| Device or other IDs | Device or other IDs (FCM push token, device id) | Yes | No | No | App functionality (incoming calls), Fraud prevention, security and compliance | No |
 | Device or other IDs | IP address (stored with sign-in requests and call records) | Yes | No | No | App functionality (connecting calls), Fraud prevention, security and compliance (limiting repeated sign-in attempts) | No |
 | App info and performance | Crash logs | Yes | No | No (users can't turn it off; scrubbed on the device) | App functionality (fixing faults), Analytics (see the note below) | No |
 | App info and performance | Diagnostics (device model, app version; call logs only when the user taps Send) | Yes | No | Device model and version: No. Call logs: Yes | App functionality, Analytics (see the note below), Account management (device list) | No |
