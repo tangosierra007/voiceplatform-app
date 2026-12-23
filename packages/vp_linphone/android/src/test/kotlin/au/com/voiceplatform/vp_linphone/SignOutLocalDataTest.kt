@@ -64,14 +64,38 @@ class SignOutLocalDataTest {
     }
 
     @Test
-    fun aSignedOutPushForgetsItWithNoFlutterRunning() {
+    fun aSignedOutPushForThisDeviceForgetsItWithNoFlutterRunning() {
+        VpPush.ownDeviceIdForTest = { DEVICE }
         // Nothing attached: the process was started by the push alone.
-        val handled = VpPush.get(context).onMessage(mapOf("type" to "signed_out", "pushId" to "p2", "sentAt" to null))
+        val handled = VpPush.get(context).onMessage(
+            mapOf("type" to "signed_out", "pushId" to "p2", "sentAt" to null, "deviceId" to DEVICE),
+        )
         assertTrue(handled)
         assertForgotten()
         // Only the signed_out itself waits, so the app can say why it was signed out.
         val pending = VpPush.takePending(context)
         assertEquals(listOf(PushTypeMsg.SIGNED_OUT), pending.map { it.type })
+    }
+
+    /** 3423 item 4: a late push for an earlier sign-in, or one with no device id. */
+    @Test
+    fun aSignedOutPushNotShownToBeThisDevicesForgetsNothingNatively() {
+        VpPush.ownDeviceIdForTest = { DEVICE }
+        val push = VpPush.get(context)
+        assertTrue(push.onMessage(mapOf("type" to "signed_out", "pushId" to "p3", "sentAt" to null)))
+        assertTrue(
+            push.onMessage(
+                mapOf("type" to "signed_out", "pushId" to "p4", "sentAt" to null, "deviceId" to "00000000-0000-4000-8000-000000000009"),
+            ),
+        )
+        assertTrue("account kept", account.exists())
+        assertTrue("token flag kept", PushTokenFlag.isUnsent(context))
+        assertTrue("late-wake times kept", prefs.contains("late"))
+        // Both wait for the app, whose server check decides.
+        assertEquals(
+            listOf(PushTypeMsg.VOICEMAIL, PushTypeMsg.SIGNED_OUT, PushTypeMsg.SIGNED_OUT),
+            VpPush.takePending(context).map { it.type },
+        )
     }
 
     @Test
@@ -88,5 +112,9 @@ class SignOutLocalDataTest {
         }
         assertEquals(0, LinphoneEngine.exportLastCallLog().size)
         assertFalse(callLog.exists())
+    }
+
+    private companion object {
+        const val DEVICE = "00000000-0000-4000-8000-000000000001"
     }
 }
