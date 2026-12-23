@@ -161,17 +161,20 @@ class _VoicemailRow extends ConsumerWidget {
                   title: title,
                   subtitle: sub,
                   titleWeight: m.heard ? FontWeight.w600 : FontWeight.w700,
+                  when: meta,
                 ),
               ),
-              const SizedBox(width: 12),
-              Text(
-                meta,
-                style: VpType.caption.copyWith(
-                  color: c.textMuted,
-                  fontWeight: FontWeight.w500,
-                  fontVariations: const [FontVariation('wght', 500)],
+              if (!vpLargestText(context)) ...[
+                const SizedBox(width: 12),
+                Text(
+                  meta,
+                  style: VpType.caption.copyWith(
+                    color: c.textMuted,
+                    fontWeight: FontWeight.w500,
+                    fontVariations: const [FontVariation('wght', 500)],
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -246,181 +249,202 @@ class VoicemailPlayerCard extends ConsumerWidget {
     final number = isPrivateNumber(m.number) ? null : m.number;
     final sub = voicemailSubtitle(m, title);
     final large = MediaQuery.textScalerOf(context).scale(10) > 13;
+    final name = VpType.body.copyWith(
+      fontSize: 16,
+      fontWeight: FontWeight.w700,
+      fontVariations: const [FontVariation('wght', 700)],
+      color: c.text,
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Beside Speaker its words would break.
+        final narrow = large && box.maxWidth < 360;
+        final callBack = VpButton(
+          label: 'Call back',
+          icon: VpIcon.phone,
+          large: false,
+          dense: true,
+          height: 40,
+          onPressed: number == null
+              ? null
+              : () => dialNumber(context, ref, number),
+        );
 
-    return Semantics(
-      container: true,
-      label: '${m.heard ? '' : 'New. '}$title, $sub, $when',
-      customSemanticsActions: {
-        CustomSemanticsAction(
-          label: m.heard ? 'Mark as new' : 'Mark heard',
-        ): () =>
-            _markHeard(context, actions, m),
-      },
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: c.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: c.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ExcludeSemantics(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (!m.heard) ...[
-                    const _NewDot(visible: true),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: large ? 2 : 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: VpType.body.copyWith(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        fontVariations: const [FontVariation('wght', 700)],
-                        color: c.text,
-                      ),
-                    ),
-                  ),
-                  if (!large) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '$when · ${m.boxName} box',
-                      style: VpType.caption.copyWith(
-                        color: c.textMuted,
-                        fontWeight: FontWeight.w500,
-                        fontVariations: const [FontVariation('wght', 500)],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+        return Semantics(
+          container: true,
+          label: '${m.heard ? '' : 'New. '}$title, $sub, $when',
+          customSemanticsActions: {
+            CustomSemanticsAction(
+              label: m.heard ? 'Mark as new' : 'Mark heard',
+            ): () =>
+                _markHeard(context, actions, m),
+          },
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: c.border),
             ),
-            // Large text: when and the box go under the caller.
-            if (large)
-              ExcludeSemantics(
-                child: Text(
-                  '$when · ${m.boxName} box',
-                  style: VpType.caption.copyWith(color: c.textMuted),
-                ),
-              ),
-            if (number != null && sub.contains(' · '))
-              ExcludeSemantics(
-                child: Text(
-                  sub.split(' · ').first,
-                  style: VpType.body.copyWith(
-                    fontSize: 13,
-                    height: 18 / 13,
-                    color: c.textMuted,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ExcludeSemantics(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (!m.heard) ...[
+                        const _NewDot(visible: true),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: large
+                            ? VpWordSafeText(
+                                title,
+                                maxLines: 2,
+                                heading: false,
+                                style: name,
+                              )
+                            : Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: name,
+                              ),
+                      ),
+                      if (!large) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '$when · ${m.boxName} box',
+                          style: VpType.caption.copyWith(
+                            color: c.textMuted,
+                            fontWeight: FontWeight.w500,
+                            fontVariations: const [FontVariation('wght', 500)],
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-              ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                _PlayButton(
-                  playing: playback.playing,
-                  loading: loaded && playback.loading,
-                  onTap: () => _toggle(context, actions, m),
+                // Large text: when and the box go under the caller.
+                if (large)
+                  ExcludeSemantics(
+                    child: Text(
+                      '$when · ${m.boxName} box',
+                      style: VpType.caption.copyWith(color: c.textMuted),
+                    ),
+                  ),
+                if (number != null && sub.contains(' · '))
+                  ExcludeSemantics(
+                    child: Text(
+                      sub.split(' · ').first,
+                      style: VpType.body.copyWith(
+                        fontSize: 13,
+                        height: 18 / 13,
+                        color: c.textMuted,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    _PlayButton(
+                      playing: playback.playing,
+                      loading: loaded && playback.loading,
+                      onTap: () => _toggle(context, actions, m),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _Waveform(
+                        values: m.waveform ?? const [],
+                        played: fraction,
+                        position: position,
+                        total: total,
+                        onSeek: loaded
+                            ? (f) => actions.seek(
+                                Duration(
+                                  milliseconds: (total.inMilliseconds * f)
+                                      .round(),
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _Waveform(
-                    values: m.waveform ?? const [],
-                    played: fraction,
-                    position: position,
-                    total: total,
-                    onSeek: loaded
-                        ? (f) => actions.seek(
-                            Duration(
-                              milliseconds: (total.inMilliseconds * f).round(),
+                const SizedBox(height: 12),
+                ExcludeSemantics(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        minutesSeconds(position.inSeconds),
+                        style: _times(context),
+                      ),
+                      Text(
+                        minutesSeconds(total.inSeconds),
+                        style: _times(context),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (showCallBack && narrow) ...[
+                  callBack,
+                  const SizedBox(height: 8),
+                ],
+                // Large text wraps a label and the button grows; its neighbour
+                // grows with it.
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (showCallBack && !narrow) ...[
+                        Expanded(child: callBack),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: VpButton(
+                          label: 'Speaker',
+                          icon: VpIcon.speaker,
+                          kind: VpButtonKind.outline,
+                          large: false,
+                          dense: true,
+                          height: 40,
+                          toggled: player.speaker,
+                          onPressed: () => actions.setSpeaker(!player.speaker),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Semantics(
+                        button: true,
+                        label: 'Delete',
+                        excludeSemantics: true,
+                        onTap: () => _delete(context, actions, m, title),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(VpRadius.md),
+                          onTap: () => _delete(context, actions, m, title),
+                          child: SizedBox(
+                            width: 48,
+                            height: 48,
+                            child: Center(
+                              child: VpSvgIcon(
+                                VpIcon.trash,
+                                size: 18,
+                                colour: c.statusBad,
+                              ),
                             ),
-                          )
-                        : null,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            ExcludeSemantics(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    minutesSeconds(position.inSeconds),
-                    style: _times(context),
-                  ),
-                  Text(minutesSeconds(total.inSeconds), style: _times(context)),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            // Large text wraps a label and the button grows; its neighbour
-            // grows with it.
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (showCallBack) ...[
-                    Expanded(
-                      child: VpButton(
-                        label: 'Call back',
-                        icon: VpIcon.phone,
-                        large: false,
-                        dense: true,
-                        height: 40,
-                        onPressed: number == null
-                            ? null
-                            : () => dialNumber(context, ref, number),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: VpButton(
-                      label: 'Speaker',
-                      icon: VpIcon.speaker,
-                      kind: VpButtonKind.outline,
-                      large: false,
-                      dense: true,
-                      height: 40,
-                      toggled: player.speaker,
-                      onPressed: () => actions.setSpeaker(!player.speaker),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Semantics(
-                    button: true,
-                    label: 'Delete',
-                    excludeSemantics: true,
-                    onTap: () => _delete(context, actions, m, title),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(VpRadius.md),
-                      onTap: () => _delete(context, actions, m, title),
-                      child: SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Center(
-                          child: VpSvgIcon(
-                            VpIcon.trash,
-                            size: 18,
-                            colour: c.statusBad,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -456,30 +480,14 @@ class VoicemailPlayerCard extends ConsumerWidget {
     String title,
   ) async {
     final shared = m.boxName != 'Mine';
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Semantics(
-          header: true,
-          child: const Text('Delete this voicemail?'),
-        ),
-        content: Text(
-          shared
-              ? 'The message from $title goes for everyone who shares the '
-                    '${m.boxName} box.'
-              : 'The message from $title goes for good.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final yes = await vpAsk(
+      context,
+      title: 'Delete this voicemail?',
+      text: shared
+          ? 'The message from $title goes for everyone who shares the '
+                '${m.boxName} box.'
+          : 'The message from $title goes for good.',
+      yes: 'Delete',
     );
     if (yes != true) return;
     try {

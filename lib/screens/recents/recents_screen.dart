@@ -13,6 +13,8 @@ import '../../features/recents/voicemail_actions.dart';
 import '../../net/api.dart';
 import '../../shell/shell_status.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_controls.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
 import '../../widgets/vp_wide.dart';
@@ -154,9 +156,13 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
 
   Widget? _greeting(BuildContext context, RecentsFilter filter) =>
       filter == RecentsFilter.voicemail
-      ? VpLink(
-          'Greeting',
-          onTap: () => context.push(RecentsScreen.greetingPath),
+      // No larger than the title beside it grows.
+      ? MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 2,
+          child: VpLink(
+            'Greeting',
+            onTap: () => context.push(RecentsScreen.greetingPath),
+          ),
         )
       : null;
 
@@ -215,8 +221,7 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
 
   Widget _phone(BuildContext context, RecentsFilter filter) => SafeArea(
     bottom: false,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    child: VpFitPage.list(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
@@ -235,7 +240,7 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
             ],
           ),
         ),
-        Expanded(
+        VpFit.list(
           child: filter == RecentsFilter.voicemail
               ? const VoicemailView()
               : _HistoryList(
@@ -438,19 +443,22 @@ class _HistoryRow extends ConsumerWidget {
                               title: title,
                               subtitle: sub,
                               titleColour: missed ? c.statusBad : null,
+                              when: when,
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Text(
-                            when,
-                            style: VpType.caption.copyWith(
-                              color: c.textMuted,
-                              fontWeight: FontWeight.w500,
-                              fontVariations: const [
-                                FontVariation('wght', 500),
-                              ],
+                          if (!vpLargestText(context)) ...[
+                            const SizedBox(width: 12),
+                            Text(
+                              when,
+                              style: VpType.caption.copyWith(
+                                color: c.textMuted,
+                                fontWeight: FontWeight.w500,
+                                fontVariations: const [
+                                  FontVariation('wght', 500),
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),

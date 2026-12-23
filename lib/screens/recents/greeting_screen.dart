@@ -218,7 +218,6 @@ class _GreetingRow extends ConsumerWidget {
       useSafeArea: true,
       isDismissible: false,
       enableDrag: false,
-      backgroundColor: context.vp.surface,
       builder: (_) => RecordGreetingSheet(kind: kind),
     );
     if (saved == true) ref.invalidate(greetingsProvider);
@@ -450,7 +449,7 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
           children: [
             Semantics(
               header: true,
-              child: Text(
+              child: VpWordSafeText(
                 greetingTitle(widget.kind),
                 style: vpTitle(context, size: 20, line: 26),
               ),
@@ -475,10 +474,15 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
                     ),
                     const SizedBox(width: 8),
                   ],
-                  Text(
-                    '${minutesSeconds(elapsed.inSeconds)} / 2:00',
-                    style: vpTitle(context, size: 24, line: 30).copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '${minutesSeconds(elapsed.inSeconds)} / 2:00',
+                        style: vpTitle(context, size: 24, line: 30).copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
                     ),
                   ),
                 ],

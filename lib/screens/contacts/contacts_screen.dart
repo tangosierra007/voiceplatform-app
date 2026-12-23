@@ -15,6 +15,7 @@ import '../../shell/list_detail.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/theme_preference.dart';
 import '../../widgets/vp_controls.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
 import '../../widgets/vp_wide.dart';
@@ -399,8 +400,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
     }
     return SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: VpFitPage.list(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
@@ -417,7 +417,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
               ],
             ),
           ),
-          Expanded(child: _tabList(tab, q, wide: false)),
+          VpFit.list(child: _tabList(tab, q, wide: false)),
         ],
       ),
     );

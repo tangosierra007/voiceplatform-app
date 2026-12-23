@@ -9,6 +9,8 @@ import '../../features/messages/messages_data.dart';
 import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_controls.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
 import '../../widgets/vp_wide.dart';
@@ -60,8 +62,7 @@ class _PhoneMessages extends ConsumerWidget {
     final items = page.value?.items;
     return SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: VpFitPage.list(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
@@ -85,7 +86,7 @@ class _PhoneMessages extends ConsumerWidget {
               ],
             ),
           ),
-          Expanded(
+          VpFit.list(
             child: RefreshIndicator(
               onRefresh: () async {
                 ref.invalidate(threadsProvider(line));
@@ -136,6 +137,16 @@ class _ThreadRow extends StatelessWidget {
     final c = context.vp;
     final t = thread;
     final unread = t.unread > 0;
+    // The time goes under the name, or a name has room for a letter or two.
+    final largest = vpLargestText(context);
+    final large = MediaQuery.textScalerOf(context).scale(10) > 13;
+    final name = VpType.body.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+      fontVariations: const [FontVariation('wght', 700)],
+      color: c.text,
+    );
+    final time = Text(when, style: VpType.caption.copyWith(color: c.textMuted));
     return VpRow(
       onTap: () => context.push(MessagesScreen.threadPath(t.id)),
       semanticLabel:
@@ -170,33 +181,35 @@ class _ThreadRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: VpType.body.copyWith(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          fontVariations: const [FontVariation('wght', 700)],
-                          color: c.text,
+                if (largest) ...[
+                  VpWordSafeText(
+                    title,
+                    maxLines: 2,
+                    heading: false,
+                    style: name,
+                  ),
+                  time,
+                ] else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          // As VpRowText.
+                          maxLines: large ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: name,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      when,
-                      style: VpType.caption.copyWith(color: c.textMuted),
-                    ),
-                  ],
-                ),
+                      const SizedBox(width: 8),
+                      time,
+                    ],
+                  ),
                 Text(
                   t.lastText,
-                  maxLines: 1,
+                  maxLines: largest ? 2 : 1,
                   overflow: TextOverflow.ellipsis,
                   style: VpType.body.copyWith(
                     fontSize: 13,

@@ -74,7 +74,7 @@ class FullScreenSheet extends ConsumerWidget {
             const SizedBox(height: 14),
             Semantics(
               header: true,
-              child: Text(
+              child: VpWordSafeText(
                 'Let calls show on your locked screen',
                 style: vpTitle(context, size: 24, line: 30),
               ),

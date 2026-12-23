@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -171,8 +172,15 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
                               const SizedBox(height: 18),
                               Semantics(
                                 header: true,
-                                child: Text(
+                                child: VpWordSafeText(
                                   'Check your email',
+                                  // Its sides are 28, and it is measured before it is laid out.
+                                  width:
+                                      math.min(
+                                        420,
+                                        MediaQuery.sizeOf(context).width,
+                                      ) -
+                                      2 * 28,
                                   style: vpTitle(context),
                                 ),
                               ),

@@ -15,6 +15,7 @@ import '../../shell/layout.dart';
 import '../../shell/list_detail.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/vp_controls.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
 import 'messages_screen.dart';
@@ -312,8 +313,7 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
     }
 
     final wide = widget.wide;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return VpFitPage.list(
       children: [
         if (wide)
           _WideHeader(
@@ -382,7 +382,7 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
               ],
             ),
           ),
-        Expanded(
+        VpFit.list(
           child: messages.hasError && items.isEmpty
               ? const VpEmpty("This conversation didn't load.")
               : ListView(

@@ -514,7 +514,10 @@ Future<void> showAudioRouteSheet(
           for (final r in AudioRoute.values)
             if (routes.contains(r))
               ListTile(
-                title: Text(audioRouteName(r)),
+                title: VpWordSafeText(
+                  audioRouteName(r),
+                  style: const TextStyle(),
+                ),
                 trailing: r == current ? const Icon(Icons.check) : null,
                 selected: r == current,
                 onTap: () {

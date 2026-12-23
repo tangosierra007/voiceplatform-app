@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -118,8 +120,15 @@ class SignedOutScreen extends ConsumerWidget {
                         const SizedBox(height: 16),
                         Semantics(
                           header: true,
-                          child: Text(
+                          child: VpWordSafeText(
                             "You've been signed out",
+                            // Its sides are 28, and it is measured before it is laid out.
+                            width:
+                                math.min(
+                                  420,
+                                  MediaQuery.sizeOf(context).width,
+                                ) -
+                                2 * 28,
                             style: vpTitle(context),
                           ),
                         ),

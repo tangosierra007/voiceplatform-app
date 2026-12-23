@@ -466,22 +466,11 @@ class DevicesScreen extends ConsumerWidget {
     }
 
     Future<void> signOut(DeviceSummary d) async {
-      final yes = await showDialog<bool>(
-        context: context,
-        builder: (dlg) => AlertDialog(
-          title: Semantics(header: true, child: Text('Sign out ${d.label}?')),
-          content: const Text('Calls stop ringing there straight away.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dlg).pop(false),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dlg).pop(true),
-              child: const Text('Sign out'),
-            ),
-          ],
-        ),
+      final yes = await vpAsk(
+        context,
+        title: 'Sign out ${d.label}?',
+        text: 'Calls stop ringing there straight away.',
+        yes: 'Sign out',
       );
       if (yes != true) return;
       try {

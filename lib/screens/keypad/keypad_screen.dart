@@ -173,9 +173,26 @@ class _KeypadPane extends ConsumerWidget {
           final strip =
               current != null &&
               _ShortKeypad.needsStrip(context, box.maxWidth - 2 * side);
+          // Under four rows of 48 px keys it scrolls, rather than push the
+          // bottom row, Call with it, off the window.
+          final keys = _ShortKeypad.least(
+            context,
+            note: note && !offline,
+            notConnected: notConnected,
+            strip: strip,
+          );
+          final hint = offline
+              ? _ShortKeypad.hintHeight(
+                  context,
+                  width: box.maxWidth - 2 * side,
+                  room: box.maxHeight - keys,
+                )
+              : 0.0;
+          final least = keys + hint;
           final short = _ShortKeypad(
             side: side,
             strip: strip,
+            hint: hint,
             note: note,
             offline: offline,
             notConnected: notConnected,
@@ -184,14 +201,6 @@ class _KeypadPane extends ConsumerWidget {
             current: current,
             onKey: press,
             onCall: call,
-          );
-          // Under four rows of 48 px keys it scrolls, rather than push the
-          // bottom row, Call with it, off the window.
-          final least = _ShortKeypad.least(
-            context,
-            note: note && !offline,
-            notConnected: notConnected,
-            strip: strip,
           );
           return box.maxHeight >= least
               ? short
@@ -384,6 +393,7 @@ class _ShortKeypad extends ConsumerWidget {
   const _ShortKeypad({
     required this.side,
     required this.strip,
+    required this.hint,
     required this.note,
     required this.offline,
     required this.notConnected,
@@ -398,6 +408,9 @@ class _ShortKeypad extends ConsumerWidget {
 
   /// Back to call as a strip over the row, not a chip in it ([needsStrip]).
   final bool strip;
+
+  /// Offline, the height for [_offlineNote] ([hintHeight]).
+  final double hint;
   final bool note;
   final bool offline;
   final bool notConnected;
@@ -420,6 +433,34 @@ class _ShortKeypad extends ConsumerWidget {
 
   static double _stripHeight(BuildContext context) =>
       math.max(48, 20 + MediaQuery.textScalerOf(context).scale(24));
+
+  static TextStyle _hintStyle(BuildContext context) => VpType.body.copyWith(
+    fontSize: 14,
+    height: 20 / 14,
+    color: context.vp.textMuted,
+  );
+
+  /// How high [_offlineNote] is, on its own lines under the control row: in
+  /// the row, a phone left it 3 to 9 px letters. Large text gets the [room]
+  /// the keys leave, and at least the 150 % of the emergency note.
+  static double hintHeight(
+    BuildContext context, {
+    required double width,
+    required double room,
+  }) {
+    final p = TextPainter(
+      text: TextSpan(
+        text: _offlineNote,
+        style: DefaultTextStyle.of(context).style.merge(_hintStyle(context)),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: width);
+    final full = p.height;
+    p.dispose();
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return math.max(math.min(full, room), full * math.min(1, 1.5 / scale));
+  }
 
   /// The control row and four rows of 48 px keys, with the note's two lines
   /// and the strip.
@@ -447,6 +488,18 @@ class _ShortKeypad extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.vp;
     final call = current;
+    final chip = call != null && !strip
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: _BackToCallChip(call: call),
+          )
+        : offline
+        // Large text: smaller, rather than cut at the row's height.
+        ? const FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _StatusChip(offline: true, notConnected: false),
+          )
+        : null;
     final page = Padding(
       padding: EdgeInsets.fromLTRB(side, 4, side, 8),
       child: Column(
@@ -457,39 +510,46 @@ class _ShortKeypad extends ConsumerWidget {
             height: 48,
             child: Row(
               children: [
-                if (call != null && !strip)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 140),
-                    child: _BackToCallChip(call: call),
+                if (offline)
+                  Expanded(
+                    child: Align(alignment: Alignment.centerLeft, child: chip),
                   )
-                else if (offline)
-                  const _StatusChip(offline: true, notConnected: false),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: offline
-                        ? Text(
-                            _offlineNote,
-                            textAlign: TextAlign.center,
-                            style: VpType.body.copyWith(
-                              fontSize: 14,
-                              height: 20 / 14,
-                              color: c.textMuted,
-                            ),
-                          )
-                        : _Display(number: number, line: matchLine),
+                else ...[
+                  ?chip,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _Display(number: number, line: matchLine),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                if (number.isEmpty || offline)
-                  const SizedBox(width: 48, height: 48)
-                else
-                  _DeleteKey(number: number),
+                  const SizedBox(width: 4),
+                  if (number.isEmpty)
+                    const SizedBox(width: 48, height: 48)
+                  else
+                    _DeleteKey(number: number),
+                ],
                 _MoreButton(offline: offline),
               ],
             ),
           ),
+          if (offline)
+            SizedBox(
+              height: hint,
+              child: LayoutBuilder(
+                builder: (context, box) => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: box.maxWidth,
+                    child: Text(
+                      _offlineNote,
+                      textAlign: TextAlign.center,
+                      style: _hintStyle(context),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           const SizedBox(height: 8),
           Expanded(
             child: LayoutBuilder(

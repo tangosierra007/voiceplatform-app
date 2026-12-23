@@ -104,6 +104,9 @@ class _QrScreenState extends ConsumerState<QrScreen> {
               showGallery: false,
               showToggleCamera: false,
               tryHarder: true,
+              // Clear of the card below, which covered it.
+              actionButtonsAlignment: Alignment.topLeft,
+              showFlashlight: !_noCamera,
               // The scanner's own icons, with the name they lack.
               flashOffIcon: const Icon(
                 Icons.flash_off,
@@ -119,40 +122,48 @@ class _QrScreenState extends ConsumerState<QrScreen> {
               // folding iPhone's camera at the side.
               left: 16 + inset.left,
               right: 16 + inset.right,
+              // Under the torch.
+              top: _noCamera ? 16 : 80,
               bottom: math.max(32, inset.bottom + 8),
-              child: Semantics(
-                liveRegion: true,
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: VpPalette.ink900.withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        _busy
-                            ? 'Signing in'
-                            : _noCamera
-                            ? _cameraOff
-                            : _message ??
-                                  'In the portal, open "Sign in the VoicePlatform app" and point the camera at the code.',
-                        style: VpType.body.copyWith(color: VpPalette.grey100),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: SingleChildScrollView(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: VpPalette.ink900.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      if (_noCamera) ...[
-                        const SizedBox(height: 10),
-                        VpButton(
-                          label: 'Open Settings',
-                          kind: VpButtonKind.outline,
-                          onPressed: () {
-                            _inSettings = true;
-                            ref.read(micPermissionProvider).openSettings();
-                          },
-                        ),
-                      ],
-                    ],
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            _busy
+                                ? 'Signing in'
+                                : _noCamera
+                                ? _cameraOff
+                                : _message ?? 'In the portal, open "Sign in the VoicePlatform app" and point the camera at the code.',
+                            style: VpType.body.copyWith(
+                              color: VpPalette.grey100,
+                            ),
+                          ),
+                          if (_noCamera) ...[
+                            const SizedBox(height: 10),
+                            VpButton(
+                              label: 'Open Settings',
+                              kind: VpButtonKind.outline,
+                              onPressed: () {
+                                _inSettings = true;
+                                ref.read(micPermissionProvider).openSettings();
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
