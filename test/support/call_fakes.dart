@@ -297,6 +297,17 @@ class FakeExtras implements PhoneExtras {
     lockChecks++;
     return locked;
   }
+
+  /// Times the app asked to go back to the app or lock screen in front
+  /// when the call rang (B989); the engine's answer is [movesToBack].
+  int moveToBackAsks = 0;
+  bool movesToBack = false;
+
+  @override
+  Future<bool> moveToBackAfterCall() async {
+    moveToBackAsks++;
+    return movesToBack;
+  }
 }
 
 /// Voicemail as the API keeps it, for the count tests: heard and deleted

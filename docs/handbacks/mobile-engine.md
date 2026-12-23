@@ -6,7 +6,7 @@ Branch `feat/linphone-plugin` from `main` at `0524434`. One PR, not merged.
 
 ### What's built
 
-`packages/vp_linphone`, a Flutter plugin (Android only), Kotlin with Pigeon 29.0.11 (dev dependency) for the typed channel.
+`packages/vp_linphone`, a Flutter plugin (Android only), Kotlin with Pigeon 31.1.0 (dev dependency) for the typed channel.
 
 - **Dart:** `VpLinphoneEngine implements CallEngine` (`lib/src/engine.dart`). Every method and stream in `contracts/call_engine.dart`; platform errors map to `NotRegistered`, `MicrophoneDenied`, `NoSuchCall` and `InvalidState`. `IncomingHeaders` parses the X-VP-* headers into `IncomingInfo`. `LogScrubber` re-scrubs the exported log. `inputLevel` maps liblinphone's record volume (dBm0) linearly from -60..0 to 0..1.
 - **Pigeon:** `pigeons/messages.dart` -> `lib/src/messages.g.dart`, `Messages.g.kt` (committed; regenerate with `dart run pigeon --input pigeons/messages.dart`). The password crosses the channel once, in `register`, and is never sent back.
@@ -411,7 +411,7 @@ Branch `feat/telecom-fcm` from `main` at `89752d3`. One PR, not merged.
   - `fullScreenIntentDenied`, `canUseFullScreenIntent()` and `openFullScreenIntentSettings()`.
   - No Flutter screens.
 - **FCM:**
-  - `firebase_core` 5.1.0 and `firebase_messaging` 17.0.1 (pinned) give the token: `VpPushTokens.start()`.
+  - `firebase_core` 5.3.0 and `firebase_messaging` 17.2.0 (pinned) give the token: `VpPushTokens.start()`.
   - On a refresh, `VpPushTokens` calls `CallEngine.updatePush` and emits on `tokens`; that stream is the hook for `PUT /devices/me/push-token`.
   - Data messages are received **natively** by `PushReceiver`, which sits beside firebase_messaging's receiver on the same c2dm broadcast. An incoming call therefore never waits for Flutter to start.
 - **`PushHandler`** (pure; JVM-tested with a fake clock):

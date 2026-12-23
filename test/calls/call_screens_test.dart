@@ -911,6 +911,10 @@ void main() {
         connect: () => events.stream,
         poll: (_) async => (items: null, etag: null),
       );
+      // Tear-downs run last first, so this stops LiveEvents before the
+      // stream closes. Otherwise the close starts its 1 s reconnect timer,
+      // and Flutter 3.50 checks for pending timers after the tear-downs.
+      addTearDown(live.dispose);
       final e = await _engine();
       await tester.pumpWidget(await appUnderTest(engine: e, live: live));
       await _settle(tester);
