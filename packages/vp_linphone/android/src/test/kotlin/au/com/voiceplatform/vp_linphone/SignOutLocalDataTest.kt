@@ -69,10 +69,29 @@ class SignOutLocalDataTest {
         // The database stays open under a Core: never deleted from under it.
         val engine = File("src/main/kotlin/au/com/voiceplatform/vp_linphone/LinphoneEngine.kt").readText()
         val forget = engine.substringAfter("private fun forgetCoreHistory(").substringBefore("    @VisibleForTesting")
-        assertTrue(forget.indexOf("c.clearCallLogs()") in 0 until forget.indexOf("CoreHistory.delete("))
+        val running = forget.substringAfter("if (c != null) {").substringBefore("} else {")
+        assertTrue("CoreHistory.clearRunning(CoreHistoryHolder(c))" in running)
+        assertTrue("coreHistoryPending.mark(context.filesDir)" in running)
+        assertFalse("CoreHistory.delete(" in running)
         assertTrue("if (c != null)" in forget)
         val local = engine.substringAfter("private fun forgetLocalData(").substringBefore("private fun forgetCoreHistory(")
         assertTrue("forgetCoreHistory(context)" in local)
+        // The Core adapter: every part of the database liblinphone holds.
+        val holder = engine.substringAfter("private class CoreHistoryHolder(").substringBefore("private class CoreEncryption(")
+        assertTrue("c.clearCallLogs()" in holder)
+        assertTrue("c.deleteConferenceInformation(it)" in holder)
+        assertTrue("c.deleteChatRoom(it)" in holder)
+    }
+
+    @Test
+    fun aStoppingCoreDeletesTheFilesAfterASignOut() {
+        // A call up at the sign-out is logged when it ends, after the clear:
+        // the files go once the Core has stopped, never before.
+        val engine = File("src/main/kotlin/au/com/voiceplatform/vp_linphone/LinphoneEngine.kt").readText()
+        val stop = engine.substringAfter("private fun stopCore() {").substringBefore("        core = null")
+        val stopped = stop.indexOf("c.stop()")
+        assertTrue(stopped >= 0)
+        assertTrue(stop.indexOf("coreHistoryPending.afterStop()") > stopped)
     }
 
     @Test

@@ -224,6 +224,7 @@ object LinphoneEngine {
      */
     private var coreInstance: String? = null
     private var lastInstance: String? = null
+    private val coreHistoryPending = CoreHistory.Pending()
 
     private fun startCore(context: Context) {
         if (core != null) return
@@ -259,6 +260,9 @@ object LinphoneEngine {
         c.removeListener(coreListener)
         c.terminateAllCalls()
         c.stop()
+        // After a sign-out under this Core: its database is closed now, so the
+        // files go, with any call that ended after the clear ([CoreHistory.Pending]).
+        if (coreHistoryPending.afterStop().isNotEmpty()) log("call history deleted")
         // The listener is gone, so liblinphone sends no End: tell the app, Telecom
         // and the lock-screen flag that every call has ended (sign-out, revoked).
         // Forget waiting calls first, so ending the others doesn't make one ring.
@@ -331,6 +335,15 @@ object LinphoneEngine {
         c.disableCallRinging(true)
         c.isKeepAliveEnabled = true
         applyCodecOrder(c)
+    }
+
+    private class CoreHistoryHolder(private val c: Core) : CoreHistory.Holder {
+        override fun clearCallLogs() = c.clearCallLogs()
+
+        override fun deleteConferenceInfos(): Int =
+            c.conferenceInformationList.onEach { c.deleteConferenceInformation(it) }.size
+
+        override fun deleteChatRooms(): Int = c.chatRooms.onEach { c.deleteChatRoom(it) }.size
     }
 
     private class CoreEncryption(private val c: Core) : MediaSecurity.CoreSettings {
@@ -566,13 +579,15 @@ object LinphoneEngine {
 
     /**
      * liblinphone's call history ([CoreHistory]): a running Core empties its
-     * call log (its database stays open); with no Core the database files go,
-     * and the next Core starts a new one.
+     * call log, conference information and chat rooms (its database stays
+     * open), and the files go when that Core stops ([stopCore]); with no Core
+     * the database files go now, and the next Core starts a new one.
      */
     private fun forgetCoreHistory(context: Context) {
         val c = core
         if (c != null) {
-            c.clearCallLogs()
+            CoreHistory.clearRunning(CoreHistoryHolder(c))
+            coreHistoryPending.mark(context.filesDir)
             log("call history cleared")
         } else {
             val gone = CoreHistory.delete(context.filesDir)
