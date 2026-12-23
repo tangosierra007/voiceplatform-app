@@ -10,9 +10,7 @@ SharedContact _$SharedContactFromJson(Map<String, dynamic> json) =>
     SharedContact(
       id: json['id'] as String,
       name: json['name'] as String,
-      numbers: (json['numbers'] as List<dynamic>)
-          .map((e) => Numbers.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      numbers: readEach(json['numbers'] as List<dynamic>, Numbers.fromJson),
       company: json['company'] as String?,
     );
 

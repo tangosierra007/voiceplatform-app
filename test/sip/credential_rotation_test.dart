@@ -316,7 +316,7 @@ void main() {
 
   // #112 (task 3445) with the kept account (3500): after a refusal only new
   // credentials register again, and each refused register() of the app's,
-  // kept or fresh, counts in RegistrationRetries.
+  // kept or fresh, counts in SipRetry.
   group("with #112's refusal rule", () {
     test('a resume after a refused fresh password asks for a new one, '
         'never the kept (refused) one', () async {
@@ -347,7 +347,7 @@ void main() {
       final c = await restart(first);
       expect(server.sipCredentialPosts, 2);
 
-      expect(c.read(registrationRetriesProvider).request(), isTrue);
+      c.read(registerNowProvider)();
       await settle();
       expect(engine.keptRegisters, 0);
       expect(server.sipCredentialPosts, 3);
@@ -372,7 +372,7 @@ void main() {
       expect(
         server.sipCredentialPosts,
         2,
-        reason: '2 refusals in 10 minutes (RegistrationRetries.limit)',
+        reason: '2 refusals in 10 minutes (SipRetry)',
       );
     });
   });
