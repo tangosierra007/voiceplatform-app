@@ -34,7 +34,8 @@ plugins {
 android {
     namespace = "au.com.voiceplatform.vp_linphone"
 
-    compileSdk = 36
+    // 37: androidx core / core-ktx 1.20.0 require it (AAR metadata). Compile only; the app sets targetSdk.
+    compileSdk = 37
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
