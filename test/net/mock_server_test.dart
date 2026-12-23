@@ -119,6 +119,57 @@ void main() {
     );
   });
 
+  test('lists refuse a limit outside 1 to 100 with the platform 400, never clamped', () async {
+    // The platform's PageQuery is 1 to 100; its route schema refuses the
+    // rest with 400 validation_error. A client asking for too much must fail
+    // here as it would there.
+    Future<void> refused(Future<Object?> call, String what) async {
+      try {
+        await call;
+        fail('$what: expected a 400');
+      } on DioException catch (e) {
+        expect(e.response?.statusCode, 400, reason: what);
+        final body = e.response!.data as Map<String, Object?>;
+        expect(body['error'], 'validation_error', reason: what);
+        expect(body['message'], 'Invalid request', reason: what);
+        final issues = body['issues']! as List<Object?>;
+        expect(issues, isNotEmpty, reason: what);
+        for (final i in issues) {
+          expect((i! as Map)['path'], 'querystring.limit', reason: what);
+        }
+      }
+    }
+
+    final thread = (await api.messages.getMessagesThreads()).items.first.id;
+    for (final limit in [101, 500, 0, -1]) {
+      await refused(api.history.getHistory(limit: limit), 'history $limit');
+      await refused(
+        api.voicemail.getVoicemailMessages(limit: limit),
+        'voicemail $limit',
+      );
+      await refused(
+        api.recordings.getRecordings(limit: limit),
+        'recordings $limit',
+      );
+      await refused(
+        api.messages.getMessagesThreads(limit: limit),
+        'threads $limit',
+      );
+      await refused(
+        api.messages.getMessagesThreadsIdMessages(id: thread, limit: limit),
+        'thread texts $limit',
+      );
+    }
+    for (final raw in ['1.5', 'abc', '']) {
+      await refused(
+        dio.get<Object?>('/history', queryParameters: {'limit': raw}),
+        'history "$raw"',
+      );
+    }
+    expect((await api.history.getHistory(limit: 1)).items, hasLength(1));
+    expect((await api.history.getHistory(limit: 100)).items, hasLength(7));
+  });
+
   group('fixtures parse into the contract models', () {
     test('me', () async {
       final me = await api.me.getMe();

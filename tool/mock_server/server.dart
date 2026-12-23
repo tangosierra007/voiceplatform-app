@@ -10,7 +10,8 @@
 //
 // Like the real API it wants `X-VP-App` on every request, a bearer token on
 // authenticated routes (any non-empty value), and answers 426 below the
-// minimum version. Mock-only sign-in values are in SignInFixtures.
+// minimum version. Lists refuse a `limit` outside 1 to 100 with the API's
+// 400 `validation_error`. Mock-only sign-in values are in SignInFixtures.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -865,12 +866,60 @@ class MockServer {
 
   // ------------------------------------------------------------ history
 
+  /// `?limit=` as the platform's PageQuery takes it
+  /// (`packages/shared/src/app-api.ts`):
+  /// `z.coerce.number().check(integer).min(1).max(100).default(50)`.
+  /// Missing is 50. Anything else that isn't a whole number from 1 to 100
+  /// (0, 101, 500, 1.5, abc, an empty value) is refused, never clamped, so a
+  /// client asking for too much fails here as it would on the platform. The
+  /// issues carry zod 4's English messages; `limit` is null when refused.
+  static ({int? limit, List<Map<String, String>> issues}) _pageLimit(
+    String? raw,
+  ) {
+    if (raw == null) return (limit: 50, issues: const []);
+    List<Map<String, String>> issues(List<String> messages) => [
+      for (final m in messages) {'path': 'querystring.limit', 'message': m},
+    ];
+    // z.coerce.number() is JavaScript's Number(): blank is 0.
+    final t = raw.trim();
+    final num? n = t.isEmpty ? 0 : (int.tryParse(t) ?? double.tryParse(t));
+    if (n == null || n.isNaN) {
+      return (
+        limit: null,
+        issues: issues(['Invalid input: expected number, received NaN']),
+      );
+    }
+    if (n.isInfinite) {
+      return (
+        limit: null,
+        issues: issues(['Invalid input: expected number, received Infinity']),
+      );
+    }
+    final messages = [
+      if (n != n.truncate()) 'Invalid input: expected int, received number',
+      if (n < 1) 'Too small: expected number to be >=1',
+      if (n > 100) 'Too big: expected number to be <=100',
+    ];
+    if (messages.isNotEmpty) return (limit: null, issues: issues(messages));
+    return (limit: n.toInt(), issues: const []);
+  }
+
+  /// The platform's 400 for a query its route schema refuses
+  /// (`apps/api/src/app.ts`, errorHandler).
+  Future<void> _refuseQuery(_Req r, List<Map<String, String>> issues) =>
+      r.json(400, {
+        'error': 'validation_error',
+        'message': 'Invalid request',
+        'issues': issues,
+      });
+
   Future<void> _page(
     _Req r,
     List<Map<String, Object?>> items, {
     Map<String, Object?> extra = const {},
   }) {
-    final limit = (int.tryParse(r.query['limit'] ?? '') ?? 50).clamp(1, 100);
+    final (:limit, :issues) = _pageLimit(r.query['limit']);
+    if (limit == null) return _refuseQuery(r, issues);
     final start = int.tryParse(r.query['before'] ?? '') ?? 0;
     final page = items.skip(start).take(limit).toList();
     final next = start + page.length < items.length
@@ -1074,6 +1123,9 @@ class MockServer {
   }
 
   Future<void> _threadMessages(_Req r) {
+    // The platform checks the query before it looks for the conversation.
+    final refused = _pageLimit(r.query['limit']).issues;
+    if (refused.isNotEmpty) return _refuseQuery(r, refused);
     final list = threadMessages[r.params[0]];
     if (list == null) return r.error(404, 'not_found', 'Not found');
     return _page(r, [
