@@ -12,6 +12,7 @@ import 'package:voiceplatform_app/calls/me_state.dart';
 import 'package:voiceplatform_app/auth/app_lock.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/auth/links.dart';
+import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/auth/version.dart';
 import 'package:voiceplatform_app/net/api.dart';
@@ -80,6 +81,10 @@ Future<Widget> appUnderTest({
   /// In place of the fixture's shared phonebook.
   List<SharedContact>? sharedContacts,
   bool offline = false,
+
+  /// Internet, but no registration.
+  bool notConnected = false,
+  RegisterNow? registerNow,
   DeskPhoneCall? deskPhone,
   EngineUi? ui,
   StatusStatus? myStatus = StatusStatus.available,
@@ -96,11 +101,31 @@ Future<Widget> appUnderTest({
   /// Recents in place of the fixture calls.
   List<HistoryEntry>? history,
 
+  /// While this answers true, Recents' `GET /history` fails as with no
+  /// connection (FU473).
+  bool Function()? historyFails,
+
+  /// The scope's retry rule in place of none (the app's is `retryRequest`).
+  Duration? Function(int count, Object error)? retry,
+
   /// Voicemail that changes as the app hears and deletes it (counts tests).
   VoicemailServer? voicemail,
 
   /// In place of the fixture's `GET /directory/colleagues` reply (desks).
   Colleagues? directory,
+
+  /// In place of the device's greeting recorder.
+  GreetingRecorder Function()? recorder,
+
+  /// Calls an iPhone shows before the engine has them.
+  Stream<void>? comings,
+
+  /// In place of the search for leftover greeting recordings at start.
+  Future<void> Function()? greetingLeftovers,
+
+  /// In place of the fixture's texts (refresh tests).
+  ThreadPage Function(String? line)? threads,
+  List<Message> Function(String id)? threadMessages,
 }) async {
   SharedPreferences.setMockInitialValues({
     if (theme != ThemePreference.system)
@@ -111,8 +136,9 @@ Future<Widget> appUnderTest({
   final sp = await SharedPreferences.getInstance();
   final e = engine ?? FakeCallEngine(outgoing: OutgoingScript.manual);
   return ProviderScope(
-    // No automatic retries: a failing fake never leaves a timer behind.
-    retry: (_, _) => null,
+    // No automatic retries unless asked: a failing fake never leaves a timer
+    // behind.
+    retry: retry ?? (_, _) => null,
     overrides: [
       sharedPreferencesProvider.overrideWithValue(sp),
       if (status != null) shellStatusProvider.overrideWithValue(status),
@@ -129,6 +155,9 @@ Future<Widget> appUnderTest({
       biometricsProvider.overrideWithValue(biometrics ?? FakeBiometrics()),
       deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
       sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+      pendingSignOutStoreProvider.overrideWithValue(
+        MemoryPendingSignOutStore(),
+      ),
       incomingLinksProvider.overrideWithValue(links ?? const Stream.empty()),
       apiConfigProvider.overrideWithValue(
         ApiConfig(
@@ -155,6 +184,7 @@ Future<Widget> appUnderTest({
         accessTokenProvider.overrideWith(() => _PresetToken(accessToken)),
       micPermissionProvider.overrideWithValue(mic ?? FakeMic()),
       if (ui != null) engineUiProvider.overrideWithValue(ui),
+      if (comings != null) callsComingProvider.overrideWithValue(comings),
       deskPhoneCallProvider.overrideWithValue(
         deskPhone ?? (n, id) async => 'Desk phone 202',
       ),
@@ -178,7 +208,12 @@ Future<Widget> appUnderTest({
                   ),
       ),
       historyProvider.overrideWith(
-        (ref, f) async => history != null
+        (ref, f) async => (historyFails?.call() ?? false)
+            ? throw DioException.connectionError(
+                requestOptions: RequestOptions(path: '/history'),
+                reason: 'GET /history failed',
+              )
+            : history != null
             ? HistoryPage(
                 items: history,
                 counts: const Counts(missed: 0, voicemail: 0),
@@ -203,15 +238,26 @@ Future<Widget> appUnderTest({
       greetingsProvider.overrideWith((ref) async => fixtureGreetings()),
       smsLinesProvider.overrideWith((ref) async => fixtureLines()),
       threadsProvider.overrideWith(
-        (ref, line) async => fixtureThreads(lineId: line),
+        (ref, line) async =>
+            threads?.call(line) ?? fixtureThreads(lineId: line),
       ),
       threadMessagesProvider.overrideWith(
-        (ref, id) async => fixtureThreadMessages(id),
+        (ref, id) async =>
+            threadMessages?.call(id) ?? fixtureThreadMessages(id),
       ),
       callSettingsProvider.overrideWith((ref) async => fixtureCallSettings()),
       officeHoursProvider.overrideWith((ref) async => fixtureOfficeHours()),
       devicesProvider.overrideWith((ref) async => fixtureDevices()),
       recordingsProvider.overrideWith((ref) async => fixtureRecordings()),
+      greetingLeftoversProvider.overrideWithValue(
+        greetingLeftovers ?? () async {},
+      ),
+      if (recorder != null)
+        greetingRecorderProvider.overrideWith((ref) {
+          final r = recorder();
+          ref.onDispose(r.dispose);
+          return r;
+        }),
       phoneExtrasProvider.overrideWithValue(extras ?? FakeExtras()),
       if (sendCallLogs != null)
         sendCallLogsProvider.overrideWithValue(sendCallLogs),
@@ -224,6 +270,12 @@ Future<Widget> appUnderTest({
         () => statusController ?? PresetStatus(myStatus),
       ),
       if (offline) offlineProvider.overrideWith(PresetOffline.new),
+      if (!realAuth && accessToken == null)
+        credentialsMissingProvider.overrideWith(CredentialsNotAsked.new),
+      if (notConnected)
+        notConnectedProvider.overrideWith(PresetNotConnected.new),
+      if (registerNow != null)
+        registerNowProvider.overrideWithValue(registerNow),
       if (pending != null)
         pendingSignInProvider.overrideWith(() => PresetPending(pending)),
     ],

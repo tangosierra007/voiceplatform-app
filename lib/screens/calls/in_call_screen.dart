@@ -14,6 +14,8 @@ import '../../engine/engine_provider.dart';
 import '../../nav/routes.dart';
 import '../../shell/layout.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_controls.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import 'call_details_panel.dart';
 import 'call_widgets.dart';
@@ -22,8 +24,15 @@ import 'call_widgets.dart';
 /// waveform; Mute, Keypad (DTMF), Speaker (or the route sheet), Hold,
 /// Transfer, Add call (Merge with two calls); red hang up. Ink in both themes.
 class InCallScreen extends ConsumerStatefulWidget {
-  const InCallScreen({super.key, required this.callId});
+  const InCallScreen({
+    super.key,
+    required this.callId,
+    this.afterAnother = false,
+  });
   final String callId;
+
+  /// It takes the place of a call that has just ended ([CallTapGuard]).
+  final bool afterAnother;
 
   @override
   ConsumerState<InCallScreen> createState() => _InCallScreenState();
@@ -32,6 +41,30 @@ class InCallScreen extends ConsumerStatefulWidget {
 class _InCallScreenState extends ConsumerState<InCallScreen> {
   bool _keypad = false;
   String _dtmf = '';
+
+  /// The call this one has been merged with.
+  String? _mergedWith;
+
+  /// The engine refuses to merge the same two calls again. The other call's bar
+  /// stays after a merge, so a second tap is likely: nothing has failed then.
+  Future<void> _merge(CallSnapshot other) async {
+    final engine = _engine;
+    // Both live already is a merge too, begun from the other call's screen.
+    if (_mergedWith == other.id || other.state == CallState.connected) {
+      try {
+        await engine.merge(other.id, widget.callId);
+      } on CallEngineError {
+        // As above.
+      }
+      return;
+    }
+    // From here: a quick second tap comes before the answer.
+    _mergedWith = other.id;
+    final merged = await ref
+        .read(callNoticeProvider.notifier)
+        .guard(() => engine.merge(other.id, widget.callId), mergeRefused);
+    if (!merged) _mergedWith = null;
+  }
 
   CallEngine get _engine => ref.read(callEngineProvider);
 
@@ -55,57 +88,71 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     final transfer = book.transfer;
     final isConsult = transfer != null && transfer.$2 == call.id;
 
-    // Hang up stays put above the system bar; the rest scrolls when it
-    // must (the keypad open on a small phone, large text).
+    // Hang up stays put above the system bar. On a small phone the gaps and
+    // the avatar give way, so every control shows without a scroll; only
+    // large text still scrolls.
     final column = CallBody(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 26),
-      pinned: CallControl(
-        label: '',
-        semanticLabel: 'Hang up',
-        icon: VpIcon.phone,
-        rotate: true,
-        size: 78,
-        iconSize: 30,
-        background: VpCallColours.hangUp,
-        iconColour: VpCallColours.onControl,
-        onPressed: () => _engine.hangup(call.id),
+      side: 28,
+      pinned: CallTapGuard(
+        key: ValueKey(call.id),
+        waits: widget.afterAnother,
+        child: CallControl(
+          label: '',
+          semanticLabel: 'Hang up',
+          icon: VpIcon.phone,
+          rotate: true,
+          size: 78,
+          iconSize: 30,
+          background: VpCallColours.hangUp,
+          iconColour: VpCallColours.onControl,
+          onPressed: () => _engine.hangup(call.id),
+        ),
       ),
-      content: Column(
-        children: [
-          for (final o in others) ...[
-            _HeldBar(
-              call: o,
-              matcher: matcher,
-              isTransfer: isConsult && o.id == transfer.$1,
-            ),
-            const SizedBox(height: 10),
-          ],
-          Text(
-            _lineCalled(call, book),
+      children: [
+        const VpFit.gap(24, least: 8),
+        for (final o in others) ...[
+          _HeldBar(
+            call: o,
+            matcher: matcher,
+            isTransfer: isConsult && o.id == transfer.$1,
+          ),
+          const VpFit.gap(10, least: 6),
+        ],
+        Text(
+          _lineCalled(call, book),
+          textAlign: TextAlign.center,
+          style: callEyebrow(),
+        ),
+        // With the keypad open the avatar and the waveform make way, so
+        // the keys and Hide keypad fit above Hang up on a phone.
+        if (!_keypad) ...[
+          const VpFit.gap(10 + 18, least: 8),
+          VpFit(
+            least: 48,
+            most: 96,
+            child: FittedBox(child: CallAvatar(name: local, size: 96)),
+          ),
+        ],
+        const VpFit.gap(10 + 8, least: 4),
+        Semantics(
+          header: true,
+          child: VpWordSafeText(
+            callTitle(call, local),
             textAlign: TextAlign.center,
-            style: callEyebrow(),
+            style: callName,
           ),
-          // With the keypad open the avatar and the waveform make way, so
-          // the keys and Hide keypad fit above Hang up on a phone.
-          if (!_keypad) ...[
-            const SizedBox(height: 10 + 18),
-            CallAvatar(name: local, size: 96),
-          ],
-          const SizedBox(height: 10 + 8),
-          Semantics(
-            header: true,
-            child: Text(
-              callTitle(call, local),
-              textAlign: TextAlign.center,
-              style: callName,
-            ),
-          ),
-          if (callSubtitle(call, local) case final sub?) ...[
-            const SizedBox(height: 10),
-            Text(sub, style: callText(16, colour: VpCallColours.soft)),
-          ],
-          const SizedBox(height: 10 + 4),
-          Wrap(
+        ),
+        if (callSubtitle(call, local) case final sub?) ...[
+          const VpFit.gap(10, least: 2),
+          Text(sub, style: callText(16, colour: VpCallColours.soft)),
+        ],
+        const VpFit.gap(10 + 4, least: 4),
+        CallStateSpoken(
+          // Kept as the keypad opens and closes, so nothing is said twice.
+          key: const ValueKey('state'),
+          callId: call.id,
+          words: _spokenState(call.state),
+          child: Wrap(
             alignment: WrapAlignment.center,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 8,
@@ -117,54 +164,62 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
                   child: CallTimer(since: call.connectedAt!),
                 )
               else
-                Text(
-                  _stateText(call.state),
-                  style: callText(18, weight: FontWeight.w700),
+                ExcludeSemantics(
+                  child: Text(
+                    _stateText(call.state),
+                    style: callText(18, weight: FontWeight.w700),
+                  ),
                 ),
               if (held || call.state == CallState.heldByRemote)
-                Text(
-                  held ? 'On hold' : 'Held by them',
-                  style: callText(
-                    14,
-                    weight: FontWeight.w700,
-                    colour: VpCallColours.muted,
+                ExcludeSemantics(
+                  child: Text(
+                    _spokenState(call.state),
+                    style: callText(
+                      14,
+                      weight: FontWeight.w700,
+                      colour: VpCallColours.muted,
+                    ),
                   ),
                 ),
               if (call.encrypted) const CallTag('ENCRYPTED'),
               if (call.hdAudio) const CallTag('HD'),
             ],
           ),
-          if (!_keypad) ...[
-            const SizedBox(height: 10 + 6),
-            if (connected)
-              LiveWaveform(muted: call.muted)
-            else
-              const SizedBox(height: 30),
-          ],
-          const Spacer(),
-          const SizedBox(height: 16),
-          if (_keypad)
-            _DtmfPad(
-              sent: _dtmf,
-              onDigit: (d) {
-                setState(() => _dtmf += d);
-                _engine.sendDtmf(call.id, d);
-              },
-              onHide: () => setState(() => _keypad = false),
-            )
+        ),
+        if (!_keypad) ...[
+          const VpFit.gap(10 + 6, least: 4),
+          if (connected)
+            LiveWaveform(muted: call.muted)
           else
-            _Controls(
+            const SizedBox(height: 30),
+        ],
+        const VpFit.gap(16, least: 4, fill: true),
+        if (_keypad)
+          ..._dtmfPad(call.id)
+        else
+          ...vpFitRows(
+            gap: const VpFit.gap(22, least: 10),
+            _controls(
               call: call,
               others: others,
               audio: audio,
               isConsult: isConsult,
               onKeypad: connected ? () => setState(() => _keypad = true) : null,
               onCompleteTransfer: isConsult
-                  ? () => _engine.transferAttended(transfer.$1, transfer.$2)
+                  ? () => ref
+                        .read(callNoticeProvider.notifier)
+                        .guard(
+                          () => _engine.transferAttended(
+                            transfer.$1,
+                            transfer.$2,
+                          ),
+                          transferRefused,
+                        )
                   : null,
             ),
-        ],
-      ),
+          ),
+        const VpFit.gap(26, least: 8),
+      ],
     );
 
     return CallScaffold(
@@ -255,28 +310,26 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     CallState.ended => 'Call ended',
     _ => '',
   };
-}
 
-class _Controls extends ConsumerWidget {
-  const _Controls({
-    required this.call,
-    required this.others,
-    required this.audio,
-    required this.isConsult,
-    required this.onKeypad,
-    required this.onCompleteTransfer,
-  });
+  /// What a screen reader says for a state: also the ones with no word on
+  /// the screen but the timer.
+  static String _spokenState(CallState s) => switch (s) {
+    CallState.connected => 'Connected',
+    CallState.heldByMe => 'On hold',
+    CallState.heldByRemote => 'Held by them',
+    _ => _stateText(s),
+  };
 
-  final CallSnapshot call;
-  final List<CallSnapshot> others;
-  final AudioState? audio;
-  final bool isConsult;
-  final VoidCallback? onKeypad;
-  final VoidCallback? onCompleteTransfer;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  List<Widget> _controls({
+    required CallSnapshot call,
+    required List<CallSnapshot> others,
+    required AudioState? audio,
+    required bool isConsult,
+    required VoidCallback? onKeypad,
+    required VoidCallback? onCompleteTransfer,
+  }) {
     final engine = ref.read(callEngineProvider);
+    final notice = ref.read(callNoticeProvider.notifier);
     final connected = call.state == CallState.connected;
     final held = call.state == CallState.heldByMe;
     final route = audio?.route ?? AudioRoute.earpiece;
@@ -288,13 +341,18 @@ class _Controls extends ConsumerWidget {
       AudioRoute.speaker,
     }).isEmpty;
 
-    final controls = <Widget>[
+    return [
       CallControl(
         label: 'Mute',
         icon: VpIcon.micOff,
         on: call.muted,
         onPressed: connected || held
-            ? () => engine.setMuted(!call.muted)
+            ? () => notice.guard(
+                () => engine.setMuted(!call.muted),
+                call.muted
+                    ? "Couldn't unmute. They may not hear you."
+                    : "Couldn't mute. They may still hear you.",
+              )
             : null,
       ),
       CallControl(label: 'Keypad', icon: VpIcon.keypad, onPressed: onKeypad),
@@ -305,20 +363,26 @@ class _Controls extends ConsumerWidget {
         semanticLabel: simpleRoutes
             ? 'Speaker'
             : 'Audio: ${audioRouteName(route)}',
-        onPressed: () => simpleRoutes
-            ? engine.setAudioRoute(
-                speakerOn ? AudioRoute.earpiece : AudioRoute.speaker,
-              )
-            : showAudioRouteSheet(context, ref, routes, route),
+        // One route (a tablet has no earpiece): nothing to change to.
+        onPressed: routes.length == 1
+            ? null
+            : () => simpleRoutes
+                  ? notice.guard(
+                      () => engine.setAudioRoute(
+                        speakerOn ? AudioRoute.earpiece : AudioRoute.speaker,
+                      ),
+                      _routeRefused,
+                    )
+                  : showAudioRouteSheet(context, ref, routes, route),
       ),
       CallControl(
         label: 'Hold',
         icon: VpIcon.hold,
         on: held,
         onPressed: connected
-            ? () => engine.hold(call.id)
+            ? () => notice.guard(() => engine.hold(call.id), holdRefused)
             : held
-            ? () => engine.resume(call.id)
+            ? () => notice.guard(() => engine.resume(call.id), resumeRefused)
             : null,
       ),
       if (isConsult)
@@ -339,9 +403,7 @@ class _Controls extends ConsumerWidget {
         CallControl(
           label: 'Merge',
           icon: VpIcon.plus,
-          onPressed: connected
-              ? () => engine.merge(others.first.id, call.id)
-              : null,
+          onPressed: connected ? () => _merge(others.first) : null,
         )
       else
         CallControl(
@@ -352,9 +414,72 @@ class _Controls extends ConsumerWidget {
               : null,
         ),
     ];
-    return CallGrid(rowGap: 22, children: controls);
   }
+
+  /// A refused key is said. With the call connected there is nothing to say:
+  /// that is Android's engine, which refuses a key pressed within 200 ms of the
+  /// last (LinphoneEngine.kt, "DTMF failed"), and the user can only press on.
+  Future<void> _sendKey(String callId, String key) async {
+    try {
+      await _engine.sendDtmf(callId, key);
+    } on CallEngineError catch (e) {
+      if (!mounted) return;
+      final up = _engine.activeCalls.any(
+        (c) => c.id == callId && c.state == CallState.connected,
+      );
+      if (e is InvalidState && up) return;
+      ref.read(callNoticeProvider.notifier).say(_keyRefused);
+    }
+  }
+
+  /// The in-call keypad: digits go out as DTMF (RFC 4733) as they are
+  /// pressed.
+  List<Widget> _dtmfPad(String callId) => [
+    // One line, smaller as it grows: every tone sent stays readable.
+    ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 30),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          _dtmf,
+          maxLines: 1,
+          style: callText(24, weight: FontWeight.w600, height: 30 / 24),
+        ),
+      ),
+    ),
+    const VpFit.gap(8, least: 2),
+    ...vpFitRows(gap: const VpFit.gap(12, least: 4), least: 50, most: 64, [
+      for (final k in const [
+        ...['1', '2', '3', '4', '5', '6'],
+        ...['7', '8', '9', '*', '0', '#'],
+      ])
+        _DtmfKey(
+          digit: k,
+          onPressed: () {
+            setState(() => _dtmf += k);
+            _sendKey(callId, k);
+          },
+        ),
+    ]),
+    TextButton(
+      onPressed: () => setState(() => _keypad = false),
+      style: TextButton.styleFrom(foregroundColor: VpCallColours.text),
+      child: const Text('Hide keypad'),
+    ),
+  ];
 }
+
+/// What [CallNotice] says when hold, resume, a merge, a transfer or a new route
+/// is refused.
+const holdRefused = "Couldn't put the call on hold.";
+const resumeRefused = "Couldn't take the call off hold.";
+const mergeRefused = "Couldn't merge the calls. Try again.";
+const transferRefused =
+    "The transfer didn't go through. The caller is still on hold.";
+const transferNotYet =
+    "The transfer hasn't gone through yet. The caller is still on hold.";
+const _routeRefused = "Couldn't change where the call plays.";
+const _keyRefused = "Couldn't send that key.";
 
 /// Where the call plays, in words.
 String audioRouteName(AudioRoute r) => switch (r) {
@@ -374,22 +499,31 @@ Future<void> showAudioRouteSheet(
 ) => showModalBottomSheet<void>(
   context: context,
   useRootNavigator: true,
+  isScrollControlled: true,
+  useSafeArea: true,
   builder: (context) => SafeArea(
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final r in AudioRoute.values)
-          if (routes.contains(r))
-            ListTile(
-              title: Text(audioRouteName(r)),
-              trailing: r == current ? const Icon(Icons.check) : null,
-              selected: r == current,
-              onTap: () {
-                ref.read(callEngineProvider).setAudioRoute(r);
-                Navigator.of(context).pop();
-              },
-            ),
-      ],
+    child: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final r in AudioRoute.values)
+            if (routes.contains(r))
+              ListTile(
+                title: Text(audioRouteName(r)),
+                trailing: r == current ? const Icon(Icons.check) : null,
+                selected: r == current,
+                onTap: () {
+                  ref
+                      .read(callNoticeProvider.notifier)
+                      .guard(
+                        () => ref.read(callEngineProvider).setAudioRoute(r),
+                        _routeRefused,
+                      );
+                  Navigator.of(context).pop();
+                },
+              ),
+        ],
+      ),
     ),
   ),
 );
@@ -423,7 +557,9 @@ class _HeldBar extends ConsumerWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: () => _swap(context, ref),
-          child: Padding(
+          child: Container(
+            // 48 px to touch on both phones; larger text makes it higher.
+            constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
               children: [
@@ -455,109 +591,50 @@ class _HeldBar extends ConsumerWidget {
 
   Future<void> _swap(BuildContext context, WidgetRef ref) async {
     final engine = ref.read(callEngineProvider);
-    for (final c in engine.activeCalls) {
-      if (c.id != call.id && c.state == CallState.connected) {
-        await engine.hold(c.id);
+    final swapped = await ref.read(callNoticeProvider.notifier).guard(() async {
+      for (final c in engine.activeCalls) {
+        if (c.id != call.id && c.state == CallState.connected) {
+          await engine.hold(c.id);
+        }
       }
-    }
-    if (call.state == CallState.heldByMe) await engine.resume(call.id);
-    if (context.mounted) context.go(Routes.inCall(call.id));
+      if (call.state == CallState.heldByMe) await engine.resume(call.id);
+    }, "Couldn't swap calls. Try again.");
+    if (swapped && context.mounted) context.go(Routes.inCall(call.id));
   }
 }
 
-/// The in-call keypad: digits go out as DTMF (RFC 4733) as they are pressed.
-class _DtmfPad extends StatelessWidget {
-  const _DtmfPad({
-    required this.sent,
-    required this.onDigit,
-    required this.onHide,
-  });
-  final String sent;
-  final ValueChanged<String> onDigit;
-  final VoidCallback onHide;
+/// Round, as high as its row and no wider.
+class _DtmfKey extends StatelessWidget {
+  const _DtmfKey({required this.digit, required this.onPressed});
+  final String digit;
+  final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          height: 30,
-          child: Text(sent, style: callText(24, weight: FontWeight.w600)),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: switch (digit) {
+      '*' => 'Star',
+      '#' => 'Hash',
+      _ => digit,
+    },
+    excludeSemantics: true,
+    onTap: onPressed,
+    child: Material(
+      color: VpCallColours.control,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onPressed,
+        child: AspectRatio(
+          aspectRatio: 1,
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(digit, style: callText(26, weight: FontWeight.w600)),
+            ),
+          ),
         ),
-        const SizedBox(height: 8),
-        CallGrid(
-          rowGap: 12,
-          children: [
-            for (final k in keys)
-              Center(
-                child: Semantics(
-                  button: true,
-                  label: k == '*'
-                      ? 'Star'
-                      : k == '#'
-                      ? 'Hash'
-                      : k,
-                  excludeSemantics: true,
-                  onTap: () => onDigit(k),
-                  child: Material(
-                    color: VpCallColours.control,
-                    shape: const CircleBorder(),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => onDigit(k),
-                      child: SizedBox(
-                        width: 64,
-                        height: 64,
-                        child: Center(
-                          child: Text(
-                            k,
-                            style: callText(26, weight: FontWeight.w600),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        TextButton(
-          onPressed: onHide,
-          style: TextButton.styleFrom(foregroundColor: VpCallColours.text),
-          child: const Text('Hide keypad'),
-        ),
-      ],
-    );
-  }
-}
-
-/// Three columns, rows [rowGap] apart (the artboard's grid), without a
-/// scrolling grid inside the screen's scroll view.
-class CallGrid extends StatelessWidget {
-  const CallGrid({super.key, required this.rowGap, required this.children});
-  final double rowGap;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      for (var r = 0; r * 3 < children.length; r++) ...[
-        if (r > 0) SizedBox(height: rowGap),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = r * 3; i < r * 3 + 3; i++)
-              Expanded(
-                child: Center(
-                  child: i < children.length ? children[i] : const SizedBox(),
-                ),
-              ),
-          ],
-        ),
-      ],
-    ],
+      ),
+    ),
   );
 }

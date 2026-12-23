@@ -57,17 +57,29 @@ class SseParser extends StreamTransformerBase<String, ServerEvent> {
   }
 }
 
+/// How long the event stream may say nothing at all before it counts as dead.
+/// The heartbeat comes every 25 s, so one can be lost and the next late.
+const eventsSilence = Duration(seconds: 60);
+
 /// Opens the event stream with the same Dio (so `X-VP-App` and the bearer are
 /// on it). Foreground only: the caller cancels the subscription when the app
 /// goes to the background.
-Stream<ServerEvent> openEvents(Dio dio, {CancelToken? cancelToken}) async* {
+///
+/// A phone that changes network can keep a dead connection that never fails,
+/// so [silence] without a byte, heartbeats included, ends the stream with a
+/// receive timeout.
+Stream<ServerEvent> openEvents(
+  Dio dio, {
+  CancelToken? cancelToken,
+  Duration silence = eventsSilence,
+}) async* {
   final res = await dio.get<ResponseBody>(
     '/events',
     cancelToken: cancelToken,
     options: Options(
       responseType: ResponseType.stream,
       headers: {'Accept': 'text/event-stream'},
-      receiveTimeout: Duration.zero,
+      receiveTimeout: silence,
     ),
   );
   yield* res.data!.stream

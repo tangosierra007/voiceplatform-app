@@ -7,9 +7,7 @@ part of 'message_page.dart';
 // **************************************************************************
 
 MessagePage _$MessagePageFromJson(Map<String, dynamic> json) => MessagePage(
-  items: (json['items'] as List<dynamic>)
-      .map((e) => Message.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  items: readEach(json['items'] as List<dynamic>, Message.fromJson),
   nextBefore: json['nextBefore'] as String?,
 );
 

@@ -12,7 +12,9 @@ import 'routes.dart';
 
 /// Moves between the tabs and the call screens as the engine's calls change:
 /// ringing here opens Incoming, connecting or dialling opens In call, and the
-/// last call ending goes back to where the user was.
+/// last call ending goes back to where the user was: the tab they were on or,
+/// for a call opened from its notification over another app or the lock
+/// screen, that app or the lock screen (B989).
 class CallFlow extends ConsumerStatefulWidget {
   const CallFlow({super.key, required this.child});
 
@@ -59,8 +61,20 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     router.go(
       r.kind == VpUiRequestKind.showIncoming
           ? Routes.incoming(r.callId)
-          : Routes.inCall(r.callId),
+          : _callOrRinging(r.callId),
     );
+  }
+
+  /// The call screen of [callId], unless another call still rings: two that
+  /// came together, one of them just answered. The one ringing comes first, as
+  /// a second call does, or nothing on the screen would answer it.
+  String _callOrRinging(String callId) {
+    final other = ref
+        .read(callEngineProvider)
+        .activeCalls
+        .where((o) => o.id != callId && o.state == CallState.incoming)
+        .firstOrNull;
+    return other == null ? Routes.inCall(callId) : Routes.incoming(other.id);
   }
 
   final Map<String, CallState> _last = {};
@@ -159,23 +173,28 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         if (prev != CallState.connected &&
             prev != CallState.heldByMe &&
             !here.startsWith(Routes.inCall(c.id))) {
-          router.go(Routes.inCall(c.id));
+          router.go(_callOrRinging(c.id));
         }
       case CallState.ended:
         _last.remove(c.id);
         _bluetoothAsked.remove(c.id);
         if (!showing && isCallRoute(here)) return;
         final engine = ref.read(callEngineProvider);
-        final next = engine.activeCalls.where((o) => o.id != c.id).firstOrNull;
+        // One still ringing before one that is up.
+        final next = liveCallRoute([
+          for (final o in engine.activeCalls)
+            if (o.id != c.id) o,
+        ]);
         if (next != null) {
-          router.go(
-            next.state == CallState.incoming
-                ? Routes.incoming(next.id)
-                : Routes.inCall(next.id),
-          );
+          router.go(next, extra: afterAnotherCall);
         } else if (isCallRoute(here)) {
           router.go(_returnTo ?? Routes.keypad);
           _returnTo = null;
+          // B989: a call opened from its notification over another app or
+          // the lock screen hands the phone back there, as the phone's own
+          // dialler does; the tabs stay where they were for next time. The
+          // engine knows what was in front when it rang.
+          unawaited(ref.read(phoneExtrasProvider).moveToBackAfterCall());
         }
       default:
         break;

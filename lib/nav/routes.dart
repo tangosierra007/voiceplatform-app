@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../auth/auth.dart';
 import '../auth/version.dart';
 import '../engine/engine_provider.dart';
+import '../screens/calls/call_widgets.dart' show callNoticeProvider;
 import '../screens/calls/in_call_screen.dart';
 import '../screens/calls/incoming_screen.dart';
 import '../screens/calls/transfer_screen.dart';
@@ -92,8 +95,14 @@ String? gateRedirect({
   if (location == Routes.signedOut && auth is! SignedOutRemotely) {
     return auth is SignedIn ? Routes.keypad : Routes.signIn;
   }
-  // Below the minimum version nothing else opens (APP7), not even sign-in.
-  if (updateRequired) return location == Routes.update ? null : Routes.update;
+  // Below the minimum version nothing else opens (APP7), not even sign-in. But
+  // a call that is up finishes first, and needs its Hang up.
+  if (updateRequired) {
+    if (liveCallRoute != null && (auth is SignedIn || auth is AuthStarting)) {
+      return isCallRoute(location) ? null : liveCallRoute;
+    }
+    return location == Routes.update ? null : Routes.update;
+  }
   if (location == Routes.update) return Routes.starting;
   switch (auth) {
     case AuthStarting():
@@ -119,6 +128,38 @@ String? gateRedirect({
   }
 }
 
+/// Transfer puts the caller on hold as it opens. Going back to the call takes
+/// them off again, as Cancel does; Back used to leave them holding.
+///
+/// Only back to this same call. A call to a colleague first, or another call
+/// ringing, also closes Transfer, and there the caller goes on waiting.
+class _OffHoldOnLeaving extends ConsumerWidget {
+  const _OffHoldOnLeaving({required this.callId, required this.child});
+  final String callId;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => PopScope(
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) return;
+      final engine = ref.read(callEngineProvider);
+      final router = ref.read(routerProvider);
+      final notice = ref.read(callNoticeProvider.notifier);
+      // Once the router has settled on where this led.
+      scheduleMicrotask(() async {
+        final here = router.routerDelegate.currentConfiguration.uri.path;
+        final held = engine.activeCalls.any(
+          (c) => c.id == callId && c.state == CallState.heldByMe,
+        );
+        if (here != Routes.inCall(callId) || !held) return;
+        // Refused: the call screen says so, and Hold there tries again.
+        await notice.guard(() => engine.resume(callId), resumeRefused);
+      });
+    },
+    child: child,
+  );
+}
+
 /// Re-runs the redirect when sign-in or the version gate changes.
 class _GateListenable extends ChangeNotifier {
   void ping() => notifyListeners();
@@ -129,6 +170,14 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.listen(authProvider, (_, _) => gate.ping());
   ref.listen(updateRequiredProvider, (_, _) => gate.ping());
   ref.listen(pendingSignInProvider, (_, _) => gate.ping());
+  // An update waits for the last call to end: then AppUpdate.
+  final calls = ref.read(callEngineProvider).calls.listen((c) {
+    if (c.state == CallState.ended &&
+        ref.read(updateRequiredProvider) != null) {
+      gate.ping();
+    }
+  });
+  ref.onDispose(calls.cancel);
 
   final router = GoRouter(
     initialLocation: Routes.starting,
@@ -235,18 +284,29 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/incoming/:callId',
-        builder: (context, state) =>
-            IncomingScreen(callId: state.pathParameters['callId']!),
+        builder: (context, state) => IncomingScreen(
+          callId: state.pathParameters['callId']!,
+          afterAnother: state.extra == afterAnotherCall,
+        ),
       ),
       GoRoute(
         path: '/in-call/:callId',
-        builder: (context, state) =>
-            InCallScreen(callId: state.pathParameters['callId']!),
+        builder: (context, state) => InCallScreen(
+          // The keypad and its digits, perhaps a PIN, stay with their call.
+          key: ValueKey(state.pathParameters['callId']),
+          callId: state.pathParameters['callId']!,
+          afterAnother: state.extra == afterAnotherCall,
+        ),
         routes: [
           GoRoute(
             path: 'transfer',
-            builder: (context, state) =>
-                TransferScreen(callId: state.pathParameters['callId']!),
+            builder: (context, state) {
+              final id = state.pathParameters['callId']!;
+              return _OffHoldOnLeaving(
+                callId: id,
+                child: TransferScreen(callId: id),
+              );
+            },
           ),
         ],
       ),
@@ -265,9 +325,38 @@ class _Starting extends StatelessWidget {
   Widget build(BuildContext context) => ColoredBox(color: context.vp.canvas);
 }
 
+/// Goes along (`extra`) when a call has ended and another takes its place on
+/// the screen.
+const afterAnotherCall = 'after-another-call';
+
 /// True for the full-screen call routes.
 bool isCallRoute(String location) =>
     location.startsWith('/incoming/') || location.startsWith('/in-call/');
+
+/// Where the app is, for the app lock. A page that was pushed counts:
+/// [RouteMatchList.uri] leaves it out, so Transfer would pass for the call
+/// screen under it.
+String topLocation(RouteMatchList now) =>
+    now.isEmpty ? now.uri.path : now.last.matchedLocation;
+
+/// The screens the app lock never covers: the incoming screen
+/// (`/incoming/<id>`) and the call screen (`/in-call/<id>`), so a call can
+/// always be answered and handled. Transfer (`/in-call/<id>/transfer`) is
+/// covered like any other screen: it shows the colleague directory and a
+/// free number field.
+bool isUncoveredCallRoute(String location) {
+  final s = location.split('/');
+  return s.length == 3 &&
+      s[0].isEmpty &&
+      (s[1] == 'incoming' || s[1] == 'in-call') &&
+      s[2].isNotEmpty;
+}
+
+/// The call that Transfer is open for, or null on any other screen.
+String? transferringCall(String location) {
+  final s = location.split('/');
+  return s.length == 4 && location == Routes.transfer(s[2]) ? s[2] : null;
+}
 
 /// Where a live call wants the app: the incoming screen of the first call
 /// ringing, else the call screen of the first call up; null with no call.

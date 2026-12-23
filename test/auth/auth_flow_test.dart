@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
+import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/features/recents/recents_data.dart';
@@ -21,6 +22,7 @@ import 'package:voiceplatform_app/theme/theme_preference.dart';
 
 import '../../tool/mock_server/fixtures.dart';
 import '../../tool/mock_server/server.dart';
+import '../support/fake_api.dart';
 import '../support/fakes.dart';
 
 void main() {
@@ -57,6 +59,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(store),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         if (wipers != null) localDataWipersProvider.overrideWith(wipers),
         deviceKeysProvider.overrideWithValue(keys),
         clockProvider.overrideWithValue(clock),
@@ -278,7 +283,7 @@ void main() {
         final s = c.read(authProvider) as NotSignedIn;
         expect(
           s.notice,
-          'This link only signs in the phone that asked for it.',
+          'This sign-in link has expired or was opened after the app closed. Ask for a new one.',
         );
       },
     );
@@ -389,6 +394,64 @@ void main() {
       );
       expect(await auth().refresh(), isFalse);
       expect(c.read(authProvider), isA<LicenceRefused>());
+    });
+
+    test('a 403 that is not licence_basic signs no one out', () async {
+      await signIn();
+      await store.write(
+        StoredSession(
+          deviceId: uid(0x6, 1),
+          refreshToken: SignInFixtures.otherForbiddenRefreshToken,
+        ),
+      );
+      expect(await auth().refresh(), isFalse);
+      expect(c.read(authProvider), isA<SignedIn>());
+      expect(
+        store.session?.refreshToken,
+        SignInFixtures.otherForbiddenRefreshToken,
+      );
+      expect(keys.deletes, 0);
+    });
+
+    test('a refresh in flight at sign-out never writes the session '
+        'back', () async {
+      await signIn();
+      // Started first: it reads the stored session, then waits on the server.
+      final inFlight = auth().refresh();
+      await auth().signOutLocally();
+      expect(store.session, isNull);
+      expect(await inFlight, isFalse);
+      expect(store.session, isNull, reason: 'not written back');
+      expect(c.read(accessTokenProvider), isNull);
+      expect(c.read(authProvider), isA<NotSignedIn>());
+    });
+
+    test('the refresh after a sign-in again still works', () async {
+      await signIn();
+      await auth().signOutLocally();
+      now = now.add(const Duration(seconds: 61)); // past the email resend wait
+      await signIn();
+      final before = store.session!.refreshToken;
+      expect(await auth().refresh(), isTrue);
+      expect(store.session!.refreshToken, isNot(before));
+    });
+
+    test('account closed at refresh: signed out with the platform\'s words, '
+        'not AppBasic', () async {
+      final api = FakeApi({
+        'POST /auth/refresh': (_) => (
+          403,
+          {'error': 'account_disabled', 'message': 'Your account is closed.'},
+        ),
+      });
+      c.read(dioProvider).httpClientAdapter = api;
+      await store.write(
+        const StoredSession(deviceId: 'd1', refreshToken: 'r1'),
+      );
+      expect(await auth().refresh(), isFalse);
+      final s = c.read(authProvider) as NotSignedIn;
+      expect(s.notice, 'Your account is closed.');
+      expect(store.session, isNull);
     });
 
     test('a 401 on an API call refreshes once and retries', () async {
