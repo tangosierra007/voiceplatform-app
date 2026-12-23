@@ -744,7 +744,7 @@ object LinphoneEngine {
                 val sipCode = if (code > 0) code.toLong() else null
                 // 401, 407 or 403: liblinphone would send the same password
                 // again every minute, and the edge bans the address (an
-                // office's, shared) after 5 failures in 10 minutes. Held until
+                // office's, shared) after repeated failed sign-ins. Held until
                 // new credentials. Network, timeout and TLS failures are
                 // retried as before.
                 if (acc == account && pendingUnregister == null && hold.onFailed(failure, sipCode)) {
