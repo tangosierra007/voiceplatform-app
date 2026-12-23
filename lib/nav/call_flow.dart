@@ -61,8 +61,20 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     router.go(
       r.kind == VpUiRequestKind.showIncoming
           ? Routes.incoming(r.callId)
-          : Routes.inCall(r.callId),
+          : _callOrRinging(r.callId),
     );
+  }
+
+  /// The call screen of [callId], unless another call still rings: two that
+  /// came together, one of them just answered. The one ringing comes first, as
+  /// a second call does, or nothing on the screen would answer it.
+  String _callOrRinging(String callId) {
+    final other = ref
+        .read(callEngineProvider)
+        .activeCalls
+        .where((o) => o.id != callId && o.state == CallState.incoming)
+        .firstOrNull;
+    return other == null ? Routes.inCall(callId) : Routes.incoming(other.id);
   }
 
   final Map<String, CallState> _last = {};
@@ -161,20 +173,20 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         if (prev != CallState.connected &&
             prev != CallState.heldByMe &&
             !here.startsWith(Routes.inCall(c.id))) {
-          router.go(Routes.inCall(c.id));
+          router.go(_callOrRinging(c.id));
         }
       case CallState.ended:
         _last.remove(c.id);
         _bluetoothAsked.remove(c.id);
         if (!showing && isCallRoute(here)) return;
         final engine = ref.read(callEngineProvider);
-        final next = engine.activeCalls.where((o) => o.id != c.id).firstOrNull;
+        // One still ringing before one that is up.
+        final next = liveCallRoute([
+          for (final o in engine.activeCalls)
+            if (o.id != c.id) o,
+        ]);
         if (next != null) {
-          router.go(
-            next.state == CallState.incoming
-                ? Routes.incoming(next.id)
-                : Routes.inCall(next.id),
-          );
+          router.go(next, extra: afterAnotherCall);
         } else if (isCallRoute(here)) {
           router.go(_returnTo ?? Routes.keypad);
           _returnTo = null;

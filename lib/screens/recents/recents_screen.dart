@@ -160,6 +160,10 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
         )
       : null;
 
+  /// The call shown unasked beside the list, and the filter it came from. A
+  /// new call arriving by itself doesn't take its place.
+  (RecentsFilter, String)? _unasked;
+
   /// FoldRecents: the calls (360 dp) and the one picked beside them; until
   /// the person picks one, the newest in the list.
   Widget _wide(
@@ -167,13 +171,16 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
     RecentsFilter filter,
     HistoryEntry? picked,
   ) {
+    final kept = _unasked;
     final first =
+        (kept != null && kept.$1 == filter ? _find(kept.$2, filter) : null) ??
         (ref.watch(historyProvider(filter)).value?.items ??
                 const <HistoryEntry>[])
             .firstOrNull ??
         (ref.watch(historyProvider(RecentsFilter.all)).value?.items ??
                 const <HistoryEntry>[])
             .firstOrNull;
+    if (first != null) _unasked = (filter, first.id);
     final shown = picked ?? first;
     return SafeArea(
       bottom: false,

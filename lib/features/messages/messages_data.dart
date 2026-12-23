@@ -95,10 +95,16 @@ final threadMessagesProvider = FutureProvider.autoDispose
       return items;
     });
 
-/// After a `message` push, a send or a read: lists, the thread, the badge.
-void refreshMessages(Ref ref) {
+/// Marks the conversations out of date: what is on screen is fetched again
+/// now, the rest when it is next opened.
+void refreshThreads(Ref ref) {
   ref.invalidate(threadsProvider);
   ref.invalidate(threadMessagesProvider);
+}
+
+/// After a send or a read: lists, the thread, the badge.
+void refreshMessages(Ref ref) {
+  refreshThreads(ref);
   ref.read(liveBadgesProvider.notifier).forget();
   ref.invalidate(meProvider);
 }
