@@ -1063,6 +1063,9 @@ components:
         extension: { type: string, examples: ["204"] }
         extensionName: { type: string, examples: ["Warehouse"] }
         refusalToken: { type: string, description: "For POST /auth/licence-requests; 1 hour" }
+        tenantHasAdmin:
+          type: boolean
+          description: 'Whether the tenant has an active admin to ask (FU56); a boolean, never who. False: nobody would get the "Ask my admin" email, so the app does not offer it and says the provider can upgrade. Absent (an older platform): the app keeps "Ask my admin"'
 
     SignedOut:
       type: object

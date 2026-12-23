@@ -313,6 +313,9 @@ void main() {
         final s = c.read(authProvider) as LicenceRefused;
         expect(s.refusal.extensionValue, '204');
         expect(s.refusal.extensionName, 'Warehouse');
+        // The mock server answers as an older platform, with no
+        // tenantHasAdmin: the app keeps Ask my admin (FU56).
+        expect(s.refusal.tenantHasAdmin, isNull);
         await auth().askAdminToUpgrade();
         auth().useDifferentEmail();
         expect(c.read(authProvider), isA<NotSignedIn>());

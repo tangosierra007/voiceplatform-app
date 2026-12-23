@@ -8,7 +8,10 @@ import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 
 /// AppBasic: the extension is on Basic. Says what keeps working, then
-/// "Ask my admin to upgrade" (A6) or "Use a different email".
+/// "Ask my admin to upgrade" (A6) or "Use a different email". With no admin
+/// in the tenant (`tenantHasAdmin` false, FU56) nobody would get the request,
+/// so it says the provider can upgrade instead. An older platform sends no
+/// `tenantHasAdmin`: "Ask my admin" stays, as before.
 class BasicScreen extends ConsumerStatefulWidget {
   const BasicScreen({super.key});
 
@@ -41,6 +44,7 @@ class _BasicScreenState extends ConsumerState<BasicScreen> {
     final c = context.vp;
     final auth = ref.watch(authProvider);
     final refusal = auth is LicenceRefused ? auth.refusal : null;
+    final noAdmin = refusal?.tenantHasAdmin == false;
     final ext = [
       refusal?.extensionValue,
       refusal?.extensionName,
@@ -128,7 +132,21 @@ class _BasicScreenState extends ConsumerState<BasicScreen> {
               ),
             ),
             const VpFit.gap(16, least: 16, fill: true),
-            if (_sent)
+            if (noAdmin)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  border: Border.all(color: c.border),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'Your organisation has no admin to ask yet. '
+                  'Your provider can upgrade this extension to Advanced.',
+                  style: VpType.bodyStrong.copyWith(color: c.text),
+                ),
+              )
+            else if (_sent)
               Semantics(
                 liveRegion: true,
                 child: Container(

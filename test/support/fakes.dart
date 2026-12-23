@@ -165,6 +165,26 @@ const warehouseRefusal = LicenceRefusal(
   refusalToken: 'refusal-1',
 );
 
+/// The same refusal from a platform that says the tenant has no admin (FU56).
+const warehouseRefusalNoAdmin = LicenceRefusal(
+  error: LicenceRefusalError.licenceBasic,
+  message: 'This app needs an Advanced licence',
+  extensionValue: '204',
+  extensionName: 'Warehouse',
+  refusalToken: 'refusal-1',
+  tenantHasAdmin: false,
+);
+
+/// The same refusal from a platform that says the tenant has an admin (FU56).
+const warehouseRefusalWithAdmin = LicenceRefusal(
+  error: LicenceRefusalError.licenceBasic,
+  message: 'This app needs an Advanced licence',
+  extensionValue: '204',
+  extensionName: 'Warehouse',
+  refusalToken: 'refusal-1',
+  tenantHasAdmin: true,
+);
+
 class PresetUpdateRequired extends UpdateRequiredNotifier {
   PresetUpdateRequired(this.config);
   final AppConfig config;

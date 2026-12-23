@@ -16,6 +16,7 @@ class LicenceRefusal {
     this.extensionValue,
     this.extensionName,
     this.refusalToken,
+    this.tenantHasAdmin,
   });
   
   factory LicenceRefusal.fromJson(Map<String, Object?> json) => _$LicenceRefusalFromJson(json);
@@ -30,6 +31,9 @@ class LicenceRefusal {
 
   /// For POST /auth/licence-requests; 1 hour
   final String? refusalToken;
+
+  /// Whether the tenant has an active admin to ask (FU56); a boolean, never who. False: nobody would get the "Ask my admin" email, so the app does not offer it and says the provider can upgrade. Absent (an older platform): the app keeps "Ask my admin"
+  final bool? tenantHasAdmin;
 
   Map<String, Object?> toJson() => _$LicenceRefusalToJson(this);
 }
