@@ -21,6 +21,15 @@ class RecordingTransport implements Transport {
   }
 }
 
+/// The wire with the SDK's random and machine-dependent values masked: JSON
+/// numbers, hex ids (event, trace and span ids) and ISO times. A random
+/// event_id can hold a fake such as '0491' or 'ab12' (FU477), so the fakes
+/// are looked for in this, not in the raw wire.
+String withoutRandomValues(String wire) => wire
+    .replaceAll(RegExp(r':-?\d+(\.\d+)?(?=[,}\]])'), ':0')
+    .replaceAll(RegExp(r'"[0-9a-f]{16,32}"'), '"id"')
+    .replaceAll(RegExp(r'\d{4}-\d\d-\d\dT[\d:.]+Z?'), 'time');
+
 // APP9 and APP12, end to end: a crash carrying a fake password, token, code,
 // email, phone number and contact goes through the real SDK pipeline with the
 // app's settings, and what reaches the transport is scrubbed.
@@ -107,6 +116,7 @@ void main() {
     expect(wire, contains('"type":"event"'));
     expect(wire, contains('StateError'));
     expect(wire, contains('voiceplatform-app@1.0.0+42'));
+    final masked = withoutRandomValues(wire);
     for (final secret in [
       password,
       token,
@@ -117,7 +127,7 @@ void main() {
       '0491',
       '570 737',
     ]) {
-      expect(wire, isNot(contains(secret)), reason: secret);
+      expect(masked, isNot(contains(secret)), reason: secret);
     }
     // No 6-digit run in any text: SDK numbers (memory sizes), hex ids,
     // timestamps and the SDK's device and OS contexts (kernel versions such
@@ -148,15 +158,34 @@ void main() {
           return line;
         })
         .join('\n');
-    final text = withoutSdkContexts
-        .replaceAll(RegExp(r':-?\d+(\.\d+)?(?=[,}\]])'), ':0')
-        .replaceAll(RegExp(r'"[0-9a-f]{16,32}"'), '"id"')
-        .replaceAll(RegExp(r'\d{4}-\d\d-\d\dT[\d:.]+Z?'), 'time');
+    final text = withoutRandomValues(withoutSdkContexts);
     expect(RegExp(r'\d(?:[ ()\-./]{0,3}\d){5,}').firstMatch(text)?[0], isNull);
     expect(wire, contains('engine.log'));
     expect(wire, isNot(contains('screen.png')));
     expect(wire, isNot(contains('"user"')));
     expect(wire, isNot(contains('"category":"contacts"')));
+  });
+
+  test('random SDK values cannot fail the fake check (FU477)', () {
+    // An event_id, a sent_at and a timestamp that happen to hold the fakes,
+    // as event_id 4a030133718049... did on app main on 23 Dec.
+    const wire =
+        '{"event_id":"4a030133718049100491ab12482913ff",'
+        '"sent_at":"2026-12-23T07:04:59.049123Z"}\n'
+        '{"timestamp":1766473491.0491,"memory_size":4829130491}';
+    final masked = withoutRandomValues(wire);
+    for (final fake in ['0491', 'ab12', '482913']) {
+      expect(wire, contains(fake), reason: 'the raw wire holds $fake');
+      expect(masked, isNot(contains(fake)), reason: fake);
+    }
+    // A fake in a value the app sets is still seen.
+    for (final leak in [
+      '{"message":"at $phone"}',
+      '{"tags":{"code":"$code"}}',
+      'Authorization: Digest response="ab12"',
+    ]) {
+      expect(withoutRandomValues(leak), leak);
+    }
   });
 
   test('no PII defaults', () {
