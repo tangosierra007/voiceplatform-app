@@ -171,7 +171,8 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await _settle(tester);
     expect(find.text('Sign out of this phone?'), findsNothing);
-    expect(auth.calls, isEmpty);
+    // (A token refresh may run meanwhile; only the sign-out matters here.)
+    expect(auth.calls, isNot(contains('signOut')));
     expect(find.text('Send call logs to support'), findsOneWidget);
   });
 
