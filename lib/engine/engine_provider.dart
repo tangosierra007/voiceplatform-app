@@ -7,11 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vp_linphone/vp_linphone.dart';
 
 import '../auth/auth.dart';
+import '../auth/version.dart';
 import '../calls/call_actions.dart';
 import '../net/api.dart';
 import '../theme/theme_preference.dart';
 import 'fake_call_engine.dart';
 import 'full_screen_access.dart';
+import 'kept_account.dart';
+import 'sign_out_order.dart';
 
 /// Which CallEngine the build uses: `--dart-define=VP_ENGINE=linphone|fake`.
 /// Debug builds default to the fake (screens without SIP); release and
@@ -65,19 +68,84 @@ final appResumesProvider = Provider<Stream<void>>((ref) {
   return resumes.stream;
 });
 
-/// Starts and registers the engine while someone is signed in: SIP
-/// credentials from `POST /devices/me/sip-credentials` go straight into
-/// `register()` and are never kept or logged (APP4). Signed out, it
-/// unregisters and stops.
+/// A registration the edge refused for its credentials: 401 or 407 (bad
+/// credentials) or 403 on REGISTER. The native side then stops sending that
+/// password (task 3445): the edge bans an address after 5 failures in 10
+/// minutes, and an office's phones share one.
+bool isRegistrationRefusal(RegistrationEvent e) =>
+    e.state == RegistrationState.failed &&
+    (e.failure == RegistrationFailure.badCredentials ||
+        e.failure == RegistrationFailure.forbidden);
+
+/// After a refusal only new credentials register again: a `POST
+/// /devices/me/sip-credentials`, through [engineSessionProvider]'s `up()`.
+/// A sign-in always gets one. A return to the foreground or the status
+/// chip's retry gets one only while fewer than [limit] refusals fall in the
+/// last [window] (iOS's rule: 2 failed sign-ins in 10 minutes), so retries
+/// can't reach the edge's 5.
+class RegistrationRetries {
+  RegistrationRetries(this._now);
+  final DateTime Function() _now;
+
+  static const limit = 2;
+  static const window = Duration(minutes: 10);
+
+  final _refusals = <DateTime>[];
+  final _requests = StreamController<void>.broadcast();
+
+  /// The status chip's retries that [request] let through.
+  Stream<void> get requests => _requests.stream;
+
+  /// A register() of the app's was refused.
+  void refused() => _refusals.add(_now());
+
+  /// A new sign-in counts from nothing.
+  void reset() => _refusals.clear();
+
+  bool get mayRetry {
+    final since = _now().subtract(window);
+    _refusals.removeWhere((t) => !t.isAfter(since));
+    return _refusals.length < limit;
+  }
+
+  /// The status chip's retry: false, and nothing asked, while it must wait.
+  bool request() {
+    if (!mayRetry) return false;
+    _requests.add(null);
+    return true;
+  }
+
+  void dispose() => _requests.close();
+}
+
+final registrationRetriesProvider = Provider<RegistrationRetries>((ref) {
+  final r = RegistrationRetries(ref.watch(clockProvider));
+  ref.onDispose(r.dispose);
+  return r;
+});
+
+/// Starts and registers the engine while someone is signed in. Signed out,
+/// it unregisters and stops.
+///
+/// Q356-1 (TJ, 22 Nov): a normal start registers with the account the
+/// engine keeps encrypted on the phone ([KeptSipAccount]); the app asks
+/// `POST /devices/me/sip-credentials` for a new one only when none is kept,
+/// the kept one is refused (401 or 403), or it is 7 days old
+/// ([keptAccountMaxAge]). Fresh credentials go straight into `register()`;
+/// the password is never read back into Dart or logged (APP4). Sign-out
+/// wipes the kept account before it returns, with the session itself
+/// (`AuthController`), and a new sign-in never registers with one from before;
+/// a removed device's password is refused by the edge at once, and the POST
+/// that follows answers `device_revoked`.
 ///
 /// A start or registration that fails (offline, or Android refusing the
 /// engine's service while the phone is locked) is tried again the next time
-/// the app comes to the foreground, so the API's expiry (decision 170) and
-/// fresh credentials always reach the engine; until then only the copy the
-/// native side keeps for push wakes registers.
+/// the app comes to the foreground; until then only the copy the native side
+/// keeps for push wakes registers.
 ///
-/// Not re-run on a timer or on every resume: each `up()` POSTs
-/// sip-credentials, which rotates the password and drops the binding.
+/// Not re-run on a timer or on every resume: each POST rotates the password
+/// and drops the binding. A resume asks for a new one only once the account
+/// in use is 7 days old, with no call up.
 final engineSessionProvider = Provider<void>((ref) {
   final engine = ref.watch(callEngineProvider);
   var started = false;
@@ -110,6 +178,37 @@ final engineSessionProvider = Provider<void>((ref) {
   /// The last [up] reached `register()`.
   var registered = false;
 
+  /// The edge refused the last registration's credentials
+  /// ([isRegistrationRefusal]): until one goes through, a resume or the
+  /// status chip registers again with new ones, within [RegistrationRetries].
+  var refused = false;
+
+  /// The refusal of the app's last register() is counted already (the
+  /// native side reports it again, for one when the network comes back).
+  var counted = true;
+
+  final retries = ref.read(registrationRetriesProvider);
+
+  /// The engine is registering with the kept account (not a fresh POST), and
+  /// when its password was issued (either way), for the 7-day check.
+  var onKept = false;
+  DateTime? inUseIssuedAt;
+
+  /// The kept account was refused: skip it until a POST has gone through.
+  var forceFresh = false;
+
+  /// The sign-in the kept account belongs to ([SignInCount]): at a start, the
+  /// stored session's. After a new sign-in there is none until a POST has gone
+  /// through, so an account that wouldn't be wiped never registers the last
+  /// person's extension.
+  var keptFor = 0;
+  int signIn() => ref.read(signInCountProvider).value;
+
+  /// A refusal no run has acted on yet (cleared when a run reaches the POST).
+  var refusalPending = false;
+
+  DateTime now() => ref.read(clockProvider)();
+
   /// Bumped by every sign-out ([down]): a run of [upOnce] from an earlier
   /// session stops at its next step and never registers.
   var session = 0;
@@ -118,6 +217,7 @@ final engineSessionProvider = Provider<void>((ref) {
   /// session waits for it, never overlaps it; a new session starts its own.
   Future<void>? running;
   var runningSession = -1;
+  var runningSignIn = -1;
 
   /// The [down] in progress: a new sign-in waits for its unregister.
   Future<void>? stopping;
@@ -156,7 +256,10 @@ final engineSessionProvider = Provider<void>((ref) {
   /// run before the POST where it can; after the POST, [down] unregisters,
   /// which clears the kept account.
   Future<void> upOnce(int mine) async {
-    bool gone() => mine != session;
+    // A sign-out moves [SignInCount] on as it begins and [session] only as it
+    // ends. A register in between would put back the account just wiped.
+    final under = signIn();
+    bool gone() => mine != session || under != signIn();
     registered = false;
     try {
       final wait = stopping;
@@ -206,8 +309,45 @@ final engineSessionProvider = Provider<void>((ref) {
       if (token != null && push != null && await push.tokenUnsent()) {
         await putPushToken(token);
       }
+      final pushParams = token == null ? null : VpPushTokens.paramsFor(token);
+      // Q356-1: the kept account while it is under 7 days old and not
+      // refused; no POST, so no rotation and no dropped contacts.
+      final kept = ref.read(keptSipAccountProvider);
+      if (kept != null && !forceFresh && keptFor == under) {
+        DateTime? issued;
+        try {
+          issued = await kept.issuedAt();
+        } catch (_) {}
+        if (gone()) return;
+        if (!keptAccountTooOld(issued, now())) {
+          var used = false;
+          onKept = true;
+          // Its refusal counts in [RegistrationRetries] like a fresh one's:
+          // the edge counts both.
+          counted = false;
+          inLocalStep = true;
+          try {
+            used = await kept.register(push: pushParams);
+          } catch (_) {
+            // Unreadable or not registrable: ask the API below.
+          } finally {
+            inLocalStep = false;
+          }
+          if (used) {
+            inUseIssuedAt = issued;
+            registered = true;
+            if (gone()) return;
+            if (token != null) await putPushToken(token);
+            // Refused while this run went on: a new password, now.
+            if (!forceFresh || gone()) return;
+          }
+        }
+      }
+      onKept = false;
       // Last stop before the POST (it rotates the credentials).
       if (gone()) return;
+      registered = false;
+      refusalPending = false;
       final c = await ref
           .read(appApiProvider)
           .device
@@ -215,6 +355,7 @@ final engineSessionProvider = Provider<void>((ref) {
       // Signed out meanwhile: no register; [down] is unregistering, which
       // clears the account the native side keeps.
       if (gone()) return;
+      counted = false;
       inLocalStep = true;
       try {
         await engine.register(
@@ -226,13 +367,16 @@ final engineSessionProvider = Provider<void>((ref) {
             displayName: c.displayName,
             expiresSeconds: c.expiresSeconds,
             instanceId: c.instanceId,
-            push: token == null ? null : VpPushTokens.paramsFor(token),
+            push: pushParams,
           ),
         );
       } finally {
         inLocalStep = false;
       }
       registered = true;
+      keptFor = under;
+      forceFresh = false;
+      inUseIssuedAt = now();
       if (gone()) return;
       if (token != null) await putPushToken(token);
     } catch (_) {
@@ -244,11 +388,14 @@ final engineSessionProvider = Provider<void>((ref) {
 
   Future<void> up() {
     final now = running;
-    if (now != null && runningSession == session) return now;
+    if (now != null && runningSession == session && runningSignIn == signIn()) {
+      return now;
+    }
     final mine = session;
     final run = upOnce(mine);
     running = run;
     runningSession = mine;
+    runningSignIn = signIn();
     unawaited(
       run.whenComplete(() {
         if (identical(running, run)) running = null;
@@ -276,9 +423,17 @@ final engineSessionProvider = Provider<void>((ref) {
   /// waited for only in a local step ([inLocalStep]): in `register()`, so the
   /// register can never come after this unregister. In a network step it
   /// can't reach `register()` any more: it checks the session first.
-  Future<void> downOnce() async {
+  ///
+  /// [unregistered] is told once the un-REGISTER is over, or none is needed.
+  Future<void> downOnce(void Function() unregistered) async {
     session++;
     registered = false;
+    refused = false;
+    retries.reset();
+    onKept = false;
+    forceFresh = false;
+    refusalPending = false;
+    inUseIssuedAt = null;
     final run = running;
     if (run != null && inLocalStep) {
       try {
@@ -290,6 +445,7 @@ final engineSessionProvider = Provider<void>((ref) {
     try {
       await engine.unregister();
     } catch (_) {}
+    unregistered();
     if (!wasStarted && !started) return;
     try {
       await engine.stop();
@@ -298,7 +454,9 @@ final engineSessionProvider = Provider<void>((ref) {
   }
 
   Future<void> down() {
-    final run = downOnce();
+    final unregister = Completer<void>();
+    ref.read(signOutOrderProvider).unregister = unregister.future;
+    final run = downOnce(unregister.complete);
     stopping = run;
     unawaited(
       run.whenComplete(() {
@@ -328,21 +486,94 @@ final engineSessionProvider = Provider<void>((ref) {
   // resume starts the engine (a no-op when it runs) and registers again if
   // still signed in. Not on `none`: a new account reports it before it
   // registers.
+  bool signedIn() =>
+      ref.read(authProvider) is SignedIn &&
+      !ref.read(authProvider.notifier).leaving &&
+      ref.read(accessTokenProvider) != null;
+
   final cleared = engine.registration.listen((e) {
+    // Q356-1: the kept password refused (401, 403): a new one from the API,
+    // once. A run still going acts on it itself (it checks [forceFresh]
+    // after its register); otherwise, or if it ended before it could, a new
+    // run starts. A refused fresh password never loops: [onKept] is false.
+    if (onKept && refusedCredentials(e)) {
+      onKept = false;
+      forceFresh = true;
+      refusalPending = true;
+      registered = false;
+      final run = running;
+      void again() {
+        if (refusalPending && signedIn()) unawaited(up());
+      }
+
+      if (run == null) {
+        again();
+      } else {
+        unawaited(run.whenComplete(again));
+      }
+      return;
+    }
     if (e.state != RegistrationState.cleared) return;
     registered = false;
     started = false;
   });
   ref.onDispose(cleared.cancel);
 
+  final refusals = engine.registration.listen((e) {
+    if (isRegistrationRefusal(e)) {
+      refused = true;
+      // The kept account is the refused one either way (register() keeps a
+      // fresh password before it registers): the next run asks the API.
+      forceFresh = true;
+      if (!counted) {
+        counted = true;
+        retries.refused();
+      }
+    } else if (e.state == RegistrationState.ok ||
+        e.state == RegistrationState.cleared) {
+      refused = false;
+    }
+  });
+  ref.onDispose(refusals.cancel);
+
   // Back in the foreground after a start or registration that didn't go
-  // through: try again, with fresh credentials.
+  // through: try again. After a refusal, with new credentials and within
+  // [RegistrationRetries]. Registered, a new password only once the one in use
+  // is 7 days old, and never with a call up (the POST drops the binding).
   final resumes = ref.read(appResumesProvider).listen((_) {
-    if (registered) return;
+    // Perhaps on a network again: an old sign-out goes first.
+    unawaited(ref.read(authProvider.notifier).sendPendingSignOut());
+    final updateRequired = ref.read(updateRequiredProvider) != null;
+    if (updateRequired) {
+      // The platform may have lowered the minimum since.
+      unawaited(ref.read(appConfigProvider.notifier).check());
+    }
+    if (refused) {
+      if (!retries.mayRetry) return;
+      forceFresh = true;
+      registered = false;
+    } else if (registered) {
+      // Below the minimum the phone keeps the registration it has: the
+      // platform would refuse a request for a new password.
+      if (updateRequired) return;
+      final issued = inUseIssuedAt;
+      if (issued == null || engine.activeCalls.isNotEmpty) return;
+      if (!keptAccountTooOld(issued, now()) || !signedIn()) return;
+      forceFresh = true;
+      registered = false;
+    }
+    if (signedIn()) unawaited(up());
+  });
+  ref.onDispose(resumes.cancel);
+
+  // The status chip's retry after a refusal ([RegistrationRetries.request]
+  // has checked the count).
+  final asked = retries.requests.listen((_) {
+    if (!refused) return;
     final s = ref.read(authProvider);
     if (s is SignedIn && ref.read(accessTokenProvider) != null) unawaited(up());
   });
-  ref.onDispose(resumes.cancel);
+  ref.onDispose(asked.cancel);
   apply(ref.read(authProvider), ref.read(accessTokenProvider));
 });
 

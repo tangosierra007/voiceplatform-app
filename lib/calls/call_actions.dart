@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:permission_handler/permission_handler.dart';
 
+import '../auth/version.dart' show updateRequiredProvider;
 import '../emergency/emergency.dart';
 import '../engine/engine_provider.dart';
 import '../net/api.dart';
@@ -149,6 +150,13 @@ Future<String?> startCallWith(
 }) async {
   if (isEmergencyNumber(number)) {
     await showEmergencySheet(context, number);
+    return null;
+  }
+  // APP7: only the call that was up when the update became required goes on.
+  if (read(updateRequiredProvider) != null) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('Update the app to make calls.')),
+    );
     return null;
   }
   final mic = read(micPermissionProvider);

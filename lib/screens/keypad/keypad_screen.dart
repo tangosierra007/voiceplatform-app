@@ -1072,6 +1072,26 @@ class _StatusChip extends ConsumerWidget {
         border: Colors.transparent,
       );
     }
+    // The edge refused the SIP credentials (task 3445). The other ways of
+    // not being registered still show the status (FU464).
+    if (ref.watch(registrationRefusedProvider)) {
+      return _Chip(
+        label: 'Not connected',
+        dot: c.statusBad,
+        background: c.surfaceRaised,
+        foreground: c.textMuted,
+        border: Colors.transparent,
+        semantics: 'Status: Not connected. Try again',
+        onTap: () {
+          if (ref.read(registrationRetriesProvider).request()) return;
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(
+              content: Text('Still not connected. Try again in a few minutes.'),
+            ),
+          );
+        },
+      );
+    }
     final s = ref.watch(myStatusProvider) ?? StatusStatus.available;
     final (label, bg, fg) = switch (s) {
       StatusStatus.dnd => ('Do not disturb', c.danger100, c.statusBad),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../auth/auth.dart' show wrongClockProvider;
 import '../auth/version.dart';
 import '../calls/directory.dart';
 import '../calls/me_state.dart';
@@ -96,8 +97,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
     // On Keypad while offline, AppOffline's own banner already says it.
     final meBanner =
-        status.meFailed &&
-        !(current == AppTab.keypad && ref.watch(offlineProvider));
+        ref.watch(wrongClockProvider) ||
+        (status.meFailed &&
+            !(current == AppTab.keypad && ref.watch(offlineProvider)));
     final updateBanner = ref.watch(updateBannerProvider);
     final badges = {
       AppTab.recents: status.recentsBadge,

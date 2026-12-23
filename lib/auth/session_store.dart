@@ -47,8 +47,13 @@ class SecureSessionStore implements SessionStore {
 
   @override
   Future<void> clear() async {
-    await _s.delete(key: _device);
-    await _s.delete(key: _refresh);
+    // One item that won't go is no reason to leave the other: without both
+    // there is no session.
+    try {
+      await _s.delete(key: _refresh);
+    } finally {
+      await _s.delete(key: _device);
+    }
   }
 }
 
