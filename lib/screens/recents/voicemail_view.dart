@@ -459,7 +459,10 @@ class VoicemailPlayerCard extends ConsumerWidget {
     final yes = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('Delete this voicemail?'),
+        title: Semantics(
+          header: true,
+          child: const Text('Delete this voicemail?'),
+        ),
         content: Text(
           shared
               ? 'The message from $title goes for everyone who shares the '

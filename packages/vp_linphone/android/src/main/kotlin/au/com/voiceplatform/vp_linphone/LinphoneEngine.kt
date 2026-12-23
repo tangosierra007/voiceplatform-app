@@ -637,6 +637,10 @@ object LinphoneEngine {
         val c = core
         val acc = account
         if (c == null || acc == null) {
+            // A Core with no account can still hold a password: registerNow
+            // adds the AuthInfo before the account, so an account that
+            // failed to go in leaves it behind (#102, iOS review).
+            c?.clearAllAuthInfo()
             scrubber.clearSecrets()
             return done()
         }
@@ -1313,7 +1317,8 @@ object LinphoneEngine {
     }
 
     /**
-     * A `signed_out` push (device revoked): forget the account and its stored
+     * A `signed_out` push for this device (its `deviceId` is the stored
+     * account's; [PushHandler] decides): forget the account and its stored
      * copy and stop, natively, whether or not Flutter is running. The app
      * still gets the push and shows AppSignedOut.
      */
