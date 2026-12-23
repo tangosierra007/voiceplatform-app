@@ -637,6 +637,10 @@ object LinphoneEngine {
         val c = core
         val acc = account
         if (c == null || acc == null) {
+            // A Core with no account can still hold a password: registerNow
+            // adds the AuthInfo before the account, so an account that
+            // failed to go in leaves it behind (#102, iOS review).
+            c?.clearAllAuthInfo()
             scrubber.clearSecrets()
             return done()
         }

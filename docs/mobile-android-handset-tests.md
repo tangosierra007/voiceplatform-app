@@ -12,12 +12,12 @@ The handset script for the VoicePlatform Android app, run from a Play internal-t
 - **Emergency numbers:** 000, 112 and 106 are never really called. Item 7 is a dry run: tap, see the system dialler open with the number, and stop there. Never press call. The platform side of item 7 is proven by SIPp on the isolated stack (`app-emergency-routes.xml`), never the live one.
 - **Phone numbers:** live calls go to the tester's own numbers only. No real number is ever written in this file, a commit, a PR or a test log. TJ gives the live test number at run time when a test needs it. Examples here use ACMA fictional numbers only (for example `0491 570 156`).
 - **Secrets:** sign-in codes, passwords and keys are never printed. For the lab test account on the dev stack only, a sign-in code may be read from Mailpit and passed straight to the phone, noted in the log.
-- **dev-1 changes:** only two kinds may be made during a run.
+- **Test host changes:** only two kinds may be made during a run.
   - The app minimum version (item 11) and an extension's tier (item 3), on the lab tenants only.
   - Each change is audited, restored at the end of the test it serves, and noted in the log with its restore.
-  - Never during a window, or while anything else runs on dev-1.
+  - Never during a window, or while anything else runs on the test host.
   - Anything else (an OpenSIPS restart for item 4) needs TJ's OK and its own window.
-- **Heavy jobs:** SIPp runs, including `scripts/dev1/ring201.sh`, take the dev-1 heavy lock (`flock ~/.vp-heavy.lock`).
+- **Heavy jobs:** SIPp runs, including `scripts/dev1/ring201.sh`, take the test host's heavy lock (`flock ~/.vp-heavy.lock`).
 - **Full-screen access** is denied on a Play install until Google approves the declaration. Locked-phone tests record what happens with access denied, and don't change the setting.
 - **Recording each result:** time (`HH:MM:SS`), pass or fail, and the evidence: call record (CDR), audit row, GlitchTip event or screenshot name. A fault becomes a follow-up. Nothing is fixed inside A3.
 
@@ -26,7 +26,7 @@ The handset script for the VoicePlatform Android app, run from a Play internal-t
 - **T:** TJ, at the desk phone or on TJ's own phone.
 - **F:** the Galaxy Z Fold7 (SM-F966B), held by TJ, with the lead reading the records.
 
-**Before a run, note:** the app version and build (Play), the phone and Android version, dev-1's main commit and API image, and the time.
+**Before a run, note:** the app version and build (Play), the phone and Android version, the test host's main commit and API image, and the time.
 
 ## Spec 22 items
 
@@ -89,7 +89,7 @@ The handset script for the VoicePlatform Android app, run from a Play internal-t
 - **Do:** type 000 and tap call. Then repeat with 112 and 106, and with a leading 0. **Stop when the dialler opens. Never press call there.**
 - **Pass:**
   - The system dialler opens with the number, before any permission or registration check.
-  - No INVITE reaches dev-1 (Homer, and no CDR).
+  - No INVITE reaches the test host (Homer, and no CDR).
 
 ### 8. Voicemail (L, T)
 - **Do:**
@@ -110,7 +110,7 @@ The handset script for the VoicePlatform Android app, run from a Play internal-t
 
 ### 11. Forced update below the minimum version (L)
 - **Do:**
-  1. Raise the Android minimum version on dev-1 above the installed build, and log the change.
+  1. Raise the Android minimum version on the test host above the installed build, and log the change.
   2. Open the app.
   3. Put the minimum back and log the restore.
 - **Pass:**
@@ -154,7 +154,7 @@ The handset script for the VoicePlatform Android app, run from a Play internal-t
 ### 18. FreeSWITCH CPU: 20 Opus calls against 20 G.711 (lead, isolated SIPp stack)
 This is a separate `tests/sipp` PR in the platform repo, never run against the live stack.
 - **Do:**
-  1. Capture one real Opus call's RTP from an app call on dev-1 (a test tenant, nothing identifying).
+  1. Capture one real Opus call's RTP from an app call on the test host (a test tenant, nothing identifying).
   2. Replay that capture as the media of 20 concurrent calls from app identities to the loopback carrier (transcoded to G.711).
   3. Run the same 20 calls on G.711.
   4. Sample FreeSWITCH CPU every second.
