@@ -46,12 +46,12 @@ For the reviewer: the app does not request `CALL_PHONE` (emergency calls open th
 
 ## App content as entered (22 Dec 2026)
 
-Submitted for review on 23 Dec 2026 at 11:24 by TJ, with the store listing, v1.0.8 (484) in closed testing (Alpha) and trader status. See "Play review status" in `release-checklist.md`.
+Submitted for review on 23 Dec 2026 at 08:07 by TJ, and approved and published at 08:17, with the store listing, v1.0.8 (484) in closed testing (Alpha) and trader status. See "Play review status" in `release-checklist.md`.
 
 | Item | Entered |
 | --- | --- |
 | Privacy policy | The published copy of `privacy-policy.md` (its link is in `listing.md`). |
-| App access | Restricted: sign-in needed. Sign-in details for the store reviewer are saved as "Store reviewer account", typed by TJ (`reviewer-notes.md`). The reviewer account must be open whenever the app is in review: from the submission until Google's review result (TJ, 23 Dec 06:45). |
+| App access | Restricted: sign-in needed. Sign-in details for the store reviewer are saved as "Store reviewer account", typed by TJ (`reviewer-notes.md`). The reviewer account must be open whenever the app is in review: from the submission until Google's review result (TJ, 23 Dec 06:45), then turned off (TJ's step on production). |
 | Ads | No ads. |
 | Content rating | Everyone; PEGI Parental guidance. The questionnaire says users interact (calls and texts between users). |
 | Target audience | 18 and over. |
