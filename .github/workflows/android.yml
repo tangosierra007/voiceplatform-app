@@ -26,12 +26,12 @@ on:
 permissions: {}
 
 env:
-  FLUTTER_VERSION: "3.47.8"
+  FLUTTER_VERSION: "3.50.4"
   JAVA_VERSION: "17"
   # Must match android/app (compileSdk) and Flutter's flutter.ndkVersion.
   # compileSdk 37 is SDK platform 37.0 (permission_handler 13).
   ANDROID_PLATFORM: "platforms;android-37.0"
-  # Plugins that compile with flutter.compileSdkVersion (36 on Flutter 3.47)
+  # Plugins that compile with flutter.compileSdkVersion (36 on Flutter 3.50)
   # and packages/vp_linphone (compileSdk 36).
   ANDROID_PLATFORM_PLUGINS: "platforms;android-36"
   ANDROID_BUILD_TOOLS: "build-tools;36.0.0"
@@ -67,6 +67,30 @@ jobs:
           done
       - name: flutter analyze (whole tree, packages included)
         run: flutter analyze
+      - name: Only the Material library deprecation is silenced (TODO 3021)
+        # analysis_options.yaml (root, and packages/vp_linphone/example) sets
+        # deprecated_member_use to ignore for Flutter 3.50's deprecated
+        # package:flutter/material.dart. Analyze again with it back on, and
+        # fail on any other deprecation. Drop with the material_ui migration.
+        run: |
+          files="analysis_options.yaml packages/vp_linphone/example/analysis_options.yaml"
+          python3 -I -c '
+          import sys
+          for p in sys.argv[1:]:
+              t = open(p).read()
+              assert "deprecated_member_use: ignore" in t, p
+              open(p, "w").write(t.replace("deprecated_member_use: ignore", "deprecated_member_use: info"))
+          ' $files
+          flutter analyze --no-fatal-infos --no-fatal-warnings > "$RUNNER_TEMP/analyze-deprecations.txt" || true
+          git checkout -- $files
+          hits=$(grep -c ' deprecated_member_use$' "$RUNNER_TEMP/analyze-deprecations.txt" || true)
+          echo "deprecated_member_use with the ignore off: $hits"
+          if grep ' deprecated_member_use$' "$RUNNER_TEMP/analyze-deprecations.txt" \
+              | grep -v -F "'package:flutter/material.dart' is deprecated"; then
+            echo "::error::a deprecation other than package:flutter/material.dart (see above)"
+            exit 1
+          fi
+          test "$hits" -gt 0 || { echo "::error::no Material deprecation seen: is the ignore still needed?"; exit 1; }
       - name: Test the app (goldens excluded)
         # Golden tests are rendered and checked on Windows, where the golden
         # files were made; they run locally there, not on this Linux runner.

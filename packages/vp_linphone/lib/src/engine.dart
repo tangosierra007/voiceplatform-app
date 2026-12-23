@@ -314,6 +314,11 @@ final class VpLinphoneEngine implements CallEngine {
   /// dialog such as a permission prompt would open behind it (FU69).
   Future<bool> isKeyguardLocked() => _guard(_host.isKeyguardLocked);
 
+  /// The last call ended with its screen showing: back to the app or lock
+  /// screen that was in front when it rang, if it was opened from its
+  /// notification (B989). True if the app went to the back.
+  Future<bool> moveToBackAfterCall() => _guard(_host.moveToBackAfterCall);
+
   Future<VpBatteryStatus> batteryStatus() async {
     final b = await _guard(_host.batteryStatus);
     return VpBatteryStatus(
@@ -332,6 +337,19 @@ final class VpLinphoneEngine implements CallEngine {
 
   /// The token reached the API (`PUT /devices/me/push-token`).
   Future<void> markPushTokenSent() => _guard(_host.markPushTokenSent);
+
+  /// When the account the native side keeps was issued (the last
+  /// [register]); null when none is kept. The password never comes back
+  /// (APP4, Q356-1).
+  Future<DateTime?> keptAccountIssuedAt() async => _time(await _guard(_host.keptAccountIssuedAt));
+
+  /// Registers with the kept account, the password staying native, with
+  /// [push] replacing the kept params when given. False when none is kept.
+  Future<bool> registerKept({PushParams? push}) =>
+      _guard(() => _host.registerKept(push?.provider, push?.prid, push?.param));
+
+  /// Deletes the kept account from the phone (the sign-out wipe).
+  Future<void> forgetKeptAccount() => _guard(_host.forgetKeptAccount);
 
   static DateTime? _time(int? ms) => ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
 }

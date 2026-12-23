@@ -11,6 +11,7 @@ import 'engine/push_handler.dart';
 import 'nav/call_flow.dart';
 import 'nav/routes.dart';
 import 'net/live_events.dart';
+import 'shell/orientation_lock.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_preference.dart';
 
@@ -52,13 +53,17 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
       darkTheme: AppTheme.dark(),
       themeMode: preference.mode,
       routerConfig: router,
-      builder: (context, child) => SignInLinkListener(
-        child: LiveEventsLifecycle(
-          child: CallFlow(
-            child: AppLock(
-              location: () =>
-                  router.routerDelegate.currentConfiguration.uri.path,
-              child: child ?? const SizedBox.shrink(),
+      // Phones upright; folding phones unfolded and tablets turn (1.0.10).
+      builder: (context, child) => OrientationLock(
+        child: SignInLinkListener(
+          child: LiveEventsLifecycle(
+            child: CallFlow(
+              child: AppLock(
+                moves: router.routerDelegate,
+                location: () =>
+                    topLocation(router.routerDelegate.currentConfiguration),
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         ),

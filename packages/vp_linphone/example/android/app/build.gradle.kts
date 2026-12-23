@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "au.com.voiceplatform.vp_linphone_example"
-    compileSdk = 36
+    // 37: androidx core 1.20.0 (through vp_linphone) requires it. targetSdk stays 36.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

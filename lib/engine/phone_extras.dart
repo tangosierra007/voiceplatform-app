@@ -40,6 +40,12 @@ abstract interface class PhoneExtras {
   /// screen: one opened then takes the screen and the lock screen comes back
   /// over the call (FU69). False where it can't be told.
   Future<bool> isLocked();
+
+  /// The last call ended with its screen showing. If that call rang while
+  /// another app or the lock screen was in front, and the user opened it
+  /// from its notification, the app goes behind that app or the lock screen
+  /// again (B989); the engine decides. True if it did; false where it can't.
+  Future<bool> moveToBackAfterCall();
 }
 
 class _LinphoneExtras implements PhoneExtras {
@@ -100,6 +106,15 @@ class _LinphoneExtras implements PhoneExtras {
       return false;
     }
   }
+
+  @override
+  Future<bool> moveToBackAfterCall() async {
+    try {
+      return await engine.moveToBackAfterCall();
+    } catch (_) {
+      return false;
+    }
+  }
 }
 
 class _NoExtras implements PhoneExtras {
@@ -128,6 +143,9 @@ class _NoExtras implements PhoneExtras {
 
   @override
   Future<bool> isLocked() async => false;
+
+  @override
+  Future<bool> moveToBackAfterCall() async => false;
 }
 
 final phoneExtrasProvider = Provider<PhoneExtras>((ref) {
