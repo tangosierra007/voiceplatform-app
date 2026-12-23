@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:voiceplatform_app/auth/app_lock.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/auth/version.dart';
@@ -12,12 +13,26 @@ class FakeDeviceKeys implements DeviceKeys {
   final signed = <String>[];
   int deletes = 0;
 
+  /// What [sign] throws, [signErrors] times, or for good when that is null.
+  Object? signError;
+  int? signErrors;
+
+  /// [sign] never answers.
+  bool signHangs = false;
+
   @override
   Future<String> publicKey() async =>
       'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE-fake-spki';
 
   @override
   Future<String> sign(String message) async {
+    if (signHangs) await Completer<void>().future;
+    final error = signError;
+    final left = signErrors;
+    if (error != null && left != 0) {
+      if (left != null) signErrors = left - 1;
+      throw error;
+    }
     signed.add(message);
     return 'MEUCIQ-fake-signature';
   }
@@ -48,8 +63,12 @@ class FakeBiometrics implements Biometrics {
   bool pass;
   int asked = 0;
 
+  /// The phone can't say whether it has a screen lock.
+  Object? availableError;
+
   @override
-  Future<bool> isAvailable() async => available;
+  Future<bool> isAvailable() async =>
+      availableError == null ? available : throw availableError!;
 
   @override
   Future<bool> authenticate(String reason) async {
@@ -170,3 +189,12 @@ AppConfig configWithMinimum(String minimum, {String? recommended}) => AppConfig(
   storeUrl:
       'https://play.google.com/store/apps/details?id=au.com.voiceplatform.app',
 );
+
+/// The sign-out writes to storage before the state changes, so one
+/// `pumpEventQueue()` is sometimes too early on a fast machine.
+Future<void> untilSignedOut(ProviderContainer c) async {
+  final end = DateTime.now().add(const Duration(seconds: 5));
+  while (c.read(authProvider) is! NotSignedIn && DateTime.now().isBefore(end)) {
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+  }
+}

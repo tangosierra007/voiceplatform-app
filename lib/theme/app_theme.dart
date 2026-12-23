@@ -85,6 +85,15 @@ abstract final class AppTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: c.canvas,
       canvasColor: c.canvas,
+      // Android's own look without its back swipe: that one closes a page by
+      // itself, also under the unlock screen. Without it every Back asks
+      // AppLock first. The router's pages have no transition at all.
+      pageTransitionsTheme: PageTransitionsTheme(
+        builders: {
+          ...const PageTransitionsTheme().builders,
+          TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(),
+        },
+      ),
       fontFamily: VpFonts.body,
       textTheme: text,
       focusColor: c.focus.withValues(alpha: 0.24),
@@ -126,6 +135,8 @@ abstract final class AppTheme {
           minimumSize: minSize,
         ),
       ),
+      // Picked rows in the sheets: orange as text, not the brand's fill.
+      listTileTheme: ListTileThemeData(selectedColor: c.brandText),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: c.brandText,

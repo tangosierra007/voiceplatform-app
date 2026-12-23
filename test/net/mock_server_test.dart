@@ -347,6 +347,37 @@ void main() {
     );
   });
 
+  test('the scripted changes leave a status set in the app alone', () async {
+    final busy = await MockServer.start(
+      port: 0,
+      presenceEvery: const Duration(milliseconds: 5),
+    );
+    addTearDown(busy.close);
+    final dio = buildDio(
+      ApiConfig(
+        baseUrl: busy.baseUri.toString(),
+        platform: 'android',
+        appVersion: '1.0.0',
+      ),
+      accessToken: () => token,
+    );
+    final api = AppApi(dio);
+    await api.me.putMeStatus(
+      body: const StatusInput(status: StatusInputStatus.dnd),
+    );
+    final seen = <ServerEvent>[];
+    final all = Completer<void>();
+    final sub = connectEvents(dio).listen((e) {
+      if (e.type == 'presence') seen.add(e);
+      if (seen.length == 12 && !all.isCompleted) all.complete();
+    });
+    await all.future.timeout(const Duration(seconds: 5));
+    await sub.cancel();
+    expect(seen.map((e) => e.data['extension']), isNot(contains('202')));
+    final p = await api.directory.getPresence();
+    expect(p.firstWhere((x) => x.extensionValue == '202').presence.json, 'dnd');
+  });
+
   test(
     'pollPresence keeps the ETag; unchanged answers 304 with no items',
     () async {

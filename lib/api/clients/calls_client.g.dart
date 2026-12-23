@@ -39,9 +39,7 @@ class _CallsClient implements CallsClient {
     final _result = await _dio.fetch<List<dynamic>>(_options);
     late List<CallerId> _value;
     try {
-      _value = _result.data!
-          .map((dynamic i) => CallerId.fromJson(i as Map<String, dynamic>))
-          .toList();
+      _value = readEach(_result.data!, CallerId.fromJson);
     } on Object catch (e, s) {
       errorLogger?.logError(e, s, _options, response: _result);
       rethrow;

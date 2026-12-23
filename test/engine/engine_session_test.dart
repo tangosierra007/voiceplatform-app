@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
+import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/engine/engine_provider.dart';
@@ -58,6 +59,9 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(sp),
           sessionStoreProvider.overrideWithValue(store),
+          pendingSignOutStoreProvider.overrideWithValue(
+            MemoryPendingSignOutStore(),
+          ),
           deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
           callEngineProvider.overrideWithValue(engine),
           pushTokensProvider.overrideWithValue(push),
@@ -121,6 +125,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(store),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(null),
@@ -170,6 +177,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(push),
@@ -240,6 +250,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(null),
@@ -302,6 +315,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(null),
@@ -351,6 +367,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(push),
@@ -474,6 +493,51 @@ void main() {
     expect(engine.attempted, hasLength(2));
     await engine.dispose();
   });
+  for (final refusal in [
+    RegistrationFailure.badCredentials,
+    RegistrationFailure.forbidden,
+  ]) {
+    test('an account the platform refuses later ($refusal) gets new '
+        'credentials on the next resume, once', () async {
+      final engine = _GatedEngine();
+      final (c, resumes) = await session(engine);
+      await c.read(authProvider.notifier).completeWithQr(SignInFixtures.qrToken);
+      await settle();
+      expect(engine.attempted, hasLength(1));
+
+      // The extension or its password changed on the platform.
+      engine.simulateRefused(refusal);
+      await settle();
+      expect(engine.attempted, hasLength(1), reason: 'not in a loop');
+      resumes.add(null);
+      await settle();
+      expect(engine.attempted, hasLength(2));
+      expect(
+        engine.attempted[1].password,
+        isNot(engine.attempted[0].password),
+      );
+      expect(engine.registrationState, RegistrationState.ok);
+
+      resumes.add(null);
+      await settle();
+      expect(engine.attempted, hasLength(2), reason: 'registered again');
+      await engine.dispose();
+    });
+  }
+
+  test('a lost network asks for no new credentials: the engine registers '
+      'again by itself', () async {
+    final engine = _GatedEngine();
+    final (c, resumes) = await session(engine);
+    await c.read(authProvider.notifier).completeWithQr(SignInFixtures.qrToken);
+    await settle();
+    engine.simulateNetworkLost();
+    resumes.add(null);
+    await settle();
+    expect(engine.attempted, hasLength(1));
+    await engine.dispose();
+  });
+
   // WS6's low findings on #52.
   test('an offline sign-out is not held up by the run\'s network step: it '
       'unregisters at once, and the run never registers', () async {

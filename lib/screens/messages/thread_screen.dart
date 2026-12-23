@@ -51,6 +51,16 @@ String _status(MessageStatus s) => switch (s) {
   _ => '',
 };
 
+/// [field]'s name for a screen reader, which reads the hint only while the
+/// field is empty and then nothing but what was typed.
+Widget _named(String name, TextEditingController text, Widget field) =>
+    ListenableBuilder(
+      listenable: text,
+      builder: (_, child) =>
+          Semantics(label: text.text.isEmpty ? null : name, child: child),
+      child: field,
+    );
+
 /// AppThread on the phone: the conversation full screen, over the tabs.
 ///
 /// When the window splits ([isListDetailLayout], about 680 dp) the conversation belongs beside the list
@@ -648,37 +658,41 @@ class _ReplyBox extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
-                child: TextField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  enabled: canSend,
-                  minLines: 1,
-                  maxLines: 5,
-                  onChanged: (_) => onChanged(),
-                  style: VpType.body.copyWith(fontSize: 15, color: c.text),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: 'Text message',
-                    hintStyle: VpType.body.copyWith(
-                      fontSize: 15,
-                      color: c.textMuted,
-                    ),
-                    constraints: const BoxConstraints(minHeight: 48),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 13,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      borderSide: BorderSide(color: c.borderStrong),
-                    ),
-                    disabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      borderSide: BorderSide(color: c.border),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      borderSide: BorderSide(color: c.focus, width: 2),
+                child: _named(
+                  'Text message',
+                  controller,
+                  TextField(
+                    controller: controller,
+                    focusNode: focusNode,
+                    enabled: canSend,
+                    minLines: 1,
+                    maxLines: 5,
+                    onChanged: (_) => onChanged(),
+                    style: VpType.body.copyWith(fontSize: 15, color: c.text),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Text message',
+                      hintStyle: VpType.body.copyWith(
+                        fontSize: 15,
+                        color: c.textMuted,
+                      ),
+                      constraints: const BoxConstraints(minHeight: 48),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 13,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        borderSide: BorderSide(color: c.borderStrong),
+                      ),
+                      disabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        borderSide: BorderSide(color: c.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        borderSide: BorderSide(color: c.focus, width: 2),
+                      ),
                     ),
                   ),
                 ),
@@ -850,12 +864,16 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
                 children: [
                   const VpPageTitle('New message'),
                   const SizedBox(height: 16),
-                  TextField(
-                    controller: _to,
-                    keyboardType: TextInputType.phone,
-                    onChanged: (_) => setState(() {}),
-                    style: VpType.body.copyWith(color: c.text),
-                    decoration: field('To: mobile number'),
+                  _named(
+                    'To: mobile number',
+                    _to,
+                    TextField(
+                      controller: _to,
+                      keyboardType: TextInputType.phone,
+                      onChanged: (_) => setState(() {}),
+                      style: VpType.body.copyWith(color: c.text),
+                      decoration: field('To: mobile number'),
+                    ),
                   ),
                   if (lines.length > 1) ...[
                     const SizedBox(height: 12),
@@ -867,13 +885,17 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _text,
-                    minLines: 3,
-                    maxLines: 8,
-                    onChanged: (_) => setState(() {}),
-                    style: VpType.body.copyWith(color: c.text),
-                    decoration: field('Text message'),
+                  _named(
+                    'Text message',
+                    _text,
+                    TextField(
+                      controller: _text,
+                      minLines: 3,
+                      maxLines: 8,
+                      onChanged: (_) => setState(() {}),
+                      style: VpType.body.copyWith(color: c.text),
+                      decoration: field('Text message'),
+                    ),
                   ),
                   if (count.units > 0)
                     Padding(

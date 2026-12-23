@@ -582,6 +582,10 @@ abstract final class SignInFixtures {
 
   /// A refresh with this token answers 403 licence_basic (moved to Basic).
   static const basicRefreshToken = 'mock-now-basic';
+
+  /// A refresh with this token answers a 403 with a JSON body that isn't the
+  /// platform's licence refusal (as a proxy might).
+  static const otherForbiddenRefreshToken = 'mock-other-403';
 }
 
 /// The live presence script the event stream plays, one step per interval.

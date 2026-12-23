@@ -1,15 +1,19 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../auth/account_cache.dart';
 import '../../calls/directory.dart';
 import '../../calls/numbers.dart';
 import '../../net/api.dart';
 import '../../shell/list_detail.dart';
 import '../../shell/shell_status.dart';
 
-/// The SMS lines this user may text from (`GET /messages/lines`).
-final smsLinesProvider = FutureProvider<List<SmsLine>>((ref) async {
+/// The SMS lines this user may text from (`GET /messages/lines`). This list,
+/// the threads and a thread's messages are kept for the signed-in account
+/// only ([AccountCache]).
+final smsLinesProvider = FutureProvider.autoDispose<List<SmsLine>>((ref) async {
   if (ref.watch(accessTokenProvider) == null) return const [];
+  ref.keepForAccount();
   return ref.watch(appApiProvider).messages.getMessagesLines();
 });
 
@@ -67,34 +71,40 @@ class ThreadDraftNotifier extends Notifier<String> {
   static final _wordEnd = RegExp(r'^[\s\p{P}\p{S}]', unicode: true);
 }
 
-final threadsProvider = FutureProvider.family<ThreadPage, String?>((
+final threadsProvider = FutureProvider.autoDispose.family<ThreadPage, String?>((
   ref,
   lineId,
 ) async {
   if (ref.watch(accessTokenProvider) == null) {
     return const ThreadPage(items: [], unreadTotal: 0);
   }
+  ref.keepForAccount();
   return ref.watch(appApiProvider).messages.getMessagesThreads(lineId: lineId);
 });
 
 /// A thread's messages, oldest first for the screen.
-final threadMessagesProvider = FutureProvider.family<List<Message>, String>((
-  ref,
-  threadId,
-) async {
-  if (ref.watch(accessTokenProvider) == null) return const [];
-  final page = await ref
-      .watch(appApiProvider)
-      .messages
-      .getMessagesThreadsIdMessages(id: threadId);
-  final items = [...page.items]..sort((a, b) => a.at.compareTo(b.at));
-  return items;
-});
+final threadMessagesProvider = FutureProvider.autoDispose
+    .family<List<Message>, String>((ref, threadId) async {
+      if (ref.watch(accessTokenProvider) == null) return const [];
+      ref.keepForAccount();
+      final page = await ref
+          .watch(appApiProvider)
+          .messages
+          .getMessagesThreadsIdMessages(id: threadId);
+      final items = [...page.items]..sort((a, b) => a.at.compareTo(b.at));
+      return items;
+    });
 
-/// After a `message` push, a send or a read: lists, the thread, the badge.
-void refreshMessages(Ref ref) {
+/// Marks the conversations out of date: what is on screen is fetched again
+/// now, the rest when it is next opened.
+void refreshThreads(Ref ref) {
   ref.invalidate(threadsProvider);
   ref.invalidate(threadMessagesProvider);
+}
+
+/// After a send or a read: lists, the thread, the badge.
+void refreshMessages(Ref ref) {
+  refreshThreads(ref);
   ref.read(liveBadgesProvider.notifier).forget();
   ref.invalidate(meProvider);
 }

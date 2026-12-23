@@ -19,7 +19,9 @@ int compareVersions(String a, String b) {
 }
 
 /// Non-null when this version is below the platform's minimum (APP7): the
-/// blocking AppUpdate. Set by `GET /config` at start and by any 426.
+/// blocking AppUpdate. Set by `GET /config` at start and by any 426; taken
+/// back only by a later `GET /config` that allows this version. In memory
+/// only, so nobody is held to a minimum the platform has since lowered.
 final updateRequiredProvider =
     NotifierProvider<UpdateRequiredNotifier, AppConfig?>(
       UpdateRequiredNotifier.new,
@@ -49,9 +51,8 @@ class AppConfigNotifier extends Notifier<AppConfig?> {
         platform: Platform.fromJson(c.platform),
       );
       state = config;
-      if (compareVersions(c.appVersion, config.minimumVersion) < 0) {
-        ref.read(updateRequiredProvider.notifier).set(config);
-      }
+      final below = compareVersions(c.appVersion, config.minimumVersion) < 0;
+      ref.read(updateRequiredProvider.notifier).set(below ? config : null);
     } catch (_) {
       // Offline: the next authenticated call's 426 still gates.
     }

@@ -3,9 +3,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/calls/numbers.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
 import 'package:voiceplatform_app/engine/push_handler.dart';
+import 'package:voiceplatform_app/features/auto_refresh.dart';
 import 'package:voiceplatform_app/features/messages/messages_data.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
@@ -296,7 +298,7 @@ void main() {
     expect(sent.body, contains('"text":"See you Thursday"'));
   });
 
-  test('a message push refetches the threads and the badge', () async {
+  testWidgets('a message push refetches the threads', (tester) async {
     var fetched = 0;
     final extras = FakeExtras();
     final c = ProviderContainer(
@@ -308,6 +310,7 @@ void main() {
         }),
         meProvider.overrideWith((ref) async => null),
         liveEventsProvider.overrideWithValue(quietLiveEvents()),
+        authProvider.overrideWith(() => ScriptedAuth(const SignedIn('d'))),
       ],
     );
     addTearDown(c.dispose);
@@ -316,9 +319,12 @@ void main() {
     await c.read(threadsProvider(null).future);
     expect(fetched, 1);
     extras.push(VpPushType.message);
-    await Future<void>.delayed(Duration.zero);
+    // Once, with the badge event that comes with it.
+    await tester.pump(AutoRefresh.settle);
     await c.read(threadsProvider(null).future);
     expect(fetched, 2);
     sub.close();
+    // A list nobody shows any more may go now.
+    await tester.pump(const Duration(milliseconds: 1));
   });
 }

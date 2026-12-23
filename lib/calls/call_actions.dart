@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:permission_handler/permission_handler.dart';
 
+import '../auth/version.dart' show updateRequiredProvider;
 import '../emergency/emergency.dart';
 import '../engine/engine_provider.dart';
+import '../nav/routes.dart' show isCallRoute, routerProvider;
 import '../net/api.dart';
+import '../screens/calls/call_widgets.dart' show callNoticeProvider;
 import '../screens/calls/microphone_sheet.dart';
 import 'me_state.dart';
 
@@ -151,6 +154,16 @@ Future<String?> startCallWith(
     await showEmergencySheet(context, number);
     return null;
   }
+  // APP7: only the call that was up when the update became required goes on.
+  if (read(updateRequiredProvider) != null) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('Update the app to make calls.')),
+    );
+    return null;
+  }
+  // Kept from here: the call can be refused once its call screen is up, and
+  // the screen the call was made from has gone by then.
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final mic = read(micPermissionProvider);
   if (!await mic.isGranted() && !await mic.request()) {
     if (context.mounted) {
@@ -161,12 +174,6 @@ Future<String?> startCallWith(
   // BLUETOOTH_CONNECT is asked by CallFlow once the call connects.
   final engine = read(callEngineProvider);
   final held = <String>[];
-  for (final c in engine.activeCalls) {
-    if (c.state == CallState.connected) {
-      await engine.hold(c.id);
-      held.add(c.id);
-    }
-  }
   // The new call didn't start: the call put on hold for it comes back.
   Future<void> resumeHeld() async {
     for (final id in held) {
@@ -180,6 +187,12 @@ Future<String?> startCallWith(
 
   final id = callerId ?? read(selectedCallerIdProvider);
   try {
+    for (final c in engine.activeCalls) {
+      if (c.state == CallState.connected) {
+        await engine.hold(c.id);
+        held.add(c.id);
+      }
+    }
     final callId = await engine.call(
       number,
       callerId: id == null || id.isDefault ? null : id.value,
@@ -188,22 +201,26 @@ Future<String?> startCallWith(
     return callId;
   } on CallEngineError catch (e) {
     await resumeHeld();
-    if (!context.mounted) return null;
     switch (e) {
       case EmergencyNumberUseDialler():
-        await showEmergencySheet(context, number);
+        if (context.mounted) await showEmergencySheet(context, number);
       case MicrophoneDenied():
+        if (!context.mounted) return null;
         await showMicrophoneSheet(context, number: number, callerId: callerId);
       default:
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              e is NotRegistered
-                  ? 'Not connected yet. Try again in a moment.'
-                  : "The call didn't start. Try again.",
-            ),
-          ),
-        );
+        final text = e is NotRegistered
+            ? 'Not connected yet. Try again in a moment.'
+            : "The call didn't start. Try again.";
+        // Another call is up and on the screen: a snack bar would cover Hang
+        // up there.
+        if (engine.activeCalls.isNotEmpty &&
+            isCallRoute(
+              read(routerProvider).routerDelegate.currentConfiguration.uri.path,
+            )) {
+          read(callNoticeProvider.notifier).say(text);
+        } else if (messenger?.mounted == true) {
+          messenger!.showSnackBar(SnackBar(content: Text(text)));
+        }
     }
   } catch (_) {
     await resumeHeld();
