@@ -112,7 +112,7 @@ class RegisterHoldTest {
             acc.tick(t)
             t += SECOND
         }
-        assertEquals(11, acc.attempts, "one at 0, then one a minute: past the edge's 5 in 10 minutes")
+        assertEquals(11, acc.attempts, "one at 0, then one a minute: enough for the edge to ban the address")
     }
 
     @Test
