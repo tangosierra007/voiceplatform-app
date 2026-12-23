@@ -12,6 +12,7 @@ import 'package:voiceplatform_app/calls/me_state.dart';
 import 'package:voiceplatform_app/auth/app_lock.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/auth/links.dart';
+import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/auth/version.dart';
 import 'package:voiceplatform_app/net/api.dart';
@@ -129,6 +130,9 @@ Future<Widget> appUnderTest({
       biometricsProvider.overrideWithValue(biometrics ?? FakeBiometrics()),
       deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
       sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+      pendingSignOutStoreProvider.overrideWithValue(
+        MemoryPendingSignOutStore(),
+      ),
       incomingLinksProvider.overrideWithValue(links ?? const Stream.empty()),
       apiConfigProvider.overrideWithValue(
         ApiConfig(

@@ -6,7 +6,7 @@ Branch `feat/linphone-plugin` from `main` at `0524434`. One PR, not merged.
 
 ### What's built
 
-`packages/vp_linphone`, a Flutter plugin (Android only), Kotlin with Pigeon 29.0.11 (dev dependency) for the typed channel.
+`packages/vp_linphone`, a Flutter plugin (Android only), Kotlin with Pigeon 31.1.0 (dev dependency) for the typed channel.
 
 - **Dart:** `VpLinphoneEngine implements CallEngine` (`lib/src/engine.dart`). Every method and stream in `contracts/call_engine.dart`; platform errors map to `NotRegistered`, `MicrophoneDenied`, `NoSuchCall` and `InvalidState`. `IncomingHeaders` parses the X-VP-* headers into `IncomingInfo`. `LogScrubber` re-scrubs the exported log. `inputLevel` maps liblinphone's record volume (dBm0) linearly from -60..0 to 0..1.
 - **Pigeon:** `pigeons/messages.dart` -> `lib/src/messages.g.dart`, `Messages.g.kt` (committed; regenerate with `dart run pigeon --input pigeons/messages.dart`). The password crosses the channel once, in `register`, and is never sent back.
@@ -30,6 +30,7 @@ Branch `feat/linphone-plugin` from `main` at `0524434`. One PR, not merged.
   - `updatePush` swaps those params on the live account and refreshes the REGISTER; calls are untouched.
   - `+sip.instance` is the account's `instanceId` (`urn:uuid:<device id>`, from `sip-credentials`). liblinphone takes the instance from the config's `[misc] uuid` only when a Core is created, so `register()` with a new id rebuilds the Core (refused with `InvalidState` while a call is up). A malformed id is refused. To check in the live SIP tests: the Contact carries exactly `+sip.instance="<urn:uuid:...>"`.
   - `unregister` sends REGISTER expires 0 (it waits up to 5 s), then removes the account and every AuthInfo.
+  - **A refused password (task 3445):** after a 401, 407 or 403 on REGISTER, `RegisterHold` pauses the account (`pauseRegister()`), and the engine's own refreshes (push wake, `updatePush`, the re-registration job) skip it, so the edge's ban (5 failures in 10 minutes, per address) can't be reached by one phone re-sending a stale password. Only new credentials release it: a `register()` (the app's, after its credentials POST) or a 200. Network, timeout and TLS failures are retried by liblinphone as before. The app asks for new credentials on a return to the foreground or from the status chip ("Not connected"), at most 2 refusals in 10 minutes (`RegistrationRetries`); a sign-in always does. Tested in `RegisterHoldTest` and `engine_session_test.dart`. Not yet seen on a device: whether liblinphone 5.5.39 registers a paused account again by itself when the network comes back (at most one attempt each time; it is held again if refused).
 - **Calls:**
   - `call()` sends `X-VP-Caller-Id` when a caller ID is given.
   - `decline` = 486 Busy Here. `toVoicemail` = 302 to `sip:<voicemailUser>@<domain>`; `voicemailUser` is a `VpLinphoneEngine` constructor option, default `*97`. The platform should supply the target later (for example in `sip-credentials`).
@@ -410,7 +411,7 @@ Branch `feat/telecom-fcm` from `main` at `89752d3`. One PR, not merged.
   - `fullScreenIntentDenied`, `canUseFullScreenIntent()` and `openFullScreenIntentSettings()`.
   - No Flutter screens.
 - **FCM:**
-  - `firebase_core` 5.1.0 and `firebase_messaging` 17.0.1 (pinned) give the token: `VpPushTokens.start()`.
+  - `firebase_core` 5.3.0 and `firebase_messaging` 17.2.0 (pinned) give the token: `VpPushTokens.start()`.
   - On a refresh, `VpPushTokens` calls `CallEngine.updatePush` and emits on `tokens`; that stream is the hook for `PUT /devices/me/push-token`.
   - Data messages are received **natively** by `PushReceiver`, which sits beside firebase_messaging's receiver on the same c2dm broadcast. An incoming call therefore never waits for Flutter to start.
 - **`PushHandler`** (pure; JVM-tested with a fake clock):
@@ -522,3 +523,15 @@ Branch `feat/engine-diagnostics` from `main` at `dedc9f8`. One PR, not merged.
 1. `CallEngine.exportLastCallLog()` now returns **gzip** (the contract's doc says "the rotating log"; the API takes `application/gzip`). If WS4 reads it as text anywhere, it must gunzip it. Should the contract doc say gzip?
 2. The upload is a hook, not an HTTP call in the plugin: vp_linphone has no API client, and the app's generated one adds the auth and version headers.
 3. Quality units follow liblinphone: jitter is the far end's RTCP report, and the 0..5 estimate is not a calibrated MOS.
+
+## Same-instance re-register (task 3433, 3423 item 6a) `fix/same-instance-reregister`
+
+- **The race:** every `POST /devices/me/sip-credentials` rotates the password. `registerNow` then removed the old account and added a new one with the same user, domain and `+sip.instance`. liblinphone un-REGISTERs an account it removes. The old AuthInfo was gone and the new one matched by user and domain, so the un-REGISTER's 401 was answered with the **new** password. It could reach the registrar after the new REGISTER, and with the same Contact it removed the new binding. The app showed "registered" and got no calls.
+- **The fix, in the order of the engine operations:** on the same Core, with the same identity, proxy and display name, and an old account that has gone to the registrar (any state but None and Cleared), `registerNow` updates that account in place (`updateAccountInPlace`):
+  1. The old AuthInfo goes and the new one goes in.
+  2. The account's params get the new expiry and push parameters (`setParams`).
+  3. `refreshRegister()` sends one REGISTER with the same Contact.
+  No account is removed, so there is no un-REGISTER.
+- **Unchanged:** an account that never went to the registrar, a new identity, or a new instance id (which restarts the Core). These still drop the old account and add a new one, as before.
+- **Tests:** JVM tests in `AccountSetupTest`: the decision table (`AccountSetup.updateInPlace`), and source checks that the in-place path never removes the account and that the order is AuthInfo, then params, then refresh.
+- **Device proof:** Sun 27 T6, with a SIP trace. It isn't in CI.

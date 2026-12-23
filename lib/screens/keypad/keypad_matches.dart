@@ -186,23 +186,23 @@ List<KeypadMatch> keypadMatches({
   return [...starts, ...contains];
 }
 
-/// The keypad's matches, live.
-final keypadMatchesProvider = Provider.family<List<KeypadMatch>, String>((
-  ref,
-  typed,
-) {
-  if (nationalDigits(typed).isEmpty) return const [];
-  return keypadMatches(
-    typed: typed,
-    colleagues: ref.watch(colleaguesProvider).value ?? const [],
-    presence: ref.watch(presenceProvider),
-    shared: ref.watch(sharedContactsProvider).value ?? const [],
-    history:
-        ref.watch(historyProvider(RecentsFilter.all)).value?.items ?? const [],
-    matcher: ref.watch(contactMatcherProvider),
-    now: ref.watch(clockProvider)(),
-  );
-});
+/// The keypad's matches, live. Built from the per-account lists, so it goes
+/// with them: nothing holds them past a sign-out.
+final keypadMatchesProvider = Provider.autoDispose
+    .family<List<KeypadMatch>, String>((ref, typed) {
+      if (nationalDigits(typed).isEmpty) return const [];
+      return keypadMatches(
+        typed: typed,
+        colleagues: ref.watch(colleaguesProvider).value ?? const [],
+        presence: ref.watch(presenceProvider),
+        shared: ref.watch(sharedContactsProvider).value ?? const [],
+        history:
+            ref.watch(historyProvider(RecentsFilter.all)).value?.items ??
+            const [],
+        matcher: ref.watch(contactMatcherProvider),
+        now: ref.watch(clockProvider)(),
+      );
+    });
 
 /// The left side of the wide keypad (FoldKeypad): the matches while a
 /// number is typed; with nothing typed, the colleagues free now with their

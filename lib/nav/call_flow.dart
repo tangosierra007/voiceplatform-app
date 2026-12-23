@@ -12,7 +12,9 @@ import 'routes.dart';
 
 /// Moves between the tabs and the call screens as the engine's calls change:
 /// ringing here opens Incoming, connecting or dialling opens In call, and the
-/// last call ending goes back to where the user was.
+/// last call ending goes back to where the user was: the tab they were on or,
+/// for a call opened from its notification over another app or the lock
+/// screen, that app or the lock screen (B989).
 class CallFlow extends ConsumerStatefulWidget {
   const CallFlow({super.key, required this.child});
 
@@ -176,6 +178,11 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         } else if (isCallRoute(here)) {
           router.go(_returnTo ?? Routes.keypad);
           _returnTo = null;
+          // B989: a call opened from its notification over another app or
+          // the lock screen hands the phone back there, as the phone's own
+          // dialler does; the tabs stay where they were for next time. The
+          // engine knows what was in front when it rang.
+          unawaited(ref.read(phoneExtrasProvider).moveToBackAfterCall());
         }
       default:
         break;
