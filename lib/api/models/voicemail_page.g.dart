@@ -8,9 +8,10 @@ part of 'voicemail_page.dart';
 
 VoicemailPage _$VoicemailPageFromJson(Map<String, dynamic> json) =>
     VoicemailPage(
-      items: (json['items'] as List<dynamic>)
-          .map((e) => VoicemailMessage.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      items: readEach(
+        json['items'] as List<dynamic>,
+        VoicemailMessage.fromJson,
+      ),
       nextBefore: json['nextBefore'] as String?,
     );
 

@@ -10,6 +10,7 @@ import '../diagnostics/scrubber.dart';
 import '../net/api.dart';
 import '../net/events.dart';
 import '../net/live_events.dart';
+import '../net/read_each.dart';
 import 'numbers.dart';
 
 /// `GET /directory/colleagues`: the colleagues with team and presence, and
@@ -78,12 +79,15 @@ class PresenceNotifier extends Notifier<Map<String, PresenceEntry>> {
     switch (e.type) {
       case 'presence.snapshot':
         final items = (e.data['items'] as List?) ?? const [];
-        state = {
-          ...state,
-          for (final i in items)
-            if (i is Map<String, Object?>)
-              (i['extension'] as String? ?? ''): PresenceEntry.fromJson(i),
-        };
+        try {
+          state = {
+            ...state,
+            for (final p in readEach(items, PresenceEntry.fromJson))
+              p.extensionValue: p,
+          };
+        } catch (_) {
+          // None can be read: what was known stays.
+        }
       case 'presence':
         final p = PresenceEntry.fromJson(e.data);
         state = {...state, p.extensionValue: p};

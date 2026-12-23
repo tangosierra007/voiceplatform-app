@@ -4,6 +4,8 @@
 
 import 'package:json_annotation/json_annotation.dart';
 
+import '../../net/read_each.dart';
+
 import 'recording.dart';
 
 part 'recording_page.g.dart';
