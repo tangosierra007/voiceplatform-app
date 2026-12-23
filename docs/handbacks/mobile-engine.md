@@ -488,7 +488,7 @@ Not verified: a real SIP INVITE or FCM message, Bluetooth or car routes (none pa
 - **System keys** (`EngineCommand.Dtmf`, Telecom) take the same path.
 - **App screen:** the 200 ms refusal is gone, so the keypad no longer gets `invalid_state` for a key pressed quickly.
 - **Tests:** JVM tests in `EngineTonesTest` with a fake clock and call, plus source checks that the engine never uses the timed sequence and tells the queue of every call state.
-- **Device proof:** call an IVR, press 1 1 2 # as fast as you can, several times. Not in CI.
+- **Device proof:** call an IVR, press 4 4 7 # as fast as you can, several times. Not in CI.
 
 ## 3.4 `feat/engine-diagnostics`
 

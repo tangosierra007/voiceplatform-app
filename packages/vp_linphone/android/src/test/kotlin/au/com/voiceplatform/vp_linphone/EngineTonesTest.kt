@@ -66,13 +66,13 @@ class EngineTonesTest {
     @Test
     fun keysPressedTogetherAllGoOutOneAtATime() {
         val line = FakeLine()
-        tones.add("c1", "1", line)
-        tones.add("c1", "1", line)
-        tones.add("c1", "2", line)
+        tones.add("c1", "4", line)
+        tones.add("c1", "4", line)
+        tones.add("c1", "7", line)
         tones.add("c1", "#", line)
-        assertEquals("1", digits(line), "only the first key goes at once")
+        assertEquals("4", digits(line), "only the first key goes at once")
         advance(5_000)
-        assertEquals("112#", digits(line))
+        assertEquals("447#", digits(line))
         assertEquals(0, tones.waiting("c1"))
         assertTrue(logs.isEmpty(), "nothing to report: $logs")
     }
