@@ -40,6 +40,7 @@ class NoAutoReferTest {
         assertTrue(set < startCore.indexOf("factory.createCoreWithConfig(config, context)"))
         assertTrue(set < startCore.indexOf("c.start()"))
         assertEquals(0, startupInts()["sip" to "auto_accept_refer"], "auto_accept_refer is 0 when the Core starts")
+        assertEquals(0, startupInts()["sip" to "reject_duplicated_calls"], "reject_duplicated_calls is 0 when the Core starts (#105)")
     }
 
     @Test

@@ -498,14 +498,19 @@ class _Colleagues extends ConsumerWidget {
     // the band and the rows agree (FU56). Live presence holds every
     // extension of the tenant, the user's own and the desks included, which
     // the colleague list leaves out: counting all of it counted the user as
-    // a free colleague. Desks have their own count.
+    // a free colleague. Desks have their own count. Your own extension is
+    // left out here too, should a colleague list ever hold it, as the
+    // Keypad's free list does (Fold pass, 15 Nov).
+    final me = ref.watch(meProvider).value?.extensionValue;
     final free = list.isEmpty
         ? (dir.value?.freeNow ?? 0)
         : list
               .where(
-                (col) => _isFree(
-                  (presence[col.extensionValue] ?? col.presence).presence,
-                ),
+                (col) =>
+                    col.extensionValue != me &&
+                    _isFree(
+                      (presence[col.extensionValue] ?? col.presence).presence,
+                    ),
               )
               .length;
     final desksFree = presence.isEmpty

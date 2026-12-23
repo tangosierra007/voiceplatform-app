@@ -254,6 +254,11 @@ object LinphoneEngine {
         config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
         // A REFER from the far end never makes this device call anyone (default 1: liblinphone dials the Refer-To itself).
         config.setInt("sip", "auto_accept_refer", 0)
+        // A second call from a number already on a call with this phone (the same
+        // caller again, a queue or hunt group presenting the same number) must
+        // ring as a waiting call. Left at its default (1), liblinphone answers it
+        // 486 "Busy - duplicated call" itself, and the user never sees it.
+        config.setInt("sip", "reject_duplicated_calls", 0)
         val c = factory.createCoreWithConfig(config, context)
         coreInstance = lastInstance
         try {
