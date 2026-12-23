@@ -48,9 +48,10 @@ final incomingLinksProvider = Provider<Stream<Uri>>(
   (ref) => AppLinks().uriLinkStream,
 );
 
-/// Completes sign-in from the email's link. A link for a request this phone did not
-/// make (forwarded, or the app restarted and lost the secret) shows "This
-/// link only signs in the phone that asked for it" on AppSignIn.
+/// Completes sign-in from the email's link. A link for a request this app
+/// doesn't hold (the app was ended and lost the secret, an older email, or one
+/// forwarded from another phone) shows [SignInFailure.notThisPhone] on
+/// AppSignIn.
 class SignInLinkListener extends ConsumerStatefulWidget {
   const SignInLinkListener({super.key, required this.child});
   final Widget child;

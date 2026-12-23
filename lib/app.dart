@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth/app_lock.dart';
@@ -9,6 +12,7 @@ import 'engine/engine_provider.dart';
 import 'engine/full_screen_access.dart';
 import 'engine/push_handler.dart';
 import 'features/auto_refresh.dart';
+import 'features/recents/greetings.dart';
 import 'nav/call_flow.dart';
 import 'nav/routes.dart';
 import 'net/live_events.dart';
@@ -29,6 +33,8 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
     super.initState();
     // Minimum and recommended versions (APP7); quiet when offline.
     ref.read(appConfigProvider.notifier).check();
+    // A greeting recording the app was killed during.
+    unawaited(ref.read(greetingLeftoversProvider)());
   }
 
   @override
@@ -56,16 +62,23 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
       darkTheme: AppTheme.dark(),
       themeMode: preference.mode,
       routerConfig: router,
-      // Phones upright; folding phones unfolded and tablets turn (1.0.10).
-      builder: (context, child) => OrientationLock(
-        child: SignInLinkListener(
-          child: LiveEventsLifecycle(
-            child: CallFlow(
-              child: AppLock(
-                moves: router.routerDelegate,
-                location: () =>
-                    topLocation(router.routerDelegate.currentConfiguration),
-                child: child ?? const SizedBox.shrink(),
+      // MaterialApp sets the status bar text once per theme. The call screens
+      // set their own, so the theme's is kept here for when they close.
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: Theme.of(context).brightness == Brightness.dark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+        // Phones upright; folding phones unfolded and tablets turn (1.0.10).
+        child: OrientationLock(
+          child: SignInLinkListener(
+            child: LiveEventsLifecycle(
+              child: CallFlow(
+                child: AppLock(
+                  moves: router.routerDelegate,
+                  location: () =>
+                      topLocation(router.routerDelegate.currentConfiguration),
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             ),
           ),

@@ -469,7 +469,7 @@ class DevicesScreen extends ConsumerWidget {
       final yes = await showDialog<bool>(
         context: context,
         builder: (dlg) => AlertDialog(
-          title: Text('Sign out ${d.label}?'),
+          title: Semantics(header: true, child: Text('Sign out ${d.label}?')),
           content: const Text('Calls stop ringing there straight away.'),
           actions: [
             TextButton(

@@ -100,6 +100,17 @@ object LinphoneEngine {
     private val calls = LinkedHashMap<String, Tracked>()
     private val idByPointer = HashMap<Long, String>()
 
+    /** Keypad tones, one key at a time so none is lost ([EngineTones]). */
+    private val tones = EngineTones(
+        scheduler = { delay, task ->
+            val r = Runnable { task() }
+            main.postDelayed(r, delay)
+            Cancellable { main.removeCallbacks(r) }
+        },
+        clock = { System.nanoTime() / 1_000_000 },
+        log = { log(it) },
+    )
+
     fun addListener(l: Listener) = listeners.add(l)
     fun removeListener(l: Listener) = listeners.remove(l)
 
@@ -243,6 +254,11 @@ object LinphoneEngine {
         config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
         // A REFER from the far end never makes this device call anyone (default 1: liblinphone dials the Refer-To itself).
         config.setInt("sip", "auto_accept_refer", 0)
+        // A second call from a number already on a call with this phone (the same
+        // caller again, a queue or hunt group presenting the same number) must
+        // ring as a waiting call. Left at its default (1), liblinphone answers it
+        // 486 "Busy - duplicated call" itself, and the user never sees it.
+        config.setInt("sip", "reject_duplicated_calls", 0)
         val c = factory.createCoreWithConfig(config, context)
         coreInstance = lastInstance
         try {
@@ -733,7 +749,7 @@ object LinphoneEngine {
                 val sipCode = if (code > 0) code.toLong() else null
                 // 401, 407 or 403: liblinphone would send the same password
                 // again every minute, and the edge bans the address (an
-                // office's, shared) after 5 failures in 10 minutes. Held until
+                // office's, shared) after repeated failed sign-ins. Held until
                 // new credentials. Network, timeout and TLS failures are
                 // retried as before.
                 if (acc == account && pendingUnregister == null && hold.onFailed(failure, sipCode)) {
@@ -928,7 +944,24 @@ object LinphoneEngine {
         val t = tracked(callId)
         if (t.state != CallStateMsg.CONNECTED) throw VpFlutterError("invalid_state", "Call is not connected")
         if (!Rules.isValidDtmf(digits)) throw VpFlutterError("invalid_state", "Not DTMF digits")
-        if (t.call.sendDtmfs(digits.uppercase()) != 0) throw VpFlutterError("invalid_state", "DTMF failed")
+        // Queued, never liblinphone's timed sequence: that one refuses a key
+        // within 200 ms and drops tones that come close together.
+        tones.add(callId, digits.uppercase(), toneLine(t))
+    }
+
+    /** The call as the tone queue sees it; a call no longer tracked is gone. */
+    private fun toneLine(t: Tracked) = object : EngineTones.Line {
+        override fun state(): EngineTones.LineState =
+            if (calls[t.id] !== t || t.state == CallStateMsg.ENDED) {
+                EngineTones.LineState.DROP
+            } else {
+                EngineTones.lineState(t.call.state, t.transferring)
+            }
+
+        override fun packetsSent(): Long? =
+            runCatching { t.call.audioStats }.getOrNull()?.let { it.rtpPacketSent.toLong() }
+
+        override fun send(digit: Char): Int = t.call.sendDtmf(digit)
     }
 
     fun transferBlind(callId: String, targetNumber: String) {
@@ -1317,7 +1350,8 @@ object LinphoneEngine {
     }
 
     /**
-     * A `signed_out` push (device revoked): forget the account and its stored
+     * A `signed_out` push for this device (its `deviceId` is the stored
+     * account's; [PushHandler] decides): forget the account and its stored
      * copy and stop, natively, whether or not Flutter is running. The app
      * still gets the push and shows AppSignedOut.
      */
@@ -1480,6 +1514,8 @@ object LinphoneEngine {
     private fun onCallState(call: Call, state: Call.State) {
         val t = track(call)
         log("call ${t.id} $state")
+        // On hold, in a transfer or ended: keys still waiting are dropped now.
+        tones.onCallChanged(t.id)
         if (state == Call.State.Released) {
             calls.remove(t.id)
             idByPointer.remove(call.nativePointer)

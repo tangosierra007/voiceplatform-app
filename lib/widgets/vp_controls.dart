@@ -180,9 +180,10 @@ class VpButton extends StatelessWidget {
 }
 
 /// Text that wraps between words but never inside one (not for intrinsic
-/// sizing: it measures its box): at large text in a narrow box, a word wider than the box ("Speaker", "Westgate") shrinks to
-/// fit instead of breaking ("Speake / r"). At sizes where every word fits,
-/// it is plain [Text].
+/// sizing: it measures its box): at large text in a narrow box, a word wider
+/// than the box ("Speaker", "Westgate") shrinks to fit instead of breaking
+/// ("Speake / r"). At sizes where every word fits, it is plain [Text]. A
+/// double-barrelled name may still wrap after its hyphen.
 class VpWordSafeText extends StatelessWidget {
   const VpWordSafeText(
     this.text, {
@@ -206,7 +207,7 @@ class VpWordSafeText extends StatelessWidget {
       builder: (context, box) {
         var fit = 1.0;
         if (box.maxWidth.isFinite) {
-          for (final word in text.split(RegExp(r'\s+'))) {
+          for (final word in text.split(RegExp(r'\s+|(?<=-)'))) {
             if (word.isEmpty) continue;
             final p = TextPainter(
               text: TextSpan(text: word, style: merged),

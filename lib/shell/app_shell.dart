@@ -10,6 +10,7 @@ import '../auth/version.dart';
 import '../calls/directory.dart';
 import '../calls/me_state.dart';
 import '../engine/full_screen_access.dart';
+import '../features/recents/greetings.dart';
 import '../net/api.dart';
 import '../net/live_events.dart';
 import '../screens/signin/update_screen.dart';
@@ -52,6 +53,32 @@ class _AppShellState extends ConsumerState<AppShell> {
         WidgetsBinding.instance.addPostFrameCallback((_) => _fullScreen());
       }
     }, fireImmediately: true);
+    // A greeting lost to a call: said here once the call screens have gone.
+    ref.listenManual(greetingCutProvider, (_, cut) {
+      if (cut != null) {
+        WidgetsBinding.instance
+          ..addPostFrameCallback((_) => _greetingCut())
+          ..ensureVisualUpdate();
+      }
+    }, fireImmediately: true);
+  }
+
+  void _greetingCut() {
+    if (!mounted) return;
+    final cut = ref.read(greetingCutProvider);
+    if (cut == null) return;
+    ref.read(greetingCutProvider.notifier).set(null);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(switch (cut) {
+          GreetingCut.recording =>
+            "A call stopped your recording, so the greeting wasn't saved. "
+                'Record it again.',
+          GreetingCut.unsaved =>
+            'A call came in before you saved your greeting. Record it again.',
+        }),
+      ),
+    );
   }
 
   Future<void> _fullScreen() async {

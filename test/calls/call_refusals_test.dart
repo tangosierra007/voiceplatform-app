@@ -1,22 +1,27 @@
-// In-call buttons the engine refuses, and calls it refuses late.
+// In-call buttons the engine refuses, calls it refuses late, one audio route, and
+// the status bar over the call screens.
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/transfer_screen.dart';
+import 'package:voiceplatform_app/theme/theme_preference.dart';
 
 import '../support/app_harness.dart';
 import '../support/phone.dart';
 
 /// Refuses what is named in [refuse].
 class _Engine extends FakeCallEngine {
-  _Engine()
+  _Engine({this.fixedAudio})
     : super(outgoing: OutgoingScript.manual, registerAfter: Duration.zero);
+  final AudioState? fixedAudio;
   final refuse = <String>{};
   final asked = <String>[];
 
@@ -25,6 +30,10 @@ class _Engine extends FakeCallEngine {
     if (refuse.contains(what)) throw const InvalidState('refused');
     await then();
   }
+
+  @override
+  Stream<AudioState> get audio =>
+      fixedAudio == null ? super.audio : Stream.value(fixedAudio!);
 
   /// Set, a call shows as dialling until this says how it went.
   Completer<void>? lateRefusal;
@@ -42,12 +51,23 @@ class _Engine extends FakeCallEngine {
   Future<void> resume(String id) => _do('resume', () => super.resume(id));
   @override
   Future<void> setMuted(bool m) => _do('mute', () => super.setMuted(m));
+  bool noCall = false;
+  @override
+  Future<void> sendDtmf(String id, String digits) => _do('key', () {
+    if (noCall) throw NoSuchCall(id);
+    return super.sendDtmf(id, digits);
+  });
   @override
   Future<void> setAudioRoute(AudioRoute r) =>
       _do('route', () => super.setAudioRoute(r));
   @override
-  Future<void> merge(String a, String b) =>
-      _do('merge', () => super.merge(a, b));
+  Future<void> merge(String a, String b) => _do('merge', () {
+    // As liblinphone: a call that is in the conference can't be added again.
+    if (merged.contains(a) && merged.contains(b)) {
+      throw const InvalidState('Merge failed');
+    }
+    return super.merge(a, b);
+  });
 }
 
 Future<void> _settle(WidgetTester t) async {
@@ -57,9 +77,13 @@ Future<void> _settle(WidgetTester t) async {
 }
 
 /// The app with a call ringing.
-Future<_Engine> _ringing(WidgetTester tester) async {
+Future<_Engine> _ringing(
+  WidgetTester tester, {
+  AudioState? audio,
+  ThemePreference theme = ThemePreference.light,
+}) async {
   usePhone(tester);
-  final e = _Engine();
+  final e = _Engine(fixedAudio: audio);
   await e.start();
   await e.register(
     const SipAccount(
@@ -72,7 +96,7 @@ Future<_Engine> _ringing(WidgetTester tester) async {
       instanceId: 'urn:uuid:60000000-0000-4000-8000-000000000001',
     ),
   );
-  await tester.pumpWidget(await appUnderTest(engine: e));
+  await tester.pumpWidget(await appUnderTest(engine: e, theme: theme));
   await _settle(tester);
   await tester.runAsync(
     () async => e.simulateIncoming(remoteNumber: '+61491570737'),
@@ -85,6 +109,8 @@ Future<void> _end(WidgetTester t, _Engine e) async {
   await t.pumpWidget(const SizedBox());
   await e.dispose();
 }
+
+Brightness? _bar() => SystemChrome.latestStyle?.statusBarBrightness;
 
 void main() {
   setUpAll(loadAppFonts);
@@ -196,6 +222,54 @@ void main() {
     await _end(tester, e);
   });
 
+  testWidgets('a key that is refused is said once', (tester) async {
+    final e = await _ringing(tester);
+    await tester.tap(find.bySemanticsLabel('Answer'));
+    await _settle(tester);
+    await tester.tap(find.bySemanticsLabel('Keypad'));
+    await _settle(tester);
+    final id = e.activeCalls.single.id;
+    const text = "Couldn't send that key.";
+    Future<void> press(String label) async {
+      await tester.tap(find.bySemanticsLabel(label));
+      await _settle(tester);
+    }
+
+    await press('1');
+    expect(e.dtmfSent[id], '1');
+    expect(find.text(text), findsNothing);
+
+    // Android's engine refuses a key pressed within 200 ms of the last. The call
+    // is up and the user can do nothing about it.
+    e.refuse.add('key');
+    await press('2');
+    expect(find.text(text), findsNothing);
+    e.refuse.clear();
+
+    // On hold from the system's own screen, with the keypad still open.
+    await tester.runAsync(() => e.hold(id));
+    await _settle(tester);
+    final hangUp = tester.getRect(find.bySemanticsLabel('Hang up'));
+    for (final key in ['3', '4', 'Hash']) {
+      await press(key);
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(tester.getRect(find.bySemanticsLabel('Hang up')), hangUp);
+    expect(e.dtmfSent[id], '1');
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text(text), findsNothing);
+
+    // The engine has lost the call, and the screen hasn't heard yet.
+    await tester.runAsync(() => e.resume(id));
+    await _settle(tester);
+    e.noCall = true;
+    await press('5');
+    expect(find.text(text), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(tester.takeException(), isNull);
+    await _end(tester, e);
+  });
+
   testWidgets('refused resume and unmute are said', (tester) async {
     final e = await _ringing(tester);
     await tester.tap(find.bySemanticsLabel('Answer'));
@@ -255,6 +329,36 @@ void main() {
     await _end(tester, e);
   });
 
+  // The other call's bar stays after a merge, and so does Merge: a second tap is
+  // likely, and nothing has gone wrong then.
+  testWidgets('Merge again once merged: nothing is said to have failed', (
+    tester,
+  ) async {
+    final e = await _ringing(tester);
+    await tester.tap(find.bySemanticsLabel('Answer'));
+    await _settle(tester);
+    await tester.tap(find.bySemanticsLabel('Hold'));
+    await _settle(tester);
+    await tester.runAsync(
+      () async => e.simulateIncoming(remoteNumber: '+61491571266'),
+    );
+    await _settle(tester);
+    // With a call up, the screen counts no touch at first.
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.bySemanticsLabel('Answer'));
+    await _settle(tester);
+
+    await tester.tap(find.bySemanticsLabel('Merge'));
+    await _settle(tester);
+    expect(e.merged, hasLength(2));
+    await tester.tap(find.bySemanticsLabel('Merge'));
+    await _settle(tester);
+    expect(find.text(mergeRefused), findsNothing);
+    expect(e.merged, hasLength(2));
+    await tester.pump(const Duration(seconds: 4));
+    await _end(tester, e);
+  });
+
   testWidgets('a refused route from the sheet is said', (tester) async {
     final e = await _ringing(tester);
     await tester.tap(find.bySemanticsLabel('Answer'));
@@ -302,4 +406,55 @@ void main() {
     expect(tester.takeException(), isNull);
     await _end(tester, e);
   });
+
+  testWidgets('one route: Speaker is on, disabled, and still read as on', (
+    tester,
+  ) async {
+    final h = tester.ensureSemantics();
+    final e = await _ringing(
+      tester,
+      audio: const AudioState(
+        route: AudioRoute.speaker,
+        available: {AudioRoute.speaker},
+      ),
+    );
+    await tester.tap(find.bySemanticsLabel('Answer'));
+    await _settle(tester);
+    final speaker = find.bySemanticsLabel('Speaker');
+    final flags = tester.getSemantics(speaker).flagsCollection;
+    expect(flags.isToggled, Tristate.isTrue);
+    expect(flags.isEnabled, Tristate.isFalse);
+    await tester.tap(speaker);
+    await _settle(tester);
+    expect(e.asked, isEmpty);
+    h.dispose();
+    await _end(tester, e);
+  });
+
+  for (final theme in [ThemePreference.light, ThemePreference.dark]) {
+    testWidgets('light status bar text on every call screen, and the theme\'s '
+        'own after (${theme.name})', (tester) async {
+      final e = await _ringing(tester, theme: theme);
+      // statusBarBrightness is the background's: dark means light text.
+      expect(_bar(), Brightness.dark, reason: 'incoming');
+      await tester.tap(find.bySemanticsLabel('Answer'));
+      await _settle(tester);
+      expect(_bar(), Brightness.dark, reason: 'in call');
+      await tester.tap(find.bySemanticsLabel('Transfer'));
+      await _settle(tester);
+      expect(_bar(), Brightness.dark, reason: 'transfer');
+      await tester.tap(find.text('Cancel'));
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Hang up'));
+      await _settle(tester);
+      await _settle(tester);
+      expect(find.byType(InCallScreen), findsNothing);
+      expect(
+        _bar(),
+        theme == ThemePreference.light ? Brightness.light : Brightness.dark,
+        reason: 'back in the app',
+      );
+      await _end(tester, e);
+    });
+  }
 }

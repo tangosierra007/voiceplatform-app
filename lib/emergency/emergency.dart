@@ -113,88 +113,98 @@ class _EmergencySheetState extends ConsumerState<EmergencySheet> {
         24,
         10 + math.max(0, MediaQuery.viewPaddingOf(context).bottom - 10),
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: c.borderStrong,
-                  borderRadius: BorderRadius.circular(9),
-                ),
+      child: FutureBuilder<bool>(
+        future: _canDial,
+        builder: (context, snap) {
+          final can = snap.connectionState == ConnectionState.done
+              ? snap.data == true
+              : null;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // The words scroll when they don't fit (large text); the button
+              // under them is always in view.
+              Flexible(
+                child: SingleChildScrollView(child: _words(can, number)),
               ),
-            ),
-            const SizedBox(height: 14),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: VpIconTile(
-                icon: VpIcon.siren,
-                size: 56,
-                radius: 16,
-                iconSize: 28,
-                background: c.danger100,
-                colour: c.statusBad,
+              const SizedBox(height: 14),
+              if (can == null)
+                const SizedBox(height: 58)
+              else if (can)
+                _CallNowButton(number: number, onPressed: () => _dial(number)),
+              if (can != false) const SizedBox(height: 14),
+              VpButton(
+                label: 'Cancel',
+                kind: VpButtonKind.ghost,
+                large: false,
+                height: VpSize.controlHeight,
+                onPressed: () => Navigator.of(context).pop(),
               ),
-            ),
-            const SizedBox(height: 14),
-            Semantics(
-              header: true,
-              child: Text(
-                "Emergency calls use your phone's own network",
-                style: vpTitle(context, size: 24, line: 30),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Calls to 000, 112 and 106 go straight through your mobile '
-              'network, so they connect even if the internet drops and '
-              'emergency services get your location.',
-              style: vpMuted(context),
-            ),
-            const SizedBox(height: 14),
-            FutureBuilder<bool>(
-              future: _canDial,
-              builder: (context, snap) {
-                if (snap.connectionState != ConnectionState.done) {
-                  return const SizedBox(height: 58);
-                }
-                if (snap.data != true) return const _NoDialler();
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_notOpened) ...[
-                      _Notice(
-                        key: _notice,
-                        // The keypad's own words (offline).
-                        "For $number, use your phone's own dialler.\n"
-                        'It works without the app.',
-                      ),
-                      const SizedBox(height: 14),
-                    ],
-                    _CallNowButton(
-                      number: number,
-                      onPressed: () => _dial(number),
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 14),
-            VpButton(
-              label: 'Cancel',
-              kind: VpButtonKind.ghost,
-              large: false,
-              height: VpSize.controlHeight,
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            const SizedBox(height: 24),
-          ],
-        ),
+              const SizedBox(height: 24),
+            ],
+          );
+        },
       ),
+    );
+  }
+
+  Widget _words(bool? can, String number) {
+    final c = context.vp;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: Container(
+            width: 40,
+            height: 5,
+            decoration: BoxDecoration(
+              color: c.borderStrong,
+              borderRadius: BorderRadius.circular(9),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: VpIconTile(
+            icon: VpIcon.siren,
+            size: 56,
+            radius: 16,
+            iconSize: 28,
+            background: c.danger100,
+            colour: c.statusBad,
+          ),
+        ),
+        const SizedBox(height: 14),
+        Semantics(
+          header: true,
+          child: VpWordSafeText(
+            "Emergency calls use your phone's own network",
+            style: vpTitle(context, size: 24, line: 30),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Calls to 000, 112 and 106 go straight through your mobile '
+          'network, so they connect even if the internet drops and '
+          'emergency services get your location.',
+          style: vpMuted(context),
+        ),
+        if (can == false) ...[
+          const SizedBox(height: 14),
+          const _NoDialler(),
+        ] else if (_notOpened) ...[
+          const SizedBox(height: 14),
+          _Notice(
+            key: _notice,
+            // The keypad's own words (offline).
+            "For $number, use your phone's own dialler.\n"
+            'It works without the app.',
+          ),
+        ],
+      ],
     );
   }
 }

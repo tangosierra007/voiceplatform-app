@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../calls/directory.dart';
@@ -10,6 +11,7 @@ import '../../calls/numbers.dart';
 import '../../auth/auth.dart';
 import '../../engine/engine_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 
 /// Body copy on the ink call screens.
@@ -159,7 +161,7 @@ class _CallNoticeBar extends ConsumerWidget {
 }
 
 /// The ink ground for incoming, in call and transfer, in both themes, with
-/// any [callNoticeProvider] over it.
+/// light status bar text over it and any [callNoticeProvider].
 class CallScaffold extends StatelessWidget {
   const CallScaffold({super.key, required this.child});
   final Widget child;
@@ -167,13 +169,16 @@ class CallScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Theme(
     data: AppTheme.callScreen(),
-    child: Scaffold(
-      backgroundColor: VpCallColours.background,
-      body: SafeArea(
-        bottom: false,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [child, const _CallNoticeBar()],
+    child: AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: VpCallColours.background,
+        body: SafeArea(
+          bottom: false,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [child, const _CallNoticeBar()],
+          ),
         ),
       ),
     ),
@@ -217,16 +222,19 @@ class CallAvatar extends StatelessWidget {
               size: size * 0.36,
               colour: VpCallColours.text,
             )
-          : Text(
-              initials,
-              textScaler: TextScaler.noScaling,
-              style: TextStyle(
-                fontFamily: VpFonts.headline,
-                fontSize: size * 0.34,
-                height: 1,
-                fontWeight: FontWeight.w800,
-                fontVariations: const [FontVariation('wght', 800)],
-                color: VpCallColours.text,
+          // A screen reader has the name, just under it.
+          : ExcludeSemantics(
+              child: Text(
+                initials,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  fontFamily: VpFonts.headline,
+                  fontSize: size * 0.34,
+                  height: 1,
+                  fontWeight: FontWeight.w800,
+                  fontVariations: const [FontVariation('wght', 800)],
+                  color: VpCallColours.text,
+                ),
               ),
             ),
     );
@@ -281,8 +289,9 @@ class CallControl extends StatelessWidget {
     }
     return Semantics(
       button: true,
+      // Speaker off a single route is on and can't be changed: still said.
       toggled:
-          onPressed != null &&
+          (onPressed != null || (on && label == 'Speaker')) &&
               (label == 'Mute' || label == 'Speaker' || label == 'Hold')
           ? on
           : null,
@@ -333,6 +342,90 @@ class CallControl extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The last state said aloud, so opening the call's screen again (Back to
+/// call, a fold, a sheet closing) doesn't repeat it over the call.
+final _lastSaidProvider = Provider<_LastSaid>((ref) => _LastSaid());
+
+class _LastSaid {
+  String? callId;
+  String? words;
+}
+
+/// Has a screen reader say [words] once as the call's state changes
+/// (Calling, Ringing, Connected, On hold), and find them where [child] is.
+/// Polite, so it waits for what is being read. The timer in [child] stays
+/// outside: it would be read out every second.
+class CallStateSpoken extends ConsumerStatefulWidget {
+  const CallStateSpoken({
+    super.key,
+    required this.callId,
+    required this.words,
+    required this.child,
+  });
+  final String callId;
+  final String words;
+  final Widget child;
+
+  @override
+  ConsumerState<CallStateSpoken> createState() => _CallStateSpokenState();
+}
+
+class _CallStateSpokenState extends ConsumerState<CallStateSpoken> {
+  /// Long enough for the phone to pick the change up. Any longer, and a sheet
+  /// opened and closed over the call would have it said again.
+  static const _liveFor = Duration(seconds: 1);
+  bool _live = false;
+  Timer? _quiet;
+
+  @override
+  void initState() {
+    super.initState();
+    _say();
+  }
+
+  @override
+  void didUpdateWidget(CallStateSpoken old) {
+    super.didUpdateWidget(old);
+    _say();
+  }
+
+  void _say() {
+    final last = ref.read(_lastSaidProvider);
+    if (widget.words.isEmpty ||
+        (last.callId == widget.callId && last.words == widget.words)) {
+      return;
+    }
+    last
+      ..callId = widget.callId
+      ..words = widget.words;
+    _live = true;
+    _quiet?.cancel();
+    _quiet = Timer(_liveFor, () => setState(() => _live = false));
+  }
+
+  @override
+  void dispose() {
+    _quiet?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      if (widget.words.isNotEmpty)
+        Positioned.fill(
+          child: Semantics(
+            container: true,
+            liveRegion: _live,
+            label: widget.words,
+            child: const SizedBox.expand(),
+          ),
+        ),
+      widget.child,
+    ],
+  );
 }
 
 /// ENCRYPTED, HD: mono 700 11 px in a 4 px-radius outline.
@@ -517,27 +610,29 @@ String callTitle(CallSnapshot c, String? name) =>
 String? callSubtitle(CallSnapshot c, String? name) =>
     name == null ? null : formatAuNumber(c.remoteNumber);
 
-/// A call screen's body (incoming, in call): [content] fills the height and
-/// scrolls only when it must (the in-call keypad on a small phone, large
-/// text); [pinned] (hang up, or decline and answer) stays at the bottom,
-/// always clear of Android's navigation bar: 48 dp of three buttons or a
-/// gesture handle, which edge-to-edge apps (Android 15 and later) draw
-/// under. At least [minBottom] below it, as the artboards' home indicator.
+/// A call screen's body (incoming, in call): [children] fill the height,
+/// their [VpFit] gaps closing up on a small phone, and scroll only when they
+/// still don't fit (large text); [pinned] (hang up, or decline and answer)
+/// stays at the bottom, where nothing above can move it, always clear of
+/// Android's navigation bar: 48 dp of three buttons or a gesture handle,
+/// which edge-to-edge apps (Android 15 and later) draw under. At least
+/// [minBottom] below it, as the artboards' home indicator.
 class CallBody extends StatelessWidget {
   const CallBody({
     super.key,
-    required this.content,
+    required this.children,
     required this.pinned,
-    required this.padding,
+    required this.side,
     this.gap = 20,
     this.minBottom = 34,
   });
 
-  final Widget content;
+  /// For a [VpFitColumn].
+  final List<Widget> children;
   final Widget pinned;
 
-  /// Around [content]; its bottom is the space above [pinned].
-  final EdgeInsets padding;
+  /// Left and right of everything.
+  final double side;
 
   /// Below [pinned], above the larger of [minBottom] and the system bar.
   final double gap;
@@ -549,19 +644,10 @@ class CallBody extends StatelessWidget {
     return Column(
       children: [
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: box.maxHeight),
-                child: IntrinsicHeight(
-                  child: Padding(padding: padding, child: content),
-                ),
-              ),
-            ),
-          ),
+          child: VpFitPage(side: side, children: children),
         ),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: padding.left),
+          padding: EdgeInsets.symmetric(horizontal: side),
           child: pinned,
         ),
         SizedBox(height: gap + math.max(minBottom, bar)),

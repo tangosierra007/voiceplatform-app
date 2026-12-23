@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../calls/call_actions.dart';
+import '../../engine/engine_provider.dart';
 import '../../features/recents/greetings.dart';
 import '../../features/recents/media_player.dart';
 import '../../features/recents/recents_format.dart';
@@ -212,6 +214,8 @@ class _GreetingRow extends ConsumerWidget {
     if (!context.mounted) return;
     final saved = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       isDismissible: false,
       enableDrag: false,
       backgroundColor: context.vp.surface,
@@ -252,15 +256,45 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
   File? _file;
   String? _error;
 
+  late final StreamSubscription<CallSnapshot> _calls;
+  late final StreamSubscription<void> _coming;
+  late final GreetingCutNotifier _cut;
+
+  /// What a call has cut short here, until the person closes the sheet.
+  GreetingCut? _lost;
+
   @override
   void initState() {
     super.initState();
+    _cut = ref.read(greetingCutProvider.notifier);
+    _calls = ref.read(callEngineProvider).calls.listen(_onCall);
+    _coming = ref.read(callsComingProvider).listen((_) => _makeWay());
     unawaited(_start());
+  }
+
+  /// A call takes the whole screen, and this sheet goes with it at the next
+  /// frame (see [dispose]). The recording stops at once, so the microphone is
+  /// free for the call.
+  void _onCall(CallSnapshot c) {
+    if (c.state != CallState.ended) _makeWay();
+  }
+
+  void _makeWay() {
+    if (_lost != null) return;
+    if (_step == _Step.recording) {
+      if (_error != null) return;
+      _lost = GreetingCut.recording;
+      unawaited(_stop());
+    } else {
+      _lost = GreetingCut.unsaved;
+    }
   }
 
   Future<void> _start() async {
     try {
       await _rec.start();
+      // Closed, or a call came, while it was starting.
+      if (!mounted || _lost != null) return;
       _clock
         ..reset()
         ..start();
@@ -271,42 +305,73 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
           setState(() {});
         }
       });
-      if (mounted) setState(() => _step = _Step.recording);
-    } catch (_) {
-      if (mounted) setState(() => _error = "Recording didn't start.");
+      setState(() => _step = _Step.recording);
+    } catch (e) {
+      if (!mounted) return;
+      final call = ref
+          .read(callEngineProvider)
+          .activeCalls
+          .any((c) => c.state != CallState.ended);
+      setState(() {
+        if (e is CallInProgress && (call || _lost != null)) {
+          _lost = GreetingCut.recording;
+          _step = _Step.recorded;
+        } else if (_lost == null) {
+          _error = "Recording didn't start.";
+        }
+      });
     }
   }
 
+  bool _stopping = false;
+
   Future<void> _stop() async {
+    if (_stopping) return;
+    _stopping = true;
     _tick?.cancel();
     _clock.stop();
-    final f = await _rec.stop();
-    if (!mounted) return;
+    File? f;
+    try {
+      f = await _rec.stop();
+    } catch (_) {
+      // Closed meanwhile, or it never started: no file.
+    }
+    _stopping = false;
+    if (!mounted) return _delete(f);
     setState(() {
       _file = f;
       _step = _Step.recorded;
     });
   }
 
+  static Future<void> _delete(File? f) async {
+    try {
+      await f?.delete();
+    } catch (_) {}
+  }
+
   Future<void> _again() async {
     await _discard();
-    if (mounted) setState(() => _file = null);
+    if (!mounted) return;
+    setState(() {
+      _file = null;
+      _error = null;
+      _lost = null;
+    });
     await _start();
   }
 
   Future<void> _discard() async {
     final f = _file;
     _file = null;
-    if (f != null) {
-      try {
-        await f.delete();
-      } catch (_) {}
-    }
+    await _delete(f);
   }
 
   Future<void> _save() async {
     final f = _file;
     if (f == null) return;
+    // For after a call has closed this sheet: the upload carries on.
+    final container = ProviderScope.containerOf(context, listen: false);
     setState(() {
       _step = _Step.saving;
       _error = null;
@@ -314,9 +379,17 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
     try {
       await ref.read(greetingUploadProvider)(widget.kind, f);
       _file = null;
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (_) {
+      _lost = null;
       if (mounted) {
+        Navigator.of(context).pop(true);
+      } else {
+        container.invalidate(greetingsProvider);
+      }
+    } catch (_) {
+      if (!mounted) {
+        await _delete(f);
+        if (_lost != null) _cut.set(_lost);
+      } else {
         setState(() {
           _step = _Step.recorded;
           _error = "It didn't upload. Try again.";
@@ -327,6 +400,7 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
 
   Future<void> _cancel() async {
     _tick?.cancel();
+    _lost = null;
     if (_step == _Step.recording) {
       try {
         await _rec.cancel();
@@ -339,7 +413,16 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
   @override
   void dispose() {
     _tick?.cancel();
-    unawaited(_discard());
+    unawaited(_calls.cancel());
+    unawaited(_coming.cancel());
+    // An upload under way keeps its file until it's done (see [_save]).
+    if (_step != _Step.saving) {
+      unawaited(_discard());
+      final lost = _lost;
+      // Not during a build, which this may be.
+      if (lost != null) scheduleMicrotask(() => _cut.set(lost));
+    }
+    // Deletes a recording still being made.
     _recSub.close();
     super.dispose();
   }
@@ -351,8 +434,15 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
         ? greetingLimit
         : _clock.elapsed;
     final recording = _step == _Step.recording;
+    // Seldom seen: the call's own screen normally closes this sheet.
+    final words =
+        _error ??
+        (_lost == GreetingCut.recording
+            ? 'Recording stopped because of a call. When the call is over, '
+                  'you can record again.'
+            : null);
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -394,10 +484,10 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
                 ],
               ),
             ),
-            if (_error != null) ...[
+            if (words != null) ...[
               const SizedBox(height: 8),
               Text(
-                _error!,
+                words,
                 style: VpType.body.copyWith(fontSize: 14, color: c.statusBad),
               ),
             ],

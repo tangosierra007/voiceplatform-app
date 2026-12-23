@@ -14,6 +14,7 @@ import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import '../support/app_harness.dart';
 import '../support/phone.dart';
 
+const _detail = "Calls won't ring on this phone right now. We'll keep trying.";
 const _grace = NotConnectedNotifier.grace;
 const _bit = Duration(milliseconds: 100);
 
@@ -258,6 +259,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Not connected'), findsOneWidget);
       expect(find.text('Available'), findsNothing);
+      expect(find.textContaining(_detail, findRichText: true), findsOneWidget);
       await tester.tap(find.bySemanticsLabel(RegExp('^5 JKL')));
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Delete'), findsOneWidget);
@@ -279,5 +281,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Offline'), findsOneWidget);
     expect(find.text('Not connected'), findsNothing);
+    expect(find.textContaining(_detail, findRichText: true), findsNothing);
   });
 }

@@ -20,6 +20,8 @@ import '../engine/kept_account.dart' show keptSipAccountProvider;
 import '../engine/sign_out_order.dart';
 import '../features/me/me_data.dart' show dndUntilProvider;
 import '../features/messages/messages_data.dart';
+import '../features/recents/greetings.dart'
+    show deleteLeftoverGreetings, greetingCutProvider;
 import '../features/recents/recents_data.dart'
     show
         openVoicemailProvider,
@@ -125,9 +127,16 @@ class SignInFailure implements Exception {
     return '$signInAgain $m.';
   }
 
-  /// Spec 22, Sign-in item 3.
+  /// An answer the app can't read, or a phone that can't keep the session. A
+  /// code may be used up by now, so "try again" would be no help.
+  static const unexpected = 'Something went wrong. Start again.';
+
+  /// Spec 22, Sign-in item 3: a link for a request this app doesn't hold. Most
+  /// often the phone is the right one and the app was ended meanwhile, and the
+  /// secret went with it.
   static const notThisPhone =
-      'This link only signs in the phone that asked for it.';
+      'This sign-in link has expired or was opened after the app closed. Ask '
+      'for a new one.';
 
   @override
   String toString() => 'SignInFailure($code)';
@@ -184,6 +193,9 @@ final localDataWipersProvider = Provider<List<Future<void> Function()>>(
       ref.invalidate(openVoicemailProvider);
       ref.invalidate(recentsFilterProvider);
     },
+    // A greeting recorded and not saved: the person's voice.
+    deleteLeftoverGreetings,
+    () async => ref.invalidate(greetingCutProvider),
     // Crash-report scope and the on-disk outbox.
     clearDiagnosticsOnDevice,
   ],
@@ -432,7 +444,10 @@ class AuthController extends Notifier<AuthState> {
     await _complete(linkToken: linkToken);
   }
 
-  Future<void> _complete({String? code, String? linkToken}) async {
+  Future<void> _complete({String? code, String? linkToken}) =>
+      _explained(() => _completeEmail(code: code, linkToken: linkToken));
+
+  Future<void> _completeEmail({String? code, String? linkToken}) async {
     final p = _pending();
     await _oldSignOutFirst();
     final key = await _keys.publicKey();
@@ -452,7 +467,10 @@ class AuthController extends Notifier<AuthState> {
   }
 
   /// "Scan the QR code instead", or a `vpapp://signin/<token>` link.
-  Future<void> completeWithQr(String qrToken) async {
+  Future<void> completeWithQr(String qrToken) =>
+      _explained(() => _completeQr(qrToken));
+
+  Future<void> _completeQr(String qrToken) async {
     await _oldSignOutFirst();
     final key = await _keys.publicKey();
     final session = await _call(
@@ -667,6 +685,12 @@ class AuthController extends Notifier<AuthState> {
         // anything on the way (a firewall, a proxy) is no answer.
         final refusal = _refusal(data);
         if (refusal == null) return false;
+        // Nothing to do with the licence: AppBasic would tell somebody whose
+        // account is closed that their desk phone keeps working.
+        if (refusal.error == LicenceRefusalError.accountDisabled) {
+          await signOutLocally(notice: refusal.message);
+          return false;
+        }
         await signOutLocally();
         // After the wipe, so it outlives this sign-out (Q364-1).
         await _keepRefusalDiagnostic(refusal);
@@ -1050,8 +1074,22 @@ class AuthController extends Notifier<AuthState> {
 
   // -------------------------------------------------------------- errors
 
+  /// The screens show [SignInFailure] and nothing else: any other error
+  /// becomes one, or the screen would say nothing at all.
+  Future<T> _explained<T>(Future<T> Function() f) async {
+    try {
+      return await f();
+    } on SignInFailure {
+      rethrow;
+    } catch (_) {
+      throw const SignInFailure(SignInFailure.unexpected, code: 'unexpected');
+    }
+  }
+
   /// Runs an API call and turns failures into [SignInFailure] (or AppBasic).
-  Future<T> _call<T>(Future<T> Function() f) async {
+  Future<T> _call<T>(Future<T> Function() f) => _explained(() => _ask(f));
+
+  Future<T> _ask<T>(Future<T> Function() f) async {
     try {
       return await f();
     } on DioException catch (e) {
@@ -1103,6 +1141,10 @@ class SessionInterceptor extends Interceptor {
   final void Function(Map<String, Object?> config) _updateRequired;
 
   static const _retried = 'vp.retried';
+
+  /// Whether [e] is a 401 to a token that had just been refreshed.
+  static bool wasRefreshed(DioException e) =>
+      e.requestOptions.extra[_retried] == true;
   static const _madeUnder = 'vp.signIn';
 
   bool _unchanged(RequestOptions o) => o.extra[_madeUnder] == _signIn();

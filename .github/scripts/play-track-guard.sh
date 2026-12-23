@@ -28,6 +28,7 @@ set -uo pipefail
 allowed_uses=(
   "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
   "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880"
+  "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
   "subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc"
   "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
   "r0adkll/upload-google-""play@e738b9dd8f2476ea806d921b64aacd24f34515a5"
