@@ -75,7 +75,7 @@ void main() {
       expect(wideLayoutMinWidth, 600);
     });
 
-    test('no orientation or aspect-ratio lock in the manifest or code', () {
+    test('no lock in the manifest; in code only the phone rule', () {
       final manifest = File('android/app/src/main/AndroidManifest.xml')
           .readAsStringSync();
       for (final lock in [
@@ -86,14 +86,16 @@ void main() {
       ]) {
         expect(manifest, isNot(contains(lock)), reason: lock);
       }
-      final code = Directory('lib')
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.dart'))
-          .map((f) => f.readAsStringSync());
-      for (final c in code) {
-        expect(c, isNot(contains('setPreferredOrientations')));
-      }
+      // Phones upright (TJ, 23 Dec 2026, 1.0.10): asked in one file only,
+      // by the window's shorter side (test/shell/orientation_lock_test.dart).
+      final asking = [
+        for (final f in Directory('lib').listSync(recursive: true))
+          if (f is File &&
+              f.path.endsWith('.dart') &&
+              f.readAsStringSync().contains('setPreferredOrientations'))
+            f.uri.pathSegments.last,
+      ];
+      expect(asking, ['orientation_lock.dart']);
     });
   });
 

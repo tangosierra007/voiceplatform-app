@@ -490,19 +490,22 @@ class _Colleagues extends ConsumerWidget {
     // Desks (spec 31, G14): extensions with no signed-in person. The
     // platform leaves out the ones an admin switched out of the apps.
     final desks = dir.value?.desks ?? const <Desk>[];
-    final deskExtensions = {for (final d in desks) d.extensionValue};
-    // The free count is counted from live presence, not a fixed figure;
-    // desks have their own count.
-    final free = presence.isEmpty
+    final total = dir.value?.total ?? list.length;
+    // The free count comes from the same place as each row's status (live
+    // presence, else the directory's own), counted over the colleagues, so
+    // the band and the rows agree (FU56). Live presence holds every
+    // extension of the tenant, the user's own and the desks included, which
+    // the colleague list leaves out: counting all of it counted the user as
+    // a free colleague. Desks have their own count.
+    final free = list.isEmpty
         ? (dir.value?.freeNow ?? 0)
-        : presence.entries
+        : list
               .where(
-                (e) =>
-                    !deskExtensions.contains(e.key) &&
-                    _isFree(e.value.presence),
+                (col) => _isFree(
+                  (presence[col.extensionValue] ?? col.presence).presence,
+                ),
               )
               .length;
-    final total = dir.value?.total ?? list.length;
     final desksFree = presence.isEmpty
         ? (dir.value?.desksFree ?? 0)
         : desks

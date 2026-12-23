@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../auth/auth.dart';
 import '../net/api.dart';
 import '../theme/app_theme.dart';
 import '../widgets/vp_icons.dart';
@@ -9,7 +10,8 @@ import 'shell_status.dart';
 /// `GET /me` failed with no answer held: said on every tab, so the tab set
 /// never looks confident when it isn't. Drawn as AppOffline's banner (ink
 /// card, amber icon, grey text). No artboard has this state; the copy
-/// follows the sign-in screens' "Can't reach VoicePlatform".
+/// follows the sign-in screens' "Can't reach VoicePlatform". Also said here:
+/// the platform refuses the phone's clock ([wrongClockProvider]).
 class MeFailedBanner extends ConsumerWidget {
   const MeFailedBanner({super.key, required this.status});
 
@@ -20,9 +22,25 @@ class MeFailedBanner extends ConsumerWidget {
   static const knownTabs =
       'Your tabs are as this phone last saw them. Details may be out of date.';
 
+  static const clockTitle = "Check this phone's date and time";
+  static const clockBody =
+      "VoicePlatform can't connect until they're right. Let the phone set them "
+      'automatically in its settings.';
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final body = status.tabsKnown ? knownTabs : unknownTabs;
+    final clock = ref.watch(wrongClockProvider);
+    final body = clock
+        ? clockBody
+        : (status.tabsKnown ? knownTabs : unknownTabs);
+    void again() {
+      if (clock) {
+        ref.read(authProvider.notifier).clockAgain();
+      } else {
+        ref.invalidate(meProvider);
+      }
+    }
+
     return Semantics(
       container: true,
       liveRegion: true,
@@ -49,9 +67,9 @@ class MeFailedBanner extends ConsumerWidget {
               child: Text.rich(
                 TextSpan(
                   children: [
-                    const TextSpan(
-                      text: '$title\n',
-                      style: TextStyle(
+                    TextSpan(
+                      text: '${clock ? clockTitle : title}\n',
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
                         fontVariations: [FontVariation('wght', 700)],
@@ -71,11 +89,11 @@ class MeFailedBanner extends ConsumerWidget {
               container: true,
               button: true,
               label: 'Try again',
-              onTap: () => ref.invalidate(meProvider),
+              onTap: again,
               excludeSemantics: true,
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => ref.invalidate(meProvider),
+                onTap: again,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(
                     minHeight: 48,
