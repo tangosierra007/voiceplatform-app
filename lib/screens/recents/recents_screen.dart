@@ -248,7 +248,7 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
   );
 }
 
-class _HistoryList extends ConsumerWidget {
+class _HistoryList extends ConsumerStatefulWidget {
   const _HistoryList({
     required this.filter,
     required this.controller,
@@ -265,11 +265,46 @@ class _HistoryList extends ConsumerWidget {
   final ValueChanged<String>? onPick;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_HistoryList> createState() => _HistoryListState();
+}
+
+class _HistoryListState extends ConsumerState<_HistoryList> {
+  // FU473: when the list says it is the last one. Only this screen's state:
+  // it needs an answer for the filter to show, and an answer clears it, so
+  // nothing outlives an account (keepForAccount drops the old answers).
+  late final _stale = RecentsStaleHint(
+    onChange: () {
+      if (mounted) setState(() {});
+    },
+  );
+
+  @override
+  void didUpdateWidget(_HistoryList old) {
+    super.didUpdateWidget(old);
+    if (old.filter != widget.filter) _stale.reset();
+  }
+
+  @override
+  void dispose() {
+    _stale.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filter = widget.filter;
+    final wide = widget.wide;
     final page = ref.watch(historyProvider(filter));
     final matcher = ref.watch(contactMatcherProvider);
     final now = ref.watch(clockProvider)();
+    // The "Can't reach VoicePlatform" banner (AppShell's, on every tab but an
+    // offline Keypad, or its clock version) already says the app can't connect.
+    final banner =
+        ref.watch(wrongClockProvider) ||
+        ref.watch(shellStatusProvider.select((s) => s.meFailed));
+    _stale.see(page);
     Future<void> refresh() async {
+      _stale.pulled();
       ref.invalidate(historyProvider(filter));
       try {
         await ref.read(historyProvider(filter).future);
@@ -280,10 +315,24 @@ class _HistoryList extends ConsumerWidget {
     return RefreshIndicator(
       onRefresh: refresh,
       child: ListView(
-        controller: controller,
+        controller: widget.controller,
         padding: EdgeInsets.zero,
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
+          // FU473: the list is out of date and the calls below are the last
+          // that came. After a refresh by itself only once it has been so for
+          // a while (recentsStaleAfter), so a blip isn't read out.
+          if (items != null && _stale.out && !banner)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                child: Text(
+                  recentsStaleHint,
+                  style: VpType.caption.copyWith(color: context.vp.textMuted),
+                ),
+              ),
+            ),
           if (items == null && page.hasError)
             const VpEmpty("Recents didn't load. Pull down to try again.")
           else if (items == null)
@@ -300,8 +349,8 @@ class _HistoryList extends ConsumerWidget {
                 entry: h,
                 title: historyTitle(h, matcher),
                 when: recentsWhen(h.at, now),
-                selected: h.id == shownId,
-                onTap: () => onPick?.call(h.id),
+                selected: h.id == widget.shownId,
+                onTap: () => widget.onPick?.call(h.id),
               )
           else
             for (final h in items)

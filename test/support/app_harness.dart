@@ -101,6 +101,13 @@ Future<Widget> appUnderTest({
   /// Recents in place of the fixture calls.
   List<HistoryEntry>? history,
 
+  /// While this answers true, Recents' `GET /history` fails as with no
+  /// connection (FU473).
+  bool Function()? historyFails,
+
+  /// The scope's retry rule in place of none (the app's is `retryRequest`).
+  Duration? Function(int count, Object error)? retry,
+
   /// Voicemail that changes as the app hears and deletes it (counts tests).
   VoicemailServer? voicemail,
 
@@ -129,8 +136,9 @@ Future<Widget> appUnderTest({
   final sp = await SharedPreferences.getInstance();
   final e = engine ?? FakeCallEngine(outgoing: OutgoingScript.manual);
   return ProviderScope(
-    // No automatic retries: a failing fake never leaves a timer behind.
-    retry: (_, _) => null,
+    // No automatic retries unless asked: a failing fake never leaves a timer
+    // behind.
+    retry: retry ?? (_, _) => null,
     overrides: [
       sharedPreferencesProvider.overrideWithValue(sp),
       if (status != null) shellStatusProvider.overrideWithValue(status),
@@ -200,7 +208,12 @@ Future<Widget> appUnderTest({
                   ),
       ),
       historyProvider.overrideWith(
-        (ref, f) async => history != null
+        (ref, f) async => (historyFails?.call() ?? false)
+            ? throw DioException.connectionError(
+                requestOptions: RequestOptions(path: '/history'),
+                reason: 'GET /history failed',
+              )
+            : history != null
             ? HistoryPage(
                 items: history,
                 counts: const Counts(missed: 0, voicemail: 0),
