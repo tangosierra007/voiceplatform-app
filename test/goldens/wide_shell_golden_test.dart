@@ -20,6 +20,11 @@ import 'package:voiceplatform_app/theme/theme_preference.dart';
 import '../support/app_harness.dart';
 import '../support/phone.dart';
 
+// The shell goldens on Recents, at noon on Monday 2 November 2026 in
+// Melbourne, the day they were drawn: the fixture calls of Tuesday 27
+// October read "Tue", those before it their date.
+final _now = DateTime.utc(2026, 11, 2, 1);
+
 void _window(WidgetTester tester, Size size) {
   tester.view.physicalSize = size * 2;
   tester.view.devicePixelRatio = 2;
@@ -81,7 +86,9 @@ void main() {
       tester,
     ) async {
       _window(tester, Size(width, 900));
-      await tester.pumpWidget(await appUnderTest(theme: ThemePreference.light));
+      await tester.pumpWidget(
+        await appUnderTest(theme: ThemePreference.light, clock: () => _now),
+      );
       await tester.pumpAndSettle();
       await _open(tester, 'Recents');
       await expectLater(

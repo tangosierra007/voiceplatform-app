@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show DioException, RequestOptions;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ class FakeServer {
   final streams = <StreamController<ServerEvent>>[];
   final polls = <String?>[];
   int refreshes = 0;
+  bool renews = true;
   bool presenceChanged = true;
 
   StreamController<ServerEvent> get last => streams.last;
@@ -38,7 +40,10 @@ class FakeServer {
             )
           : (items: null, etag: etag);
     },
-    refreshToken: () async => refreshes++,
+    refreshToken: () async {
+      refreshes++;
+      return renews;
+    },
   );
 }
 
@@ -92,6 +97,27 @@ void main() {
     });
   });
 
+  test('reauth with no new token (offline, a wrong clock) waits before it '
+      'reopens, also when the old one only brings the next reauth', () {
+    fakeAsync((async) {
+      final s = FakeServer()..renews = false;
+      final live = s.build()..resume();
+      for (var i = 1; i <= 5; i++) {
+        s.last.add(const ServerEvent('reauth', {}));
+        async.elapse(const Duration(milliseconds: 999));
+        expect(s.connects, i);
+        async.elapse(const Duration(milliseconds: 1));
+        expect(s.connects, i + 1);
+      }
+      s.last.add(const ServerEvent('reauth', {}));
+      async.flushMicrotasks();
+      live.pause();
+      async.elapse(const Duration(minutes: 5));
+      expect(s.connects, 6, reason: 'nothing reopens in the background');
+      live.dispose();
+    });
+  });
+
   test(
     'reconnects with backoff 1 s, 2 s, then falls back after three failures',
     () {
@@ -139,6 +165,70 @@ void main() {
       expect(live.inFallback, isFalse);
       expect(live.consecutiveFailures, 1);
       live.dispose();
+    });
+  });
+
+  test('coming back starts counting failures afresh', () {
+    fakeAsync((async) {
+      final s = FakeServer();
+      final live = s.build()..resume();
+      for (var i = 0; i < 3; i++) {
+        s.last.addError(Exception('down'));
+        async.flushMicrotasks();
+        if (i < 2) async.elapse(LiveEvents.backoff(i + 1));
+      }
+      expect(live.inFallback, isTrue);
+      live
+        ..pause()
+        ..resume();
+      expect(live.consecutiveFailures, 0);
+      expect(s.connects, 4);
+
+      // The network is often a moment behind the app.
+      s.last.addError(Exception('not up yet'));
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 1));
+      expect(s.connects, 5);
+      live.dispose();
+    });
+  });
+
+  group('a stream gone silent', () {
+    DioException silent() => DioException.receiveTimeout(
+      timeout: eventsSilence,
+      requestOptions: RequestOptions(),
+    );
+
+    test('reopens at once, not as a failure', () {
+      fakeAsync((async) {
+        final s = FakeServer();
+        final live = s.build()..resume();
+        final errors = <Object>[];
+        live.events.listen((_) {}, onError: errors.add);
+        s.last.add(_snapshot);
+        async.flushMicrotasks();
+        s.last.addError(silent());
+        async.flushMicrotasks();
+        expect(s.connects, 2);
+        expect(s.open, 1);
+        expect(live.consecutiveFailures, 0);
+        expect(errors, isEmpty);
+        live.dispose();
+      });
+    });
+
+    test('that never said anything counts as a failure', () {
+      fakeAsync((async) {
+        final s = FakeServer();
+        final live = s.build()..resume();
+        s.last.addError(silent());
+        async.flushMicrotasks();
+        expect(s.connects, 1);
+        expect(live.consecutiveFailures, 1);
+        async.elapse(const Duration(seconds: 1));
+        expect(s.connects, 2);
+        live.dispose();
+      });
     });
   });
 

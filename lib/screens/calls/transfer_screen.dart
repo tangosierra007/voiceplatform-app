@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:call_engine/call_engine.dart';
@@ -14,8 +15,11 @@ import '../../net/api.dart';
 import '../../net/live_events.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/vp_controls.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import 'call_widgets.dart';
+import 'in_call_screen.dart'
+    show holdRefused, resumeRefused, transferNotYet, transferRefused;
 
 /// AppTransfer: the caller waits on hold; pick a colleague (team and live
 /// presence), then "Talk to `<name>` first" (attended) or "Send now" (blind).
@@ -35,6 +39,18 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   /// ([typedTransferTarget]).
   String? _typed;
 
+  /// Send now was tapped, and the call is still here: the button shows it, so a
+  /// tap that landed can be told from one that didn't.
+  bool _sending = false;
+
+  /// Why the call is still here, until something else is picked or tried. The
+  /// notice over the page has gone after a few seconds.
+  String? _problem;
+  Timer? _giveUp;
+
+  /// Android's engine says nothing when the far end refuses a transfer.
+  static const _sendLimit = Duration(seconds: 12);
+
   /// Where the call goes: the colleague's extension, or what was typed.
   String? get _target => _picked?.extensionValue ?? _typed;
   late final LiveEvents _live = ref.read(liveEventsProvider);
@@ -45,7 +61,12 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
     // The caller waits on hold while you choose, as the artboard shows.
     final c = _call();
     if (c?.state == CallState.connected) {
-      ref.read(callEngineProvider).hold(widget.callId);
+      ref
+          .read(callNoticeProvider.notifier)
+          .guard(
+            () => ref.read(callEngineProvider).hold(widget.callId),
+            holdRefused,
+          );
     }
     // Presence polling (the stream's fallback) runs while Transfer is open.
     _live.presenceVisible = true;
@@ -54,6 +75,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   @override
   void dispose() {
     _live.presenceVisible = false;
+    _giveUp?.cancel();
     _query.dispose();
     super.dispose();
   }
@@ -67,34 +89,54 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   Future<void> _cancel() async {
     final c = _call();
     if (c?.state == CallState.heldByMe) {
-      await ref.read(callEngineProvider).resume(widget.callId);
+      // Refused: back to the call all the same, where Hold can be tried.
+      await ref
+          .read(callNoticeProvider.notifier)
+          .guard(
+            () => ref.read(callEngineProvider).resume(widget.callId),
+            resumeRefused,
+          );
     }
     if (mounted) context.pop();
   }
 
+  void _notSent(String? problem) {
+    _giveUp?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _sending = false;
+      _problem = problem;
+    });
+  }
+
   Future<void> _sendNow() async {
     final target = _target;
-    if (target == null) return;
+    if (target == null || _sending) return;
     // Emergency numbers, however written, go to the phone's dialler, never
     // through a transfer (isEmergencyNumber, the one rule).
     if (isEmergencyNumber(target)) {
       await showEmergencySheet(context, target);
       return;
     }
+    final notice = ref.read(callNoticeProvider.notifier);
+    setState(() {
+      _sending = true;
+      _problem = null;
+    });
+    // The page closes with the call. Still here by then, nothing came of it.
+    _giveUp = Timer(_sendLimit, () {
+      _notSent(transferNotYet);
+      notice.say(transferNotYet);
+    });
     try {
       await ref.read(callEngineProvider).transferBlind(widget.callId, target);
     } on EmergencyNumberUseDialler {
+      _notSent(null);
       if (mounted) await showEmergencySheet(context, target);
     } on CallEngineError {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text(
-              "The transfer didn't go through. The caller is still on hold.",
-            ),
-          ),
-        );
-      }
+      if (!mounted) return;
+      _notSent(transferRefused);
+      notice.say(transferRefused);
     }
   }
 
@@ -204,7 +246,24 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
     final talkTo =
         _picked?.name.split(' ').first ??
         (_typed == null ? null : formatAuNumber(_typed!));
-    return Column(
+    final talk = VpButton(
+      label: talkTo == null ? 'Talk first' : 'Talk to $talkTo first',
+      kind: VpButtonKind.outline,
+      large: false,
+      height: VpSize.controlHeight,
+      onPressed: _target == null || _sending ? null : _talkFirst,
+    );
+    final send = VpButton(
+      label: _sending ? 'Sending' : 'Send now',
+      busy: _sending,
+      large: false,
+      height: VpSize.controlHeight,
+      onPressed: _target == null ? null : _sendNow,
+    );
+    // Between the search and the buttons the list takes the room left, and
+    // keeps enough to pick from: with the keyboard up at large text the whole
+    // sheet scrolls instead.
+    return VpFitPage(
       children: [
         Container(
           width: 40,
@@ -222,7 +281,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
               Expanded(
                 child: Semantics(
                   header: true,
-                  child: Text(
+                  child: VpWordSafeText(
                     'Transfer $first to',
                     style: vpTitle(context, size: 20, line: 26),
                   ),
@@ -299,7 +358,10 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
             ),
           ),
         ),
-        Expanded(
+        VpFit(
+          least: 120,
+          most: 120,
+          fill: true,
           child: ListView(
             padding: EdgeInsets.zero,
             children: [
@@ -312,6 +374,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
                   onTap: () => setState(() {
                     _picked = null;
                     _typed = typed;
+                    _problem = null;
                   }),
                 ),
               for (final col in shown)
@@ -324,6 +387,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
                   onTap: () => setState(() {
                     _typed = null;
                     _picked = col;
+                    _problem = null;
                   }),
                 ),
             ],
@@ -342,35 +406,32 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
           ),
           child: Column(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: VpButton(
-                      label: talkTo == null
-                          ? 'Talk first'
-                          : 'Talk to $talkTo first',
-                      kind: VpButtonKind.outline,
-                      large: false,
-                      height: VpSize.controlHeight,
-                      onPressed: _target == null ? null : _talkFirst,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: VpButton(
-                      label: 'Send now',
-                      large: false,
-                      height: VpSize.controlHeight,
-                      onPressed: _target == null ? null : _sendNow,
-                    ),
-                  ),
-                ],
-              ),
+              // Side by side as drawn; one above the other at large text,
+              // where a name would break in half a screen.
+              if (MediaQuery.textScalerOf(context).scale(10) <= 13)
+                Row(
+                  children: [
+                    Expanded(child: talk),
+                    const SizedBox(width: 10),
+                    Expanded(child: send),
+                  ],
+                )
+              else ...[
+                talk,
+                const SizedBox(height: 10),
+                send,
+              ],
               const SizedBox(height: 10),
               Text(
-                'Talk first lets you introduce the call before handing over.',
+                _problem ?? 'Talk first lets you introduce the call before handing over.',
                 textAlign: TextAlign.center,
-                style: vpMuted(context, size: 12, line: 18),
+                style: _problem == null
+                    ? vpMuted(context, size: 12, line: 18)
+                    : VpType.small.copyWith(
+                        color: c.statusBad,
+                        fontWeight: FontWeight.w700,
+                        fontVariations: const [FontVariation('wght', 700)],
+                      ),
               ),
             ],
           ),

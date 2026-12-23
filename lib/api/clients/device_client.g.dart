@@ -39,9 +39,7 @@ class _DeviceClient implements DeviceClient {
     final _result = await _dio.fetch<List<dynamic>>(_options);
     late List<DeviceSummary> _value;
     try {
-      _value = _result.data!
-          .map((dynamic i) => DeviceSummary.fromJson(i as Map<String, dynamic>))
-          .toList();
+      _value = readEach(_result.data!, DeviceSummary.fromJson);
     } on Object catch (e, s) {
       errorLogger?.logError(e, s, _options, response: _result);
       rethrow;

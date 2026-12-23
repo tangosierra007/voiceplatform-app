@@ -7,9 +7,7 @@ part of 'thread_page.dart';
 // **************************************************************************
 
 ThreadPage _$ThreadPageFromJson(Map<String, dynamic> json) => ThreadPage(
-  items: (json['items'] as List<dynamic>)
-      .map((e) => Thread.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  items: readEach(json['items'] as List<dynamic>, Thread.fromJson),
   unreadTotal: (json['unreadTotal'] as num).toInt(),
   nextBefore: json['nextBefore'] as String?,
 );

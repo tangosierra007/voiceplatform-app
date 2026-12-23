@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import '../../auth/auth.dart';
 import '../../calls/me_state.dart';
 import '../../calls/numbers.dart';
 import '../../diagnostics/diagnostics.dart';
+import '../../diagnostics/refusal_diagnostic.dart';
 import '../../engine/engine_provider.dart';
 import '../../engine/full_screen_access.dart';
 import '../../engine/phone_extras.dart';
@@ -30,26 +32,42 @@ const meAvatarDark = Color(0xFF3D3834);
 /// /diagnostics/call-logs` (`application/gzip`, with the bearer and
 /// X-VP-App). Answers the reference to quote, or null when no call has been
 /// logged on this phone yet.
+///
+/// Licence refusal diagnostics under 7 days old (Q364-1: time, refusal code
+/// and app version only) go first in the same upload, even with no call
+/// logged, and are deleted once sent. The Me screen shows them before it
+/// sends.
 final sendCallLogsProvider = Provider<Future<String?> Function()>((ref) {
   return () async {
+    final store = ref.read(refusalDiagnosticsProvider);
+    final refusals = await store.read();
+    Future<String> upload(Uint8List gz) async {
+      final r = await ref
+          .read(dioProvider)
+          .post<Map<String, Object?>>(
+            '/diagnostics/call-logs',
+            data: Stream.fromIterable([gz]),
+            options: Options(
+              contentType: 'application/gzip',
+              headers: {Headers.contentLengthHeader: gz.length},
+            ),
+          );
+      return PostDiagnosticsCallLogsResponse.fromJson(r.data!).reference;
+    }
+
     final d = CallDiagnostics(
       engine: ref.read(callEngineProvider),
-      upload: (gz) async {
-        final r = await ref
-            .read(dioProvider)
-            .post<Map<String, Object?>>(
-              '/diagnostics/call-logs',
-              data: Stream.fromIterable([gz]),
-              options: Options(
-                contentType: 'application/gzip',
-                headers: {Headers.contentLengthHeader: gz.length},
-              ),
-            );
-        return PostDiagnosticsCallLogsResponse.fromJson(r.data!).reference;
-      },
+      upload: upload,
     );
     try {
-      return await d.sendCallLogs();
+      if (refusals.isEmpty) return await d.sendCallLogs();
+      final reference = await upload(
+        withRefusalLines(await d.lastCallLog(), refusals),
+      );
+      try {
+        await store.clear();
+      } catch (_) {}
+      return reference;
     } on NoCallLog {
       return null;
     }
@@ -163,7 +181,7 @@ class MeScreen extends ConsumerWidget {
             if (!fullScreen) const _FullScreenCard(),
             const _Band('Calls'),
             _MeRow(
-              icon: VpIcon.phone,
+              icon: VpIcon.forward,
               title: "When I don't answer",
               subtitle: settings == null ? null : callSettingsSummary(settings),
               onTap: () => context.push(callSettingsPath),
@@ -171,7 +189,7 @@ class MeScreen extends ConsumerWidget {
             // Only with permissions.officeHours: the row and its fetch.
             if (canHours && hours != null)
               _MeRow(
-                icon: VpIcon.update,
+                icon: VpIcon.clock,
                 title: 'Office hours',
                 subtitle:
                     hours.summary ??
@@ -190,7 +208,7 @@ class MeScreen extends ConsumerWidget {
               ),
             const _Band('This phone'),
             _MeRow(
-              icon: VpIcon.keypad,
+              icon: VpIcon.mobile,
               title: 'Signed-in devices',
               subtitle: devices == null ? null : devicesSummary(devices),
               onTap: () => context.push(devicesPath),
@@ -200,7 +218,7 @@ class MeScreen extends ConsumerWidget {
             GestureDetector(
               onLongPress: () => _sendTestError(context),
               child: _MeRow(
-                icon: VpIcon.info,
+                icon: VpIcon.document,
                 title: 'Send call logs to support',
                 subtitle: 'For the last call, no passwords included',
                 onTap: () => _sendLogs(context, ref),
@@ -254,40 +272,46 @@ class MeScreen extends ConsumerWidget {
   ) async {
     final mode = await showModalBottomSheet<OverrideInputMode>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       backgroundColor: context.vp.surface,
       builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text(
-                hours.name,
-                style: vpTitle(sheet, size: 20, line: 26),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    hours.name,
+                    style: vpTitle(sheet, size: 20, line: 26),
+                  ),
+                ),
               ),
-            ),
-            for (final (m, label) in const [
-              (OverrideInputMode.schedule, 'Follow the schedule'),
-              (OverrideInputMode.open, 'Open until changed back'),
-              (OverrideInputMode.closed, 'Closed until changed back'),
-            ])
-              VpRow(
-                onTap: () => Navigator.of(sheet).pop(m),
-                semanticLabel: label,
-                children: [
-                  Expanded(child: VpRowText(title: label, subtitle: null)),
-                  if (hours.mode.json == m.json)
-                    VpSvgIcon(
-                      VpIcon.check,
-                      size: 20,
-                      colour: sheet.vp.brandText,
-                    ),
-                ],
-              ),
-            const SizedBox(height: 12),
-          ],
+              for (final (m, label) in const [
+                (OverrideInputMode.schedule, 'Follow the schedule'),
+                (OverrideInputMode.open, 'Open until changed back'),
+                (OverrideInputMode.closed, 'Closed until changed back'),
+              ])
+                VpRow(
+                  onTap: () => Navigator.of(sheet).pop(m),
+                  children: [
+                    Expanded(child: VpRowText(title: label, subtitle: null)),
+                    if (hours.mode.json == m.json)
+                      VpSvgIcon(
+                        VpIcon.check,
+                        size: 20,
+                        colour: sheet.vp.brandText,
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 12),
+            ],
+          ),
         ),
       ),
     );
@@ -307,6 +331,40 @@ class MeScreen extends ConsumerWidget {
   }
 
   Future<void> _sendLogs(BuildContext context, WidgetRef ref) async {
+    // Q364-1: a licence refusal diagnostic goes too; the person sees it
+    // first, word for word, and can cancel.
+    List<RefusalDiagnostic> refusals = const [];
+    try {
+      refusals = await ref.read(refusalDiagnosticsProvider).read();
+    } catch (_) {}
+    if (!context.mounted) return;
+    if (refusals.isNotEmpty) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: Semantics(
+            header: true,
+            child: const Text('Send call logs to support?'),
+          ),
+          content: Text(
+            'Also sent, from this phone:\n'
+            '${refusals.map((r) => r.shown).join('\n')}\n\n'
+            'Nothing else about the refusal is kept.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(d).pop(false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(d).pop(true),
+              child: const Text('Send'),
+            ),
+          ],
+        ),
+      );
+      if (yes != true || !context.mounted) return;
+    }
     try {
       final reference = await ref.read(sendCallLogsProvider)();
       if (!context.mounted) return;
@@ -335,7 +393,10 @@ class MeScreen extends ConsumerWidget {
     final yes = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('Sign out of this phone?'),
+        title: Semantics(
+          header: true,
+          child: const Text('Sign out of this phone?'),
+        ),
         content: const Text(
           'Calls stop ringing here. Your desk phone and other devices keep '
           'ringing.',
@@ -482,7 +543,9 @@ class _StatusPicker extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.vp;
-    final status = ref.watch(myStatusProvider) ?? StatusStatus.available;
+    // Unknown until `GET /me` answers: no option is shown as chosen, so a
+    // failed Me never claims "Available" (WS4 leftover).
+    final status = ref.watch(myStatusProvider);
     final until = ref.watch(dndUntilProvider);
     Future<void> pick(StatusInputStatus s) async {
       DateTime? end;
@@ -576,9 +639,8 @@ class _StatusPicker extends ConsumerWidget {
                                 const SizedBox(width: 6),
                               ],
                               Flexible(
-                                child: Text(
+                                child: _SegmentLabel(
                                   label,
-                                  textAlign: TextAlign.center,
                                   style: VpType.body.copyWith(
                                     fontSize: 13,
                                     height: 1.2,
@@ -612,6 +674,37 @@ class _StatusPicker extends ConsumerWidget {
   }
 }
 
+/// A status segment's label. Several words wrap between words; a single
+/// word ("Available", "Away") never breaks inside itself: with large text in
+/// a narrow window (a Fold's cover screen at 200 %, 15 Nov) it scales down to
+/// fit instead of reading "Availabl / e".
+class _SegmentLabel extends StatelessWidget {
+  const _SegmentLabel(this.label, {required this.style});
+  final String label;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Text(label, textAlign: TextAlign.center, style: style);
+    if (label.contains(' ')) return text;
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final word = TextPainter(
+          text: TextSpan(text: label, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: scaler,
+          maxLines: 1,
+        )..layout();
+        final fits = word.width <= box.maxWidth;
+        word.dispose();
+        // Drawn as before whenever the word fits.
+        return fits ? text : FittedBox(fit: BoxFit.scaleDown, child: text);
+      },
+    );
+  }
+}
+
 String _untilText(DateTime until, DateTime now) {
   final u = until.toLocal(), n = now.toLocal();
   final sameDay = u.year == n.year && u.month == n.month && u.day == n.day;
@@ -630,30 +723,36 @@ Future<(DateTime?,)?> _dndUntil(BuildContext context, WidgetRef ref) {
   ];
   return showModalBottomSheet<(DateTime?,)>(
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: true,
     backgroundColor: context.vp.surface,
     builder: (sheet) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              'Do not disturb',
-              style: vpTitle(sheet, size: 20, line: 26),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  'Do not disturb',
+                  style: vpTitle(sheet, size: 20, line: 26),
+                ),
+              ),
             ),
-          ),
-          for (final (label, end) in choices)
-            VpRow(
-              onTap: () => Navigator.of(sheet).pop((end,)),
-              semanticLabel: label,
-              children: [
-                Expanded(child: VpRowText(title: label, subtitle: null)),
-              ],
-            ),
-          const SizedBox(height: 12),
-        ],
+            for (final (label, end) in choices)
+              VpRow(
+                onTap: () => Navigator.of(sheet).pop((end,)),
+                children: [
+                  Expanded(child: VpRowText(title: label, subtitle: null)),
+                ],
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
       ),
     ),
   );

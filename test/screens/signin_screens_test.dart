@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/screens/signin/basic_screen.dart';
 import 'package:voiceplatform_app/screens/signin/code_screen.dart';
 import 'package:voiceplatform_app/screens/signin/sign_in_screen.dart';
+import 'package:voiceplatform_app/theme/app_theme.dart';
+import 'package:voiceplatform_app/theme/theme_preference.dart';
 
 import '../support/app_harness.dart';
 import '../support/phone.dart';
@@ -102,7 +105,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.text('This link only signs in the phone that asked for it.'),
+        find.text('This sign-in link has expired or was opened after the app closed. Ask for a new one.'),
         findsOneWidget,
       );
     });
@@ -119,6 +122,118 @@ void main() {
       expect(find.bySemanticsLabel('Scan the QR code instead'), findsOneWidget);
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      h.dispose();
+    });
+  });
+
+  // TJ, 20 Dec: the version, small and faded, at the foot of AppSignIn.
+  group('AppSignIn version line', () {
+    const licence =
+        "The app works with an Advanced licence. Ask your admin if you're not sure which you have.";
+
+    /// WCAG contrast of the line's colour on the page's ground. (Computed
+    /// from the tokens: textContrastGuideline samples anti-aliased glyphs
+    /// and reads even the 8.2:1 licence note above as 3.6:1.)
+    double contrastOnPage(WidgetTester tester, Finder line) {
+      final fg = tester.widget<Text>(line).style!.color!.computeLuminance();
+      final bg = Theme.of(tester.element(line)).scaffoldBackgroundColor
+          .computeLuminance();
+      final (hi, lo) = fg > bg ? (fg, bg) : (bg, fg);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    /// As main() does: package info (mocked here) into ApiConfig.
+    Future<Widget> app({
+      required String version,
+      required String build,
+      ThemePreference theme = ThemePreference.light,
+    }) async {
+      PackageInfo.setMockInitialValues(
+        appName: 'VoicePlatform',
+        packageName: 'au.com.voiceplatform.app',
+        version: version,
+        buildNumber: build,
+        buildSignature: '',
+      );
+      final info = await PackageInfo.fromPlatform();
+      return appUnderTest(
+        auth: const NotSignedIn(),
+        appVersion: info.version,
+        appBuild: info.buildNumber,
+        theme: theme,
+      );
+    }
+
+    testWidgets('shows the version and build from package info', (
+      tester,
+    ) async {
+      usePhone(tester);
+      // A gesture bar, so the line must clear the bottom inset.
+      tester.view.viewPadding = const FakeViewPadding(top: 94, bottom: 96);
+      tester.view.padding = const FakeViewPadding(top: 94, bottom: 96);
+      final h = tester.ensureSemantics();
+      await tester.pumpWidget(await app(version: '1.0.7', build: '463'));
+      await tester.pumpAndSettle();
+
+      final line = find.text('Version 1.0.7 (463)');
+      expect(line, findsOneWidget);
+      final text = tester.widget<Text>(line);
+      expect(text.style!.fontSize, 12);
+      expect(text.style!.color, vpLightColors.grey500);
+      expect(text.textAlign, TextAlign.center);
+
+      // At the foot: under the licence note, centred, clear of the inset.
+      final box = tester.getRect(line);
+      expect(box.top, greaterThan(tester.getRect(find.text(licence)).bottom));
+      expect(box.center.dx, moreOrLessEquals(390 / 2, epsilon: 1));
+      expect(box.bottom, lessThanOrEqualTo(844 - 48));
+
+      // Plain text for screen readers: no tap, not a button or link.
+      expect(
+        tester.getSemantics(
+          find.bySemanticsLabel('App version 1.0.7, build 463'),
+        ),
+        isSemantics(
+          label: 'App version 1.0.7, build 463',
+          hasTapAction: false,
+          isButton: false,
+          isLink: false,
+        ),
+      );
+      // AA for small text: grey-500 on the light canvas, 5.2:1.
+      expect(
+        contrastOnPage(tester, line),
+        moreOrLessEquals(5.21, epsilon: 0.01),
+      );
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      h.dispose();
+    });
+
+    testWidgets('dark: grey-400, still AA', (tester) async {
+      usePhone(tester);
+      final h = tester.ensureSemantics();
+      await tester.pumpWidget(
+        await app(version: '1.0.7', build: '463', theme: ThemePreference.dark),
+      );
+      await tester.pumpAndSettle();
+      final line = find.text('Version 1.0.7 (463)');
+      expect(tester.widget<Text>(line).style!.color, vpDarkColors.grey400);
+      // grey-400 on the dark canvas, 6.6:1.
+      expect(
+        contrastOnPage(tester, line),
+        moreOrLessEquals(6.56, epsilon: 0.01),
+      );
+      h.dispose();
+    });
+
+    testWidgets('no build number: the version alone', (tester) async {
+      usePhone(tester);
+      final h = tester.ensureSemantics();
+      await tester.pumpWidget(await app(version: '1.0.8', build: ''));
+      await tester.pumpAndSettle();
+      expect(find.text('Version 1.0.8'), findsOneWidget);
+      expect(find.bySemanticsLabel('App version 1.0.8'), findsOneWidget);
       h.dispose();
     });
   });
@@ -265,7 +380,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.text('This link only signs in the phone that asked for it.'),
+        find.text('This sign-in link has expired or was opened after the app closed. Ask for a new one.'),
         findsOneWidget,
       );
     });
@@ -346,7 +461,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(SignInScreen), findsOneWidget);
         expect(
-          find.text('This link only signs in the phone that asked for it.'),
+          find.text('This sign-in link has expired or was opened after the app closed. Ask for a new one.'),
           findsOneWidget,
         );
       },

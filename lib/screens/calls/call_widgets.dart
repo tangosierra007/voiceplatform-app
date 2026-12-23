@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../calls/directory.dart';
@@ -10,6 +11,7 @@ import '../../calls/numbers.dart';
 import '../../auth/auth.dart';
 import '../../engine/engine_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 
 /// Body copy on the ink call screens.
@@ -46,7 +48,120 @@ TextStyle callEyebrow() => callText(
   colour: VpCallColours.muted,
 ).copyWith(letterSpacing: 0.78);
 
-/// The ink ground for incoming, in call and transfer, in both themes.
+/// A call screen can take the place of another whose buttons sit in the same
+/// spot: Answer on the first of two calls that came together, or Hang up where
+/// To voicemail was. The second half of a double tap must not answer, decline or
+/// end the other call, so with [waits] touches count only once the buttons have
+/// been there a moment. Give it a key for each call.
+class CallTapGuard extends StatefulWidget {
+  const CallTapGuard({super.key, required this.waits, required this.child});
+
+  /// Read once, when the buttons first show.
+  final bool waits;
+  final Widget child;
+
+  @override
+  State<CallTapGuard> createState() => _CallTapGuardState();
+}
+
+class _CallTapGuardState extends State<CallTapGuard> {
+  static const _moment = Duration(milliseconds: 500);
+  Timer? _wait;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.waits) {
+      _wait = Timer(_moment, () => setState(() => _wait = null));
+    }
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      AbsorbPointer(absorbing: _wait != null, child: widget.child);
+}
+
+/// What the call screens say when an in-call button was refused, for a few
+/// seconds; null when there is nothing to say.
+final callNoticeProvider = NotifierProvider<CallNotice, String?>(
+  CallNotice.new,
+);
+
+class CallNotice extends Notifier<String?> {
+  static const shownFor = Duration(seconds: 4);
+  Timer? _clear;
+
+  @override
+  String? build() {
+    ref.onDispose(() => _clear?.cancel());
+    return null;
+  }
+
+  /// Runs an in-call [action]. Refused by the engine: [refused] shows on the
+  /// call screen, and the answer is false. A call that ended meanwhile needs
+  /// no notice: its screen is closing.
+  Future<bool> guard(Future<void> Function() action, String refused) async {
+    try {
+      await action();
+      return true;
+    } on NoSuchCall {
+      return false;
+    } on CallEngineError {
+      if (ref.mounted) say(refused);
+      return false;
+    }
+  }
+
+  void say(String text) {
+    state = text;
+    _clear?.cancel();
+    _clear = Timer(shownFor, () => state = null);
+  }
+}
+
+/// [callNoticeProvider], over the top of a call screen: Hang up and the other
+/// buttons stay in view and don't move, and touches pass through it.
+class _CallNoticeBar extends ConsumerWidget {
+  const _CallNoticeBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = ref.watch(callNoticeProvider);
+    if (text == null) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Semantics(
+          liveRegion: true,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 420),
+            margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: VpPalette.charcoal800,
+              border: Border.all(color: VpCallColours.tagBorder),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: callText(14, weight: FontWeight.w700, height: 20 / 14),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The ink ground for incoming, in call and transfer, in both themes, with
+/// light status bar text over it and any [callNoticeProvider].
 class CallScaffold extends StatelessWidget {
   const CallScaffold({super.key, required this.child});
   final Widget child;
@@ -54,9 +169,18 @@ class CallScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Theme(
     data: AppTheme.callScreen(),
-    child: Scaffold(
-      backgroundColor: VpCallColours.background,
-      body: SafeArea(bottom: false, child: child),
+    child: AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: VpCallColours.background,
+        body: SafeArea(
+          bottom: false,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [child, const _CallNoticeBar()],
+          ),
+        ),
+      ),
     ),
   );
 }
@@ -98,16 +222,19 @@ class CallAvatar extends StatelessWidget {
               size: size * 0.36,
               colour: VpCallColours.text,
             )
-          : Text(
-              initials,
-              textScaler: TextScaler.noScaling,
-              style: TextStyle(
-                fontFamily: VpFonts.headline,
-                fontSize: size * 0.34,
-                height: 1,
-                fontWeight: FontWeight.w800,
-                fontVariations: const [FontVariation('wght', 800)],
-                color: VpCallColours.text,
+          // A screen reader has the name, just under it.
+          : ExcludeSemantics(
+              child: Text(
+                initials,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  fontFamily: VpFonts.headline,
+                  fontSize: size * 0.34,
+                  height: 1,
+                  fontWeight: FontWeight.w800,
+                  fontVariations: const [FontVariation('wght', 800)],
+                  color: VpCallColours.text,
+                ),
               ),
             ),
     );
@@ -162,8 +289,9 @@ class CallControl extends StatelessWidget {
     }
     return Semantics(
       button: true,
+      // Speaker off a single route is on and can't be changed: still said.
       toggled:
-          onPressed != null &&
+          (onPressed != null || (on && label == 'Speaker')) &&
               (label == 'Mute' || label == 'Speaker' || label == 'Hold')
           ? on
           : null,
@@ -214,6 +342,90 @@ class CallControl extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The last state said aloud, so opening the call's screen again (Back to
+/// call, a fold, a sheet closing) doesn't repeat it over the call.
+final _lastSaidProvider = Provider<_LastSaid>((ref) => _LastSaid());
+
+class _LastSaid {
+  String? callId;
+  String? words;
+}
+
+/// Has a screen reader say [words] once as the call's state changes
+/// (Calling, Ringing, Connected, On hold), and find them where [child] is.
+/// Polite, so it waits for what is being read. The timer in [child] stays
+/// outside: it would be read out every second.
+class CallStateSpoken extends ConsumerStatefulWidget {
+  const CallStateSpoken({
+    super.key,
+    required this.callId,
+    required this.words,
+    required this.child,
+  });
+  final String callId;
+  final String words;
+  final Widget child;
+
+  @override
+  ConsumerState<CallStateSpoken> createState() => _CallStateSpokenState();
+}
+
+class _CallStateSpokenState extends ConsumerState<CallStateSpoken> {
+  /// Long enough for the phone to pick the change up. Any longer, and a sheet
+  /// opened and closed over the call would have it said again.
+  static const _liveFor = Duration(seconds: 1);
+  bool _live = false;
+  Timer? _quiet;
+
+  @override
+  void initState() {
+    super.initState();
+    _say();
+  }
+
+  @override
+  void didUpdateWidget(CallStateSpoken old) {
+    super.didUpdateWidget(old);
+    _say();
+  }
+
+  void _say() {
+    final last = ref.read(_lastSaidProvider);
+    if (widget.words.isEmpty ||
+        (last.callId == widget.callId && last.words == widget.words)) {
+      return;
+    }
+    last
+      ..callId = widget.callId
+      ..words = widget.words;
+    _live = true;
+    _quiet?.cancel();
+    _quiet = Timer(_liveFor, () => setState(() => _live = false));
+  }
+
+  @override
+  void dispose() {
+    _quiet?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      if (widget.words.isNotEmpty)
+        Positioned.fill(
+          child: Semantics(
+            container: true,
+            liveRegion: _live,
+            label: widget.words,
+            child: const SizedBox.expand(),
+          ),
+        ),
+      widget.child,
+    ],
+  );
 }
 
 /// ENCRYPTED, HD: mono 700 11 px in a 4 px-radius outline.
@@ -398,27 +610,29 @@ String callTitle(CallSnapshot c, String? name) =>
 String? callSubtitle(CallSnapshot c, String? name) =>
     name == null ? null : formatAuNumber(c.remoteNumber);
 
-/// A call screen's body (incoming, in call): [content] fills the height and
-/// scrolls only when it must (the in-call keypad on a small phone, large
-/// text); [pinned] (hang up, or decline and answer) stays at the bottom,
-/// always clear of Android's navigation bar: 48 dp of three buttons or a
-/// gesture handle, which edge-to-edge apps (Android 15 and later) draw
-/// under. At least [minBottom] below it, as the artboards' home indicator.
+/// A call screen's body (incoming, in call): [children] fill the height,
+/// their [VpFit] gaps closing up on a small phone, and scroll only when they
+/// still don't fit (large text); [pinned] (hang up, or decline and answer)
+/// stays at the bottom, where nothing above can move it, always clear of
+/// Android's navigation bar: 48 dp of three buttons or a gesture handle,
+/// which edge-to-edge apps (Android 15 and later) draw under. At least
+/// [minBottom] below it, as the artboards' home indicator.
 class CallBody extends StatelessWidget {
   const CallBody({
     super.key,
-    required this.content,
+    required this.children,
     required this.pinned,
-    required this.padding,
+    required this.side,
     this.gap = 20,
     this.minBottom = 34,
   });
 
-  final Widget content;
+  /// For a [VpFitColumn].
+  final List<Widget> children;
   final Widget pinned;
 
-  /// Around [content]; its bottom is the space above [pinned].
-  final EdgeInsets padding;
+  /// Left and right of everything.
+  final double side;
 
   /// Below [pinned], above the larger of [minBottom] and the system bar.
   final double gap;
@@ -430,19 +644,10 @@ class CallBody extends StatelessWidget {
     return Column(
       children: [
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: box.maxHeight),
-                child: IntrinsicHeight(
-                  child: Padding(padding: padding, child: content),
-                ),
-              ),
-            ),
-          ),
+          child: VpFitPage(side: side, children: children),
         ),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: padding.left),
+          padding: EdgeInsets.symmetric(horizontal: side),
           child: pinned,
         ),
         SizedBox(height: gap + math.max(minBottom, bar)),

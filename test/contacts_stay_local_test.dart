@@ -93,6 +93,73 @@ void main() {
     expect(source.requests, 1);
   });
 
+  group('back from Settings (B988)', () {
+    Future<void> resume(WidgetTester t) async {
+      for (final s in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(s);
+      }
+      await _settle(t);
+      await _settle(t);
+    }
+
+    Future<FixedPhoneContacts> refused(WidgetTester t) async {
+      usePhone(t);
+      final source = FixedPhoneContacts(
+        _book,
+        granted: false,
+        grantOnRequest: false,
+      );
+      await t.pumpWidget(await appUnderTest(phoneSource: source));
+      await _settle(t);
+      await t.tap(_tab('Contacts'));
+      await _settle(t);
+      await t.tap(find.text('Phone contacts'));
+      await _settle(t);
+      expect(source.requests, 1);
+      expect(find.text('Kim Bell'), findsNothing);
+      expect(
+        find.textContaining("Your phone's contacts aren't shown"),
+        findsOne,
+      );
+      return source;
+    }
+
+    testWidgets('Contacts allowed while away: the list shows on return, '
+        'with no tap and no second ask', (tester) async {
+      final source = await refused(tester);
+      // Allowed in Android Settings, then back to the app.
+      source.granted = true;
+      await resume(tester);
+      expect(
+        find.textContaining("Your phone's contacts aren't shown"),
+        findsNothing,
+      );
+      expect(find.text('Kim Bell'), findsOneWidget);
+      expect(find.text('Dr Rowan Achebe'), findsOneWidget);
+      expect(source.requests, 1);
+    });
+
+    testWidgets('still not allowed: "aren\'t shown" stays, and no ask', (
+      tester,
+    ) async {
+      final source = await refused(tester);
+      await resume(tester);
+      expect(
+        find.textContaining("Your phone's contacts aren't shown"),
+        findsOne,
+      );
+      expect(find.text('Kim Bell'), findsNothing);
+      expect(source.requests, 1);
+    });
+  });
+
   testWidgets('nothing from the address book leaves the device', (
     tester,
   ) async {

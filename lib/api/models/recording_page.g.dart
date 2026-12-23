@@ -8,9 +8,7 @@ part of 'recording_page.dart';
 
 RecordingPage _$RecordingPageFromJson(Map<String, dynamic> json) =>
     RecordingPage(
-      items: (json['items'] as List<dynamic>)
-          .map((e) => Recording.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      items: readEach(json['items'] as List<dynamic>, Recording.fromJson),
       nextBefore: json['nextBefore'] as String?,
     );
 

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/calls/me_state.dart';
+import 'package:voiceplatform_app/engine/engine_provider.dart'
+    show CredentialsMissingNotifier;
 import 'package:voiceplatform_app/engine/phone_extras.dart';
 import 'package:voiceplatform_app/features/recents/media_player.dart';
 import 'package:voiceplatform_app/net/api.dart';
@@ -71,7 +73,7 @@ class FixedPhoneContacts implements PhoneContactsSource {
 
 class PresetStatus extends MyStatusNotifier {
   PresetStatus(this.initial);
-  final StatusStatus initial;
+  final StatusStatus? initial;
   final sent = <StatusInputStatus>[];
   final sentUntil = <DateTime?>[];
 
@@ -84,6 +86,18 @@ class PresetStatus extends MyStatusNotifier {
     sentUntil.add(dndUntil);
     state = StatusStatus.fromJson(s.json!);
   }
+}
+
+/// A scripted sign-in has no access token, so no SIP credentials either. That
+/// isn't what most tests are about: their phone counts as connected.
+class CredentialsNotAsked extends CredentialsMissingNotifier {
+  @override
+  void set(bool missing) {}
+}
+
+class PresetNotConnected extends NotConnectedNotifier {
+  @override
+  bool build() => true;
 }
 
 class PresetOffline extends OfflineNotifier {
@@ -296,6 +310,17 @@ class FakeExtras implements PhoneExtras {
   Future<bool> isLocked() async {
     lockChecks++;
     return locked;
+  }
+
+  /// Times the app asked to go back to the app or lock screen in front
+  /// when the call rang (B989); the engine's answer is [movesToBack].
+  int moveToBackAsks = 0;
+  bool movesToBack = false;
+
+  @override
+  Future<bool> moveToBackAfterCall() async {
+    moveToBackAsks++;
+    return movesToBack;
   }
 }
 
