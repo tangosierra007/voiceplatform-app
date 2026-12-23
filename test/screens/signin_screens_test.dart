@@ -361,6 +361,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SignInScreen), findsOneWidget);
     });
+
+    testWidgets('no admin in the tenant: no Ask my admin; the provider can '
+        'upgrade (FU56)', (tester) async {
+      usePhone(tester);
+      final auth = ScriptedAuth(const LicenceRefused(warehouseRefusalNoAdmin));
+      await tester.pumpWidget(await appUnderTest(authController: auth));
+      await tester.pumpAndSettle();
+      expect(find.byType(BasicScreen), findsOneWidget);
+      expect(find.text('Your desk phone keeps working'), findsOneWidget);
+      expect(
+        find.text(
+          'Your organisation has no admin to ask yet. '
+          'Your provider can upgrade this extension to Advanced.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Ask my admin to upgrade'), findsNothing);
+      expect(find.textContaining("We've asked your admin"), findsNothing);
+      expect(auth.calls, isEmpty);
+
+      await tester.tap(find.text('Use a different email'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SignInScreen), findsOneWidget);
+    });
+
+    testWidgets('tenantHasAdmin true keeps Ask my admin (FU56)', (tester) async {
+      usePhone(tester);
+      final auth = ScriptedAuth(
+        const LicenceRefused(warehouseRefusalWithAdmin),
+      );
+      await tester.pumpWidget(await appUnderTest(authController: auth));
+      await tester.pumpAndSettle();
+      expect(find.text('Ask my admin to upgrade'), findsOneWidget);
+      expect(find.textContaining('no admin to ask'), findsNothing);
+    });
   });
 
   group('links', () {
@@ -392,6 +427,11 @@ void main() {
       (
         'AppBasic',
         () => appUnderTest(auth: const LicenceRefused(warehouseRefusal)),
+      ),
+      (
+        'AppBasic, no admin',
+        () =>
+            appUnderTest(auth: const LicenceRefused(warehouseRefusalNoAdmin)),
       ),
       (
         'AppUpdate',

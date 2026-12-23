@@ -13,6 +13,7 @@ LicenceRefusal _$LicenceRefusalFromJson(Map<String, dynamic> json) =>
       extensionValue: json['extension'] as String?,
       extensionName: json['extensionName'] as String?,
       refusalToken: json['refusalToken'] as String?,
+      tenantHasAdmin: json['tenantHasAdmin'] as bool?,
     );
 
 Map<String, dynamic> _$LicenceRefusalToJson(LicenceRefusal instance) =>
@@ -22,4 +23,5 @@ Map<String, dynamic> _$LicenceRefusalToJson(LicenceRefusal instance) =>
       'extension': ?instance.extensionValue,
       'extensionName': ?instance.extensionName,
       'refusalToken': ?instance.refusalToken,
+      'tenantHasAdmin': ?instance.tenantHasAdmin,
     };
