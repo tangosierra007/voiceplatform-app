@@ -236,6 +236,8 @@ object LinphoneEngine {
         // after placeCall. Left at its default, liblinphone reads that as a loss
         // and pauses a call already answered, for good: *97 on a fresh start.
         config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
+        // A REFER from the far end never makes this device call anyone (default 1: liblinphone dials the Refer-To itself).
+        config.setInt("sip", "auto_accept_refer", 0)
         val c = factory.createCoreWithConfig(config, context)
         coreInstance = lastInstance
         try {
@@ -249,6 +251,7 @@ object LinphoneEngine {
         }
         core = c
         log("core started ${c.version}")
+        log("auto_accept_refer ${c.config.getInt("sip", "auto_accept_refer", 1)}")
         emitAudio()
     }
 
@@ -1376,6 +1379,8 @@ object LinphoneEngine {
             judge = { s -> endIfInsecure(t, s) },
         )
         if (endingNow) return
+        // A far end's REFER (auto_accept_refer 0: nothing dialled) is an event, not a state: the call stays as it was.
+        if (state == Call.State.Referred && !t.transferring) return
         var mapped = Mapping.callState(state) ?: return
         if (mapped == CallStateMsg.CONNECTED && t.connectedAt == null) t.connectedAt = System.currentTimeMillis()
         if (t.transferring && mapped != CallStateMsg.ENDED) mapped = CallStateMsg.TRANSFERRING
