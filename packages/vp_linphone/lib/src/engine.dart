@@ -314,6 +314,11 @@ final class VpLinphoneEngine implements CallEngine {
   /// dialog such as a permission prompt would open behind it (FU69).
   Future<bool> isKeyguardLocked() => _guard(_host.isKeyguardLocked);
 
+  /// The last call ended with its screen showing: back to the app or lock
+  /// screen that was in front when it rang, if it was opened from its
+  /// notification (B989). True if the app went to the back.
+  Future<bool> moveToBackAfterCall() => _guard(_host.moveToBackAfterCall);
+
   Future<VpBatteryStatus> batteryStatus() async {
     final b = await _guard(_host.batteryStatus);
     return VpBatteryStatus(

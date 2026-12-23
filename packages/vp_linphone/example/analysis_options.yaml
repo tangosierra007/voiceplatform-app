@@ -1,1 +1,11 @@
 include: ../analysis_options.yaml
+
+analyzer:
+  errors:
+    # TODO(3021, by 31 Mar 2027): Flutter 3.50 deprecates the in-framework
+    # Material library (package:flutter/material.dart, "deprecated after
+    # v3.47.0-0.0.pre"). The import still works on 3.50.x; upstream has no
+    # removal date. Remove this line in the material_ui migration PR, before
+    # any Flutter upgrade past 3.50.x. CI re-runs analyze without it and fails
+    # on any other deprecation (android.yml, "Only the Material library ...").
+    deprecated_member_use: ignore

@@ -66,6 +66,62 @@ final appResumesProvider = Provider<Stream<void>>((ref) {
   return resumes.stream;
 });
 
+/// A registration the edge refused for its credentials: 401 or 407 (bad
+/// credentials) or 403 on REGISTER. The native side then stops sending that
+/// password (task 3445): the edge bans an address after 5 failures in 10
+/// minutes, and an office's phones share one.
+bool isRegistrationRefusal(RegistrationEvent e) =>
+    e.state == RegistrationState.failed &&
+    (e.failure == RegistrationFailure.badCredentials ||
+        e.failure == RegistrationFailure.forbidden);
+
+/// After a refusal only new credentials register again: a `POST
+/// /devices/me/sip-credentials`, through [engineSessionProvider]'s `up()`.
+/// A sign-in always gets one. A return to the foreground or the status
+/// chip's retry gets one only while fewer than [limit] refusals fall in the
+/// last [window] (iOS's rule: 2 failed sign-ins in 10 minutes), so retries
+/// can't reach the edge's 5.
+class RegistrationRetries {
+  RegistrationRetries(this._now);
+  final DateTime Function() _now;
+
+  static const limit = 2;
+  static const window = Duration(minutes: 10);
+
+  final _refusals = <DateTime>[];
+  final _requests = StreamController<void>.broadcast();
+
+  /// The status chip's retries that [request] let through.
+  Stream<void> get requests => _requests.stream;
+
+  /// A register() of the app's was refused.
+  void refused() => _refusals.add(_now());
+
+  /// A new sign-in counts from nothing.
+  void reset() => _refusals.clear();
+
+  bool get mayRetry {
+    final since = _now().subtract(window);
+    _refusals.removeWhere((t) => !t.isAfter(since));
+    return _refusals.length < limit;
+  }
+
+  /// The status chip's retry: false, and nothing asked, while it must wait.
+  bool request() {
+    if (!mayRetry) return false;
+    _requests.add(null);
+    return true;
+  }
+
+  void dispose() => _requests.close();
+}
+
+final registrationRetriesProvider = Provider<RegistrationRetries>((ref) {
+  final r = RegistrationRetries(ref.watch(clockProvider));
+  ref.onDispose(r.dispose);
+  return r;
+});
+
 /// Starts and registers the engine while someone is signed in. Signed out,
 /// it unregisters and stops.
 ///
@@ -118,6 +174,17 @@ final engineSessionProvider = Provider<void>((ref) {
 
   /// The last [up] reached `register()`.
   var registered = false;
+
+  /// The edge refused the last registration's credentials
+  /// ([isRegistrationRefusal]): until one goes through, a resume or the
+  /// status chip registers again with new ones, within [RegistrationRetries].
+  var refused = false;
+
+  /// The refusal of the app's last register() is counted already (the
+  /// native side reports it again, for one when the network comes back).
+  var counted = true;
+
+  final retries = ref.read(registrationRetriesProvider);
 
   /// The engine is registering with the kept account (not a fresh POST), and
   /// when its password was issued (either way), for the 7-day check.
@@ -271,6 +338,7 @@ final engineSessionProvider = Provider<void>((ref) {
       // Signed out meanwhile: no register; [down] is unregistering, which
       // clears the account the native side keeps.
       if (gone()) return;
+      counted = false;
       inLocalStep = true;
       try {
         await engine.register(
@@ -337,6 +405,8 @@ final engineSessionProvider = Provider<void>((ref) {
   Future<void> downOnce() async {
     session++;
     registered = false;
+    refused = false;
+    retries.reset();
     onKept = false;
     forceFresh = false;
     refusalPending = false;
@@ -422,11 +492,30 @@ final engineSessionProvider = Provider<void>((ref) {
   });
   ref.onDispose(cleared.cancel);
 
+  final refusals = engine.registration.listen((e) {
+    if (isRegistrationRefusal(e)) {
+      refused = true;
+      if (!counted) {
+        counted = true;
+        retries.refused();
+      }
+    } else if (e.state == RegistrationState.ok ||
+        e.state == RegistrationState.cleared) {
+      refused = false;
+    }
+  });
+  ref.onDispose(refusals.cancel);
+
   // Back in the foreground after a start or registration that didn't go
-  // through: try again. Registered, a new password only once the one in use
+  // through: try again. After a refusal, with new credentials and within
+  // [RegistrationRetries]. Registered, a new password only once the one in use
   // is 7 days old, and never with a call up (the POST drops the binding).
   final resumes = ref.read(appResumesProvider).listen((_) {
-    if (registered) {
+    if (refused) {
+      if (!retries.mayRetry) return;
+      forceFresh = true;
+      registered = false;
+    } else if (registered) {
       final issued = inUseIssuedAt;
       if (issued == null || engine.activeCalls.isNotEmpty) return;
       if (!keptAccountTooOld(issued, now()) || !signedIn()) return;
@@ -436,6 +525,15 @@ final engineSessionProvider = Provider<void>((ref) {
     if (signedIn()) unawaited(up());
   });
   ref.onDispose(resumes.cancel);
+
+  // The status chip's retry after a refusal ([RegistrationRetries.request]
+  // has checked the count).
+  final asked = retries.requests.listen((_) {
+    if (!refused) return;
+    final s = ref.read(authProvider);
+    if (s is SignedIn && ref.read(accessTokenProvider) != null) unawaited(up());
+  });
+  ref.onDispose(asked.cancel);
   apply(ref.read(authProvider), ref.read(accessTokenProvider));
 });
 
