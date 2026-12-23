@@ -95,6 +95,17 @@ object LinphoneEngine {
     private val calls = LinkedHashMap<String, Tracked>()
     private val idByPointer = HashMap<Long, String>()
 
+    /** Keypad tones, one key at a time so none is lost ([EngineTones]). */
+    private val tones = EngineTones(
+        scheduler = { delay, task ->
+            val r = Runnable { task() }
+            main.postDelayed(r, delay)
+            Cancellable { main.removeCallbacks(r) }
+        },
+        clock = { System.nanoTime() / 1_000_000 },
+        log = { log(it) },
+    )
+
     fun addListener(l: Listener) = listeners.add(l)
     fun removeListener(l: Listener) = listeners.remove(l)
 
@@ -794,7 +805,24 @@ object LinphoneEngine {
         val t = tracked(callId)
         if (t.state != CallStateMsg.CONNECTED) throw VpFlutterError("invalid_state", "Call is not connected")
         if (!Rules.isValidDtmf(digits)) throw VpFlutterError("invalid_state", "Not DTMF digits")
-        if (t.call.sendDtmfs(digits.uppercase()) != 0) throw VpFlutterError("invalid_state", "DTMF failed")
+        // Queued, never liblinphone's timed sequence: that one refuses a key
+        // within 200 ms and drops tones that come close together.
+        tones.add(callId, digits.uppercase(), toneLine(t))
+    }
+
+    /** The call as the tone queue sees it; a call no longer tracked is gone. */
+    private fun toneLine(t: Tracked) = object : EngineTones.Line {
+        override fun state(): EngineTones.LineState =
+            if (calls[t.id] !== t || t.state == CallStateMsg.ENDED) {
+                EngineTones.LineState.DROP
+            } else {
+                EngineTones.lineState(t.call.state, t.transferring)
+            }
+
+        override fun packetsSent(): Long? =
+            runCatching { t.call.audioStats }.getOrNull()?.let { it.rtpPacketSent.toLong() }
+
+        override fun send(digit: Char): Int = t.call.sendDtmf(digit)
     }
 
     fun transferBlind(callId: String, targetNumber: String) {
@@ -1342,6 +1370,8 @@ object LinphoneEngine {
     private fun onCallState(call: Call, state: Call.State) {
         val t = track(call)
         log("call ${t.id} $state")
+        // On hold, in a transfer or ended: keys still waiting are dropped now.
+        tones.onCallChanged(t.id)
         if (state == Call.State.Released) {
             calls.remove(t.id)
             idByPointer.remove(call.nativePointer)
