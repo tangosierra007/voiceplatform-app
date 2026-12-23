@@ -308,6 +308,9 @@ final engineSessionProvider = Provider<void>((ref) {
         if (!keptAccountTooOld(issued, now())) {
           var used = false;
           onKept = true;
+          // Its refusal counts in [RegistrationRetries] like a fresh one's:
+          // the edge counts both.
+          counted = false;
           inLocalStep = true;
           try {
             used = await kept.register(push: pushParams);
@@ -495,6 +498,9 @@ final engineSessionProvider = Provider<void>((ref) {
   final refusals = engine.registration.listen((e) {
     if (isRegistrationRefusal(e)) {
       refused = true;
+      // The kept account is the refused one either way (register() keeps a
+      // fresh password before it registers): the next run asks the API.
+      forceFresh = true;
       if (!counted) {
         counted = true;
         retries.refused();

@@ -41,10 +41,17 @@ class _KeepingEngine extends FakeCallEngine {
   int keptRegisters = 0;
   var _viaKept = false;
 
+  /// The next this many registers, kept or fresh, are refused (403).
+  int refuseNext = 0;
+
   bool get hasKept => _kept != null;
 
   @override
   Future<void> register(SipAccount account) {
+    if (refuseNext > 0) {
+      refuseNext--;
+      failNextRegistration(RegistrationFailure.forbidden, sipCode: 403);
+    }
     if (!_viaKept) {
       _kept = account;
       keptAt = DateTime.now();
@@ -301,6 +308,69 @@ void main() {
     expect(await kept.issuedAt(), isNull);
     await settle();
     expect(c.read(authProvider), isA<NotSignedIn>());
+  });
+
+  // #112 (task 3445) with the kept account (3500): after a refusal only new
+  // credentials register again, and each refused register() of the app's,
+  // kept or fresh, counts in RegistrationRetries.
+  group("with #112's refusal rule", () {
+    test('a resume after a refused fresh password asks for a new one, '
+        'never the kept (refused) one', () async {
+      final first = await signIn();
+      engine.forget();
+      engine.failNextRegistration(RegistrationFailure.forbidden, sipCode: 403);
+      final c = await restart(first);
+      expect(server.sipCredentialPosts, 2);
+      expect(engine.registrationState, RegistrationState.failed);
+
+      resumes.add(null);
+      await settle();
+      expect(
+        engine.keptRegisters,
+        0,
+        reason: 'the kept account is the refused password',
+      );
+      expect(server.sipCredentialPosts, 3);
+      expect(engine.registrationState, RegistrationState.ok);
+      expect(c.read(authProvider), isA<SignedIn>());
+    });
+
+    test('the status chip after a refused fresh password asks for a new '
+        'one', () async {
+      final first = await signIn();
+      engine.forget();
+      engine.failNextRegistration(RegistrationFailure.forbidden, sipCode: 403);
+      final c = await restart(first);
+      expect(server.sipCredentialPosts, 2);
+
+      expect(c.read(registrationRetriesProvider).request(), isTrue);
+      await settle();
+      expect(engine.keptRegisters, 0);
+      expect(server.sipCredentialPosts, 3);
+      expect(engine.registrationState, RegistrationState.ok);
+    });
+
+    test('the kept password refused, then the new one: both count, so a '
+        'resume waits', () async {
+      final first = await signIn();
+      engine.refuseNext = 2;
+      await restart(first);
+      expect(engine.keptRegisters, 1);
+      expect(
+        server.sipCredentialPosts,
+        2,
+        reason: 'the kept one refused: a new password, once',
+      );
+      expect(engine.registrationState, RegistrationState.failed);
+
+      resumes.add(null);
+      await settle();
+      expect(
+        server.sipCredentialPosts,
+        2,
+        reason: '2 refusals in 10 minutes (RegistrationRetries.limit)',
+      );
+    });
   });
 
   group('keptAccountTooOld', () {
