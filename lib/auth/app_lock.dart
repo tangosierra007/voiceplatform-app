@@ -183,27 +183,23 @@ class _AppLockState extends ConsumerState<AppLock> with WidgetsBindingObserver {
       ref.read(authProvider) is SignedIn &&
       !isUncoveredCallRoute(widget.location());
 
-  Future<void> _backToCall() async {
-    final engine = ref.read(callEngineProvider);
-    final router = ref.read(routerProvider);
-    // Transfer put its caller on hold. Leaving it this way takes them off
-    // again, as its Cancel does.
+  void _backToCall() {
+    final calls = ref.read(callEngineProvider).activeCalls;
+    // From Transfer, back to its own call: that takes the caller off hold
+    // (routes.dart, `_OffHoldOnLeaving`).
     final transferring = transferringCall(widget.location());
-    final call = engine.activeCalls
-        .where((c) => c.id == transferring)
-        .firstOrNull;
-    if (call == null) {
-      final live = liveCallRoute(engine.activeCalls);
-      if (live != null) router.go(live);
+    final router = ref.read(routerProvider);
+    if (calls.any((c) => c.id == transferring)) {
+      // As Back twice would: a sheet open over Transfer first, then Transfer.
+      // Going to the call with the sheet still there counts as no Back.
+      router.routerDelegate.navigatorKey.currentState?.popUntil(
+        (r) => r.settings is Page,
+      );
+      router.pop();
       return;
     }
-    router.go(Routes.inCall(call.id));
-    if (call.state != CallState.heldByMe) return;
-    try {
-      await engine.resume(call.id);
-    } on CallEngineError {
-      // Still on hold: the call screen says so, and Hold there tries again.
-    }
+    final call = liveCallRoute(calls);
+    if (call != null) router.go(call);
   }
 
   /// With no passcode or biometrics left on the phone there is nothing to ask

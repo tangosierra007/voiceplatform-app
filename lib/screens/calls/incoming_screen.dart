@@ -17,8 +17,15 @@ import 'microphone_sheet.dart';
 /// Answer. Ink in both themes. A phone contact's name shows on the device
 /// only (APP12).
 class IncomingScreen extends ConsumerWidget {
-  const IncomingScreen({super.key, required this.callId});
+  const IncomingScreen({
+    super.key,
+    required this.callId,
+    this.afterAnother = false,
+  });
   final String callId;
+
+  /// It takes the place of a call that has just ended ([CallTapGuard]).
+  final bool afterAnother;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -60,44 +67,50 @@ class IncomingScreen extends ConsumerWidget {
       child: CallBody(
         padding: const EdgeInsets.fromLTRB(28, 40, 28, 24),
         gap: 40,
-        pinned: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            // Each control may narrow (its label shrinks) on a small phone
-            // at large text, rather than run off the side.
-            children: [
-              Flexible(
-                child: CallControl(
-                  label: 'Decline',
-                  icon: VpIcon.phone,
-                  rotate: true,
-                  iconSize: 30,
-                  background: VpCallColours.hangUp,
-                  iconColour: VpCallColours.onControl,
-                  onPressed: () => engine.decline(callId),
+        pinned: CallTapGuard(
+          key: ValueKey(callId),
+          waits:
+              afterAnother ||
+              ref.read(callEngineProvider).activeCalls.length > 1,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              // Each control may narrow (its label shrinks) on a small phone
+              // at large text, rather than run off the side.
+              children: [
+                Flexible(
+                  child: CallControl(
+                    label: 'Decline',
+                    icon: VpIcon.phone,
+                    rotate: true,
+                    iconSize: 30,
+                    background: VpCallColours.hangUp,
+                    iconColour: VpCallColours.onControl,
+                    onPressed: () => engine.decline(callId),
+                  ),
                 ),
-              ),
-              Flexible(
-                child: CallControl(
-                  label: 'To voicemail',
-                  icon: VpIcon.voicemail,
-                  iconSize: 28,
-                  onPressed: () => engine.toVoicemail(callId),
+                Flexible(
+                  child: CallControl(
+                    label: 'To voicemail',
+                    icon: VpIcon.voicemail,
+                    iconSize: 28,
+                    onPressed: () => engine.toVoicemail(callId),
+                  ),
                 ),
-              ),
-              Flexible(
-                child: CallControl(
-                  label: 'Answer',
-                  icon: VpIcon.phone,
-                  iconSize: 30,
-                  background: VpCallColours.answer,
-                  iconColour: VpCallColours.onControl,
-                  onPressed: () => _answer(context, ref),
+                Flexible(
+                  child: CallControl(
+                    label: 'Answer',
+                    icon: VpIcon.phone,
+                    iconSize: 30,
+                    background: VpCallColours.answer,
+                    iconColour: VpCallColours.onControl,
+                    onPressed: () => _answer(context, ref),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         content: Column(

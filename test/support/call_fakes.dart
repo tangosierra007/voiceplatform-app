@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/calls/me_state.dart';
+import 'package:voiceplatform_app/engine/engine_provider.dart'
+    show CredentialsMissingNotifier;
 import 'package:voiceplatform_app/engine/phone_extras.dart';
 import 'package:voiceplatform_app/features/recents/media_player.dart';
 import 'package:voiceplatform_app/net/api.dart';
@@ -84,6 +86,18 @@ class PresetStatus extends MyStatusNotifier {
     sentUntil.add(dndUntil);
     state = StatusStatus.fromJson(s.json!);
   }
+}
+
+/// A scripted sign-in has no access token, so no SIP credentials either. That
+/// isn't what most tests are about: their phone counts as connected.
+class CredentialsNotAsked extends CredentialsMissingNotifier {
+  @override
+  void set(bool missing) {}
+}
+
+class PresetNotConnected extends NotConnectedNotifier {
+  @override
+  bool build() => true;
 }
 
 class PresetOffline extends OfflineNotifier {

@@ -102,7 +102,14 @@ final dndUntilProvider = NotifierProvider<DndUntilNotifier, DateTime?>(
 
 class DndUntilNotifier extends Notifier<DateTime?> {
   @override
-  DateTime? build() => ref.watch(meProvider).value?.status.dndUntil;
+  DateTime? build() {
+    // Answers only, as `myStatusProvider`: not the old end while `/me` loads.
+    ref.listen(meProvider, (_, me) {
+      if (!me.isLoading && !me.hasError) state = me.value?.status.dndUntil;
+    });
+    return ref.read(meProvider).value?.status.dndUntil;
+  }
+
   void set(DateTime? until) => state = until;
 }
 

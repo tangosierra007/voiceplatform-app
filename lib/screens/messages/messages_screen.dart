@@ -312,11 +312,20 @@ class _NewMessageButton extends StatelessWidget {
 
 /// FoldMessages: the conversations (360 dp) and the one picked beside them.
 /// Until the person picks one, the first is shown, and stays unread.
-class _WideMessages extends ConsumerWidget {
+class _WideMessages extends ConsumerStatefulWidget {
   const _WideMessages();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_WideMessages> createState() => _WideMessagesState();
+}
+
+class _WideMessagesState extends ConsumerState<_WideMessages> {
+  /// The conversation shown unasked, and the line it was picked from. A new
+  /// text moving another to the top doesn't take its place.
+  (String?, String)? _unasked;
+
+  @override
+  Widget build(BuildContext context) {
     final lines = ref.watch(smsLinesProvider).value ?? const <SmsLine>[];
     final line = ref.watch(messagesLineProvider);
     final page = ref.watch(threadsProvider(line));
@@ -324,7 +333,15 @@ class _WideMessages extends ConsumerWidget {
     final now = ref.watch(clockProvider)();
     final picked = ref.watch(pickedThreadProvider);
     final items = page.value?.items;
-    final shown = picked ?? items?.firstOrNull?.id;
+    final kept = _unasked;
+    final first =
+        kept != null &&
+            kept.$1 == line &&
+            (items == null || items.any((t) => t.id == kept.$2))
+        ? kept.$2
+        : items?.firstOrNull?.id;
+    if (first != null) _unasked = (line, first);
+    final shown = picked ?? first;
     String title(Thread t) => threadTitle(t, matcher);
     return SafeArea(
       bottom: false,

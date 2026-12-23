@@ -39,9 +39,7 @@ class _MessagesClient implements MessagesClient {
     final _result = await _dio.fetch<List<dynamic>>(_options);
     late List<SmsLine> _value;
     try {
-      _value = _result.data!
-          .map((dynamic i) => SmsLine.fromJson(i as Map<String, dynamic>))
-          .toList();
+      _value = readEach(_result.data!, SmsLine.fromJson);
     } on Object catch (e, s) {
       errorLogger?.logError(e, s, _options, response: _result);
       rethrow;
