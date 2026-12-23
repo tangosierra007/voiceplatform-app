@@ -56,6 +56,7 @@ Notes:
 - **Device key:** at sign-in the app makes a key pair in the Android Keystore and sends only the public half. The platform keeps it with the device, so only that phone can renew its sign-in. It identifies the app install, so it's under Device or other IDs.
 - **IP address:** the platform keeps it with sign-in requests (deleted a day after they expire), with call records, in the audit log of account actions (sign-in requests and sign-ins, push token updates, the rings switch), and in the phone's SIP registration while it lasts.
 - **Contacts:** Play's Contacts type includes call history. The address book never leaves the phone, but every number the user calls or texts reaches the platform and is kept in call history (number, time, duration) and message threads. This was TJ's choice, made on 22 Dec.
+- **Voicemail PIN:** when the user changes it in Me, the app sends the new PIN once (`POST /voicemail/pin`). The platform keeps only a hash and never logs it. It's a credential for the workplace's voicemail box, so no data type is added for it.
 - **Analytics (Crash logs and Diagnostics):** added while filling in the form, because Google's definition of Analytics includes diagnosing crashes. Here it means finding and fixing faults only. The app has no analytics library, no ads and no tracking.
 
 ## Security practices section
