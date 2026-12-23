@@ -396,6 +396,20 @@ void main() {
       expect(posts(), 1);
     });
 
+    testWidgets('and once the minimum is taken back, with the app open, it '
+        'does', (t) async {
+      var down = true;
+      await start(t, answer: () => down ? (503, {}) : credentials());
+      final update = c.read(updateRequiredProvider.notifier)
+        ..set(configWithMinimum('9.0.0'));
+      await pass(t, const Duration(minutes: 1));
+      down = false;
+      update.set(null);
+      await pass(t, const Duration(seconds: 15));
+      expect(engine.registrationState, RegistrationState.ok);
+      expect(c.read(notConnectedProvider), isFalse);
+    });
+
     testWidgets('the kept account refused: new credentials at once, and it is '
         'the first of the two refusals in 10 minutes', (t) async {
       await start(t, kept: true);

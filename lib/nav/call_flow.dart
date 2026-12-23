@@ -55,6 +55,10 @@ class _CallFlowState extends ConsumerState<CallFlow> {
   }
 
   void _onUiRequest(VpUiRequest r) {
+    // Over before the app had started: its screen would stay for good, empty and
+    // with nothing to tap. A call the engine still has is known here by now.
+    final calls = ref.read(callEngineProvider).activeCalls;
+    if (!calls.any((c) => c.id == r.callId)) return;
     final router = ref.read(routerProvider);
     final here = router.routerDelegate.currentConfiguration.uri.path;
     _returnTo ??= isCallRoute(here) ? null : here;
@@ -66,8 +70,9 @@ class _CallFlowState extends ConsumerState<CallFlow> {
   }
 
   /// The call screen of [callId], unless another call still rings: two that
-  /// came together, one of them just answered. The one ringing comes first, as
-  /// a second call does, or nothing on the screen would answer it.
+  /// came together, one of them just answered, or one that came as the user
+  /// called somebody. The one ringing comes first, as a second call does, or
+  /// nothing on the screen would answer it.
   String _callOrRinging(String callId) {
     final other = ref
         .read(callEngineProvider)
@@ -161,7 +166,7 @@ class _CallFlowState extends ConsumerState<CallFlow> {
       case CallState.incoming:
         if (prev == null) router.go(Routes.incoming(c.id));
       case CallState.dialling:
-        if (!showing) router.go(Routes.inCall(c.id));
+        if (!showing) router.go(_callOrRinging(c.id));
       case CallState.connected:
         // BLUETOOTH_CONNECT once the call is up, never before answering
         // (WS6): the system dialog must not stand between the user and the
@@ -169,9 +174,12 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         // answering after a trip to Settings for the microphone. Not over
         // the lock screen (FU69; see _askBluetooth).
         unawaited(_askBluetooth(c.id));
-        // Only on the change to connected: a merge or a mute must not move.
+        // Only on the change to connected: a merge, a mute, the far end's own
+        // hold or a transfer that comes back must not move.
         if (prev != CallState.connected &&
             prev != CallState.heldByMe &&
+            prev != CallState.heldByRemote &&
+            prev != CallState.transferring &&
             !here.startsWith(Routes.inCall(c.id))) {
           router.go(_callOrRinging(c.id));
         }
@@ -187,9 +195,13 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         ]);
         if (next != null) {
           router.go(next, extra: afterAnotherCall);
-        } else if (isCallRoute(here)) {
-          router.go(_returnTo ?? Routes.keypad);
+        } else {
+          // Forgotten on a tab too: the next call may find the user, or the next
+          // person, somewhere else.
+          final to = _returnTo ?? Routes.keypad;
           _returnTo = null;
+          if (!isCallRoute(here)) return;
+          router.go(to);
           // B989: a call opened from its notification over another app or
           // the lock screen hands the phone back there, as the phone's own
           // dialler does; the tabs stay where they were for next time. The

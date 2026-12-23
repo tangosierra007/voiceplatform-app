@@ -1,3 +1,5 @@
+import 'dart:async' show Timer;
+
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -138,10 +140,42 @@ Future<String?> startCall(
   WidgetRef ref,
   String number, {
   CallerId? callerId,
-}) => startCallWith(context, ref.read, number, callerId: callerId);
+}) => startCallWith(
+  context,
+  // Not ref.read: the engine may answer after the call screen has taken the
+  // place of this widget.
+  ProviderScope.containerOf(context, listen: false).read,
+  number,
+  callerId: callerId,
+);
 
 /// Reads providers.
 typedef ProviderRead = T Function<T>(ProviderListenable<T> provider);
+
+/// The call being placed, from the tap until the engine has it or refuses it. A
+/// second tap meanwhile is a double tap: it neither makes another call nor says
+/// that one failed.
+class _Placing {
+  /// Only for so long: an engine that never answers must not leave every later
+  /// tap on Call without a word.
+  static const tapsIgnoredFor = Duration(seconds: 3);
+
+  Timer? _ignoring;
+  bool get ignoresTaps => _ignoring?.isActive ?? false;
+
+  /// The user goes to the phone's own dialler: a call that isn't out yet stays in.
+  bool dropped = false;
+
+  void begin() => _ignoring = Timer(tapsIgnoredFor, () {});
+  void over() => _ignoring?.cancel();
+}
+
+/// The last one, in a list of one.
+final _placingProvider = Provider<List<_Placing>>((ref) {
+  final last = [_Placing()];
+  ref.onDispose(() => last.single.over());
+  return last;
+});
 
 /// [startCall] for code that holds a container rather than a WidgetRef.
 Future<String?> startCallWith(
@@ -151,7 +185,15 @@ Future<String?> startCallWith(
   CallerId? callerId,
 }) async {
   if (isEmergencyNumber(number)) {
-    await showEmergencySheet(context, number);
+    final sheet = showEmergencySheet(context, number);
+    // The screen of a call that goes out now, or the microphone's sheet for it,
+    // would take this one's place.
+    try {
+      read(_placingProvider).single
+        ..dropped = true
+        ..over();
+    } catch (_) {}
+    await sheet;
     return null;
   }
   // APP7: only the call that was up when the update became required goes on.
@@ -164,9 +206,22 @@ Future<String?> startCallWith(
   // Kept from here: the call can be refused once its call screen is up, and
   // the screen the call was made from has gone by then.
   final messenger = ScaffoldMessenger.maybeOf(context);
+  // Over before any sheet: the call can be made again from there.
+  final last = read(_placingProvider);
+  if (last.single.ignoresTaps) return null;
+  final placing = last.first = _Placing()..begin();
+
   final mic = read(micPermissionProvider);
-  if (!await mic.isGranted() && !await mic.request()) {
-    if (context.mounted) {
+  final bool allowed;
+  try {
+    allowed = await mic.isGranted() || await mic.request();
+  } catch (_) {
+    placing.over();
+    rethrow;
+  }
+  if (!allowed) {
+    placing.over();
+    if (context.mounted && !placing.dropped) {
       await showMicrophoneSheet(context, number: number, callerId: callerId);
     }
     return null;
@@ -193,19 +248,25 @@ Future<String?> startCallWith(
         held.add(c.id);
       }
     }
+    if (placing.dropped) {
+      await resumeHeld();
+      return null;
+    }
     final callId = await engine.call(
       number,
       callerId: id == null || id.isDefault ? null : id.value,
     );
+    placing.over();
     read(callBookProvider.notifier).usedCallerId(callId, id);
     return callId;
   } on CallEngineError catch (e) {
+    placing.over();
     await resumeHeld();
     switch (e) {
       case EmergencyNumberUseDialler():
         if (context.mounted) await showEmergencySheet(context, number);
       case MicrophoneDenied():
-        if (!context.mounted) return null;
+        if (!context.mounted || placing.dropped) return null;
         await showMicrophoneSheet(context, number: number, callerId: callerId);
       default:
         final text = e is NotRegistered
@@ -223,6 +284,7 @@ Future<String?> startCallWith(
         }
     }
   } catch (_) {
+    placing.over();
     await resumeHeld();
     rethrow;
   }

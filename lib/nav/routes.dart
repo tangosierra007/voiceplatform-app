@@ -284,9 +284,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/incoming/:callId',
-        builder: (context, state) => IncomingScreen(
-          callId: state.pathParameters['callId']!,
-          afterAnother: state.extra == afterAnotherCall,
+        // A page for each call, so that the microphone's sheet over one doesn't
+        // stay for the next and cover its Answer. No animation, as go_router's
+        // own when it is left to choose.
+        pageBuilder: (context, state) => NoTransitionPage(
+          key: ValueKey(state.matchedLocation),
+          name: state.name ?? state.path,
+          restorationId: state.pageKey.value,
+          child: IncomingScreen(
+            callId: state.pathParameters['callId']!,
+            afterAnother: state.extra == afterAnotherCall,
+          ),
         ),
       ),
       GoRoute(
@@ -329,6 +337,13 @@ class _Starting extends StatelessWidget {
 /// the screen.
 const afterAnotherCall = 'after-another-call';
 
+/// A tap that leads to a call's screen. Not once the call has ended, which may
+/// be in the same moment: that screen would be empty, with nothing to close it.
+void backToCall(BuildContext context, WidgetRef ref, String callId) {
+  final calls = ref.read(callEngineProvider).activeCalls;
+  if (calls.any((c) => c.id == callId)) context.go(Routes.inCall(callId));
+}
+
 /// True for the full-screen call routes.
 bool isCallRoute(String location) =>
     location.startsWith('/incoming/') || location.startsWith('/in-call/');
@@ -359,13 +374,15 @@ String? transferringCall(String location) {
 }
 
 /// Where a live call wants the app: the incoming screen of the first call
-/// ringing, else the call screen of the first call up; null with no call.
+/// ringing, else the call screen of the first call up, one that is on hold here
+/// only when there is no other; null with no call.
 String? liveCallRoute(List<CallSnapshot> calls) {
   for (final c in calls) {
     if (c.state == CallState.incoming) return Routes.incoming(c.id);
   }
-  for (final c in calls) {
-    if (c.state != CallState.ended) return Routes.inCall(c.id);
-  }
-  return null;
+  final up = calls.where((c) => c.state != CallState.ended);
+  final call =
+      up.where((c) => c.state != CallState.heldByMe).firstOrNull ??
+      up.firstOrNull;
+  return call == null ? null : Routes.inCall(call.id);
 }

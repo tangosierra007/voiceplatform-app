@@ -939,7 +939,17 @@ class AuthController extends Notifier<AuthState> {
     return _leave(notice: notice, deviceId: s is SignedIn ? s.deviceId : null);
   }
 
-  Future<void> _leave({String? notice, String? deviceId}) async {
+  /// One at a time: a second sign-out on top of it (the user's, as the platform
+  /// signs the phone out) is over with the first. By itself it could end later,
+  /// and throw out whoever has signed in since.
+  Future<void>? _left;
+  Future<void> _leave({String? notice, String? deviceId}) =>
+      _left ??= _leaveOnce(
+        notice: notice,
+        deviceId: deviceId,
+      ).whenComplete(() => _left = null);
+
+  Future<void> _leaveOnce({String? notice, String? deviceId}) async {
     _moveOn();
     _leaving = true;
     try {

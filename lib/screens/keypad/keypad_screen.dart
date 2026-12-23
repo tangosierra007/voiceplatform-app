@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../calls/call_actions.dart';
 import '../../calls/directory.dart';
@@ -1413,11 +1412,11 @@ class _BackToCall extends ConsumerWidget {
       button: true,
       label: '$text. Back to the call',
       excludeSemantics: true,
-      onTap: () => context.go(Routes.inCall(call.id)),
+      onTap: () => backToCall(context, ref, call.id),
       child: Material(
         color: c.brandTint,
         child: InkWell(
-          onTap: () => context.go(Routes.inCall(call.id)),
+          onTap: () => backToCall(context, ref, call.id),
           child: Container(
             // 48 px to touch on both phones; larger text makes it higher.
             constraints: const BoxConstraints(minHeight: 48),
@@ -1466,7 +1465,7 @@ class _BackToCallChip extends ConsumerWidget {
       background: c.brandTint,
       foreground: c.brandText,
       border: Colors.transparent,
-      onTap: () => context.go(Routes.inCall(call.id)),
+      onTap: () => backToCall(context, ref, call.id),
     );
   }
 }
