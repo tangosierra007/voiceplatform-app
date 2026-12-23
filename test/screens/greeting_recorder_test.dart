@@ -9,6 +9,8 @@ import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/screens/recents/greeting_screen.dart';
 import 'package:voiceplatform_app/theme/app_theme.dart';
 
+import '../support/phone.dart';
+
 /// Like the device recorder: it can't start once disposed, and start takes
 /// a moment (the temporary directory lookup).
 class _FakeRecorder implements GreetingRecorder {
@@ -38,6 +40,8 @@ class _FakeRecorder implements GreetingRecorder {
 }
 
 void main() {
+  setUpAll(loadAppFonts);
+
   testWidgets('the greeting sheet starts recording and keeps its recorder', (
     tester,
   ) async {
@@ -76,5 +80,40 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     expect(recorders.single.disposed, isTrue);
+  });
+
+  testWidgets('on its side at 200% text, the sheet scrolls to Cancel', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(640, 312);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          greetingRecorderProvider.overrideWith((ref) => _FakeRecorder()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(
+            body: RecordGreetingSheet(kind: GreetingKind.unavailable),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    // Save and Record again take more room than Stop.
+    await tester.tap(find.text('Stop'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Record again'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Cancel'));
+    await tester.pump();
+    expect(find.text('Cancel').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 }

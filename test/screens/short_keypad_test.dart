@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/emergency/emergency.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
+import 'package:voiceplatform_app/engine/engine_provider.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
@@ -96,6 +97,8 @@ Future<_SpyEngine> _app(
   WidgetTester tester, {
   ThemePreference theme = ThemePreference.light,
   bool offline = false,
+  bool notConnected = false,
+  RegisterNow? registerNow,
 }) async {
   final e = _SpyEngine();
   await e.start();
@@ -107,6 +110,8 @@ Future<_SpyEngine> _app(
       clock: () => _now,
       api: FakeApi({}),
       offline: offline,
+      notConnected: notConnected,
+      registerNow: registerNow,
     ),
   );
   await _settle(tester);
@@ -178,15 +183,22 @@ void main() {
     // enough for it, against the threshold that keeps it: if the layout
     // grows past it, this fails.
     for (final (w, wide) in [(360.0, false), (390.0, false), (884.0, true)]) {
-      for (final state in ['online', 'offline', 'in a call']) {
+      for (final state in ['online', 'offline', 'not connected', 'in a call']) {
         for (final text in [1.0, 1.15, 1.3, 1.45, 1.5, 2.0]) {
-          // Offline from 150 % is always short (the next test).
-          if (state == 'offline' && text >= 1.5) continue;
+          // Offline or not connected from 150 % is always short (the next
+          // test).
+          if ((state == 'offline' || state == 'not connected') && text >= 1.5) {
+            continue;
+          }
           testWidgets('${w.toInt()} dp, $state, ${(text * 100).round()} %', (
             tester,
           ) async {
             _window(tester, Size(w, 1600), text: text);
-            final e = await _app(tester, offline: state == 'offline');
+            final e = await _app(
+              tester,
+              offline: state == 'offline',
+              notConnected: state == 'not connected',
+            );
             if (state == 'in a call') {
               await tester.runAsync(
                 () async => e.simulateIncoming(remoteNumber: '+61491570737'),
@@ -219,6 +231,7 @@ void main() {
                   note: wide,
                   offline: state == 'offline',
                   inCall: state == 'in a call',
+                  notConnected: state == 'not connected',
                 ),
               ),
             );
@@ -447,6 +460,37 @@ void main() {
       );
       await _end(tester, e);
     });
+  });
+
+  testWidgets('not connected: the words over the row, and More tries again', (
+    tester,
+  ) async {
+    _window(tester, const Size(797, 443));
+    final semantics = tester.ensureSemantics();
+    final now = RegisterNow();
+    var asked = 0;
+    now.asked.listen((_) => asked++);
+    final e = await _app(tester, notConnected: true, registerNow: now);
+    expect(
+      find.text("Calls won't ring on this phone right now.").hitTestable(),
+      findsOneWidget,
+    );
+    // Read once, in full.
+    expect(
+      find.bySemanticsLabel(
+        "Calls won't ring on this phone right now. We'll keep trying.",
+      ),
+      findsOneWidget,
+    );
+    _allInView(tester);
+    await tester.tap(_more);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Not connected. Status: Available'));
+    await tester.pumpAndSettle();
+    expect(asked, 1);
+    expect(find.text('Do not disturb'), findsOneWidget);
+    semantics.dispose();
+    await _end(tester, e);
   });
 
   // Split screen, large text, a banner: less than four rows of keys fit.

@@ -164,7 +164,7 @@ class _MicrophoneSheetState extends ConsumerState<MicrophoneSheet> {
             const SizedBox(height: 14),
             Semantics(
               header: true,
-              child: Text(
+              child: VpWordSafeText(
                 'Let the app use the microphone',
                 style: vpTitle(context, size: 24, line: 30),
               ),
