@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/features/recents/greetings.dart';
+import 'package:voiceplatform_app/features/recents/recents_data.dart';
+import 'package:voiceplatform_app/screens/recents/recents_screen.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
@@ -407,5 +409,38 @@ void main() {
     expect(g.isCustom, isTrue);
     expect(file.existsSync(), isFalse);
     expect(api.requests.last.headers['content-type'], 'audio/mp4');
+  });
+
+  // FU473: a failed refresh keeps the last list and says so; a good one
+  // takes the line away again.
+  testWidgets("a failed refresh keeps the list and says it's the last one", (
+    tester,
+  ) async {
+    usePhone(tester);
+    var fail = false;
+    await tester.pumpWidget(await appUnderTest(historyFails: () => fail));
+    await _settle(tester);
+    await openRecents(tester);
+    expect(find.text('Jordan Price'), findsOneWidget);
+    expect(find.text(recentsStaleHint), findsNothing);
+    final c = ProviderScope.containerOf(
+      tester.element(find.byType(RecentsScreen)),
+    );
+
+    fail = true;
+    c.invalidate(historyProvider(RecentsFilter.all));
+    await _settle(tester);
+    expect(find.text(recentsStaleHint), findsOneWidget);
+    expect(find.text('Jordan Price'), findsOneWidget);
+    expect(
+      find.text("Recents didn't load. Pull down to try again."),
+      findsNothing,
+    );
+
+    fail = false;
+    c.invalidate(historyProvider(RecentsFilter.all));
+    await _settle(tester);
+    expect(find.text(recentsStaleHint), findsNothing);
+    expect(find.text('Jordan Price'), findsOneWidget);
   });
 }

@@ -53,6 +53,15 @@ final historyProvider = FutureProvider.autoDispose
       );
     });
 
+/// The line above Recents when a refresh failed and the list on screen is the
+/// last one that came (FU473).
+const recentsStaleHint = "Couldn't refresh. Showing your last list.";
+
+/// True when the newest `GET /history` for a filter failed but an earlier
+/// answer is still shown: the list is stale, not empty.
+bool historyIsStale(AsyncValue<HistoryPage> page) =>
+    page.hasError && page.hasValue;
+
 /// "Calls with this number" for a call's detail (`GET /history?number=`),
 /// newest first. The app keeps only the entries with this number itself
 /// too, so a server that doesn't filter yet still gives the right list;

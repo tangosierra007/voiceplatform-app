@@ -101,6 +101,9 @@ Future<Widget> appUnderTest({
   /// Recents in place of the fixture calls.
   List<HistoryEntry>? history,
 
+  /// While this answers true, Recents' `GET /history` fails (FU473).
+  bool Function()? historyFails,
+
   /// Voicemail that changes as the app hears and deletes it (counts tests).
   VoicemailServer? voicemail,
 
@@ -190,7 +193,9 @@ Future<Widget> appUnderTest({
                   ),
       ),
       historyProvider.overrideWith(
-        (ref, f) async => history != null
+        (ref, f) async => (historyFails?.call() ?? false)
+            ? throw StateError('GET /history failed')
+            : history != null
             ? HistoryPage(
                 items: history,
                 counts: const Counts(missed: 0, voicemail: 0),

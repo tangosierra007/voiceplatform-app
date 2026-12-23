@@ -284,6 +284,18 @@ class _HistoryList extends ConsumerWidget {
         padding: EdgeInsets.zero,
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
+          // FU473: the refresh failed, so the calls below are the last list.
+          if (items != null && historyIsStale(page))
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                child: Text(
+                  recentsStaleHint,
+                  style: VpType.caption.copyWith(color: context.vp.textMuted),
+                ),
+              ),
+            ),
           if (items == null && page.hasError)
             const VpEmpty("Recents didn't load. Pull down to try again.")
           else if (items == null)
