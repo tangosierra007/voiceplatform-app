@@ -196,9 +196,7 @@ final keypadMatchesProvider = Provider.autoDispose
         colleagues: ref.watch(colleaguesProvider).value ?? const [],
         presence: ref.watch(presenceProvider),
         shared: ref.watch(sharedContactsProvider).value ?? const [],
-        history:
-            ref.watch(historyProvider(RecentsFilter.all)).value?.items ??
-            const [],
+        history: ref.watch(loadedCallsProvider(RecentsFilter.all)).items,
         matcher: ref.watch(contactMatcherProvider),
         now: ref.watch(clockProvider)(),
       );

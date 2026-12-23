@@ -21,12 +21,14 @@ typedef PresencePoll = ({List<Map<String, Object?>>? items, String? etag});
 /// - A `reauth` event: [refreshToken] runs, then the stream reopens at once.
 ///   With no new token it counts as a failure: the old one may only bring the
 ///   next `reauth`.
-/// - The stream failing or closing: reopen after 1, 2, then 4 s.
+/// - The stream failing or closing: reopen after a random wait of 1 to 3 s,
+///   then 2 to 6 s, and so on up to 2 minutes ([longestWait]). When the platform
+///   restarts, every phone loses its stream in the same moment.
 /// - Not even a heartbeat for [eventsSilence]: reopen at once.
 /// - Three failures in a row: fall back. Poll `GET /presence` (with its ETag)
 ///   every 30 s while Contacts or Transfer is open ([presenceVisible]), and
-///   try the stream again every 2 minutes. The first event on a reopened
-///   stream ends the fallback.
+///   go on trying the stream. The first event on a reopened stream ends the
+///   fallback.
 ///
 /// Polled presence comes out of [events] as a `presence.snapshot`, so screens
 /// handle one kind of event whichever way it arrived. Only timers are used,
@@ -36,7 +38,9 @@ class LiveEvents {
     required this.connect,
     required this.poll,
     Future<bool> Function()? refreshToken,
-  }) : refreshToken = refreshToken ?? _noRefresh;
+    math.Random? random,
+  }) : refreshToken = refreshToken ?? _noRefresh,
+       _random = random ?? math.Random();
 
   static Future<bool> _noRefresh() async => true;
 
@@ -52,11 +56,16 @@ class LiveEvents {
 
   static const failuresBeforeFallback = 3;
   static const pollEvery = Duration(seconds: 30);
-  static const streamRetryInFallback = Duration(minutes: 2);
 
-  /// Reconnect delay after the nth failure in a row (n = 1, 2).
-  static Duration backoff(int failures) =>
-      Duration(seconds: 1 << math.min(math.max(failures - 1, 0), 5));
+  /// The longest the nth failure in a row (n = 1, 2, …) waits before the stream
+  /// is tried again; the shortest is a third of it.
+  static Duration longestWait(int failures) =>
+      Duration(seconds: math.min(3 << math.min(failures - 1, 6), 120));
+
+  final math.Random _random;
+
+  Duration _wait() =>
+      longestWait(_failures) * ((1 + 2 * _random.nextDouble()) / 3);
 
   final _out = StreamController<ServerEvent>.broadcast();
   final _back = StreamController<void>.broadcast();
@@ -96,8 +105,8 @@ class LiveEvents {
   void resume() {
     if (_running) return;
     _running = true;
-    // What failed before the app was away says nothing about now, and in
-    // fallback one more failure would wait two minutes.
+    // What failed before the app was away says nothing about now, and one more
+    // failure could wait two minutes.
     _failures = 0;
     _wasLost = false;
     _open();
@@ -176,8 +185,7 @@ class LiveEvents {
     _sub = null;
     _wasLost = true;
     _failures++;
-    final delay = inFallback ? streamRetryInFallback : backoff(_failures);
-    _reconnect = Timer(delay, _open);
+    _reconnect = Timer(_wait(), _open);
     _updatePolling();
   }
 

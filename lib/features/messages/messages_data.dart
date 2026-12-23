@@ -3,6 +3,7 @@ import 'dart:io' show HandshakeException, SocketException;
 import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../../auth/account_cache.dart';
 import '../../calls/directory.dart';
@@ -10,6 +11,7 @@ import '../../calls/numbers.dart';
 import '../../net/api.dart';
 import '../../shell/list_detail.dart';
 import '../../shell/shell_status.dart';
+import '../loaded_list.dart';
 
 /// The SMS lines this user may text from (`GET /messages/lines`). This list,
 /// the threads and a thread's messages are kept for the signed-in account
@@ -85,18 +87,96 @@ final threadsProvider = FutureProvider.autoDispose.family<ThreadPage, String?>((
   return ref.watch(appApiProvider).messages.getMessagesThreads(lineId: lineId);
 });
 
-/// A thread's messages, oldest first for the screen.
+/// A line's conversations on the phone: [threadsProvider]'s page and the older
+/// ones scrolled to.
+final loadedThreadsProvider = NotifierProvider.autoDispose
+    .family<LoadedThreads, Loaded<Thread>, String?>(LoadedThreads.new);
+
+class LoadedThreads extends LoadedList<Thread> {
+  LoadedThreads(this.lineId);
+  final String? lineId;
+
+  @override
+  ProviderListenable<AsyncValue<List<Thread>>> get newest =>
+      threadsProvider(lineId)
+          .select((p) => p.whenData((p) => Paged(p.items, p.nextBefore)));
+
+  @override
+  Future<List<Thread>> older(String cursor) async {
+    final p = await ref
+        .read(appApiProvider)
+        .messages
+        .getMessagesThreads(lineId: lineId, before: cursor);
+    return Paged(p.items, p.nextBefore);
+  }
+
+  @override
+  Future<void> askNewest() {
+    ref.invalidate(threadsProvider(lineId));
+    return ref.read(threadsProvider(lineId).future);
+  }
+
+  @override
+  String idOf(Thread item) => item.id;
+  @override
+  DateTime atOf(Thread item) => item.lastAt;
+}
+
+/// A thread's newest messages, oldest first for the screen.
 final threadMessagesProvider = FutureProvider.autoDispose
     .family<List<Message>, String>((ref, threadId) async {
       if (ref.watch(accessTokenProvider) == null) return const [];
       ref.keepForAccount();
-      final page = await ref
-          .watch(appApiProvider)
-          .messages
-          .getMessagesThreadsIdMessages(id: threadId);
-      final items = [...page.items]..sort((a, b) => a.at.compareTo(b.at));
-      return items;
+      return _textsPage(ref.watch(appApiProvider), threadId);
     });
+
+Future<Paged<Message>> _textsPage(
+  AppApi api,
+  String threadId, {
+  String? before,
+}) async {
+  final p = await api.messages.getMessagesThreadsIdMessages(
+    id: threadId,
+    before: before,
+  );
+  return Paged(
+    [...p.items]..sort((a, b) => a.at.compareTo(b.at)),
+    p.nextBefore,
+  );
+}
+
+/// A conversation on the phone, newest first: [threadMessagesProvider]'s page
+/// and the older ones scrolled to.
+final loadedTextsProvider = NotifierProvider.autoDispose
+    .family<LoadedTexts, Loaded<Message>, String>(LoadedTexts.new);
+
+class LoadedTexts extends LoadedList<Message> {
+  LoadedTexts(this.threadId);
+  final String threadId;
+
+  static List<Message> _newestFirst(List<Message> page) =>
+      Paged([...page.reversed], nextOf(page));
+
+  @override
+  ProviderListenable<AsyncValue<List<Message>>> get newest =>
+      threadMessagesProvider(threadId).select((p) => p.whenData(_newestFirst));
+
+  @override
+  Future<List<Message>> older(String cursor) async => _newestFirst(
+    await _textsPage(ref.read(appApiProvider), threadId, before: cursor),
+  );
+
+  @override
+  Future<void> askNewest() {
+    ref.invalidate(threadMessagesProvider(threadId));
+    return ref.read(threadMessagesProvider(threadId).future);
+  }
+
+  @override
+  String idOf(Message item) => item.id;
+  @override
+  DateTime atOf(Message item) => item.at;
+}
 
 /// Marks the conversations out of date: what is on screen is fetched again
 /// now, the rest when it is next opened.
@@ -124,9 +204,22 @@ class MessageActions {
           .read(appApiProvider)
           .messages
           .postMessagesThreadsIdRead(id: threadId);
+      _readHere(threadId);
       refreshMessages(_ref);
     } catch (_) {
       // Next time.
+    }
+  }
+
+  /// An older conversation isn't in the page that is asked for again.
+  void _readHere(String threadId) {
+    final lines = _ref.read(smsLinesProvider).value ?? const <SmsLine>[];
+    for (final line in [null, for (final l in lines) l.id]) {
+      final p = loadedThreadsProvider(line);
+      if (!_ref.read(p.exists)) continue;
+      final t = _ref.read(p).items.where((t) => t.id == threadId).firstOrNull;
+      if (t == null || t.unread == 0) continue;
+      _ref.read(p.notifier).put(Thread.fromJson({...t.toJson(), 'unread': 0}));
     }
   }
 

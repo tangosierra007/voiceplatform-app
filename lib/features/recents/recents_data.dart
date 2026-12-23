@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../../auth/account_cache.dart';
 import '../../auth/auth.dart';
@@ -8,6 +9,7 @@ import '../../calls/numbers.dart';
 import '../../net/api.dart';
 import '../../shell/list_detail.dart';
 import '../../shell/shell_status.dart';
+import '../loaded_list.dart';
 
 /// The Recents filters (AppRecents): All, Missed, Voicemail, Mine only.
 enum RecentsFilter { all, missed, voicemail, mine }
@@ -42,15 +44,7 @@ final historyProvider = FutureProvider.autoDispose
         );
       }
       ref.keepForAccount();
-      final api = ref.watch(appApiProvider);
-      return api.history.getHistory(
-        filter: switch (f) {
-          RecentsFilter.missed => HistoryFilter.missed,
-          RecentsFilter.voicemail => HistoryFilter.voicemail,
-          _ => HistoryFilter.all,
-        },
-        mine: f == RecentsFilter.mine,
-      );
+      return _historyPage(ref.watch(appApiProvider), f);
     });
 
 /// The line above Recents when a refresh failed and the list on screen is the
@@ -131,6 +125,56 @@ class RecentsStaleHint {
   }
 }
 
+Future<HistoryPage> _historyPage(
+  AppApi api,
+  RecentsFilter f, {
+  String? before,
+}) => api.history.getHistory(
+  before: before,
+  filter: switch (f) {
+    RecentsFilter.missed => HistoryFilter.missed,
+    RecentsFilter.voicemail => HistoryFilter.voicemail,
+    _ => HistoryFilter.all,
+  },
+  mine: f == RecentsFilter.mine,
+);
+
+/// The calls of a filter on the phone: [historyProvider]'s page and the older
+/// ones scrolled to.
+final loadedCallsProvider = NotifierProvider.autoDispose
+    .family<LoadedCalls, Loaded<HistoryEntry>, RecentsFilter>(LoadedCalls.new);
+
+class LoadedCalls extends LoadedList<HistoryEntry> {
+  LoadedCalls(this.filter);
+  final RecentsFilter filter;
+
+  @override
+  ProviderListenable<AsyncValue<List<HistoryEntry>>> get newest =>
+      historyProvider(filter)
+          .select((p) => p.whenData((p) => Paged(p.items, p.nextBefore)));
+
+  @override
+  Future<List<HistoryEntry>> older(String cursor) async {
+    final p = await _historyPage(
+      ref.read(appApiProvider),
+      filter,
+      before: cursor,
+    );
+    return Paged(p.items, p.nextBefore);
+  }
+
+  @override
+  Future<void> askNewest() {
+    ref.invalidate(historyProvider(filter));
+    return ref.read(historyProvider(filter).future);
+  }
+
+  @override
+  String idOf(HistoryEntry item) => item.id;
+  @override
+  DateTime atOf(HistoryEntry item) => item.at;
+}
+
 /// "Calls with this number" for a call's detail (`GET /history?number=`),
 /// newest first. The app keeps only the entries with this number itself
 /// too, so a server that doesn't filter yet still gives the right list;
@@ -144,20 +188,31 @@ final callsWithProvider = FutureProvider.autoDispose
         if (ref.watch(accessTokenProvider) == null) {
           throw StateError('signed out');
         }
-        final page = await ref
-            .watch(appApiProvider)
-            .history
-            .getHistory(number: number);
-        return [...page.items.where(same)];
+        final api = ref.watch(appApiProvider);
+        // A server that doesn't filter yet can have a page with none of them.
+        String? before;
+        for (var i = 0; ; i++) {
+          final page = await api.history.getHistory(
+            number: number,
+            before: before,
+          );
+          final next = page.nextBefore;
+          final calls = [...page.items.where(same)];
+          if (calls.isNotEmpty || next == null || next == before || i == 9) {
+            return calls;
+          }
+          before = next;
+        }
       } catch (_) {
         final all = await ref.watch(historyProvider(RecentsFilter.all).future);
         return [...all.items.where(same)];
       }
     });
 
-/// Opening Recents marks the missed calls seen up to now (`POST
-/// /history/seen`), which clears that part of the tab badge.
-Future<void> markHistorySeen(Ref ref) async {
+/// Recents showing missed calls marks them seen up to now (`POST
+/// /history/seen`), which clears that part of the tab badge. False when the
+/// platform didn't take it.
+Future<bool> markHistorySeen(Ref ref) async {
   try {
     await ref
         .read(appApiProvider)
@@ -167,12 +222,14 @@ Future<void> markHistorySeen(Ref ref) async {
         );
     ref.read(liveBadgesProvider.notifier).forget();
     ref.invalidate(meProvider);
+    return true;
   } catch (_) {
     // Next time.
+    return false;
   }
 }
 
-final markHistorySeenProvider = Provider<Future<void> Function()>(
+final markHistorySeenProvider = Provider<Future<bool> Function()>(
   (ref) =>
       () => markHistorySeen(ref),
 );
@@ -218,11 +275,71 @@ final voicemailMessagesProvider = FutureProvider.autoDispose
     .family<List<VoicemailMessage>, String?>((ref, box) async {
       if (ref.watch(accessTokenProvider) == null) return const [];
       ref.keepForAccount();
-      final page = await ref
-          .watch(appApiProvider)
-          .voicemail
-          .getVoicemailMessages(boxId: box);
-      return page.items;
+      return _voicemailPage(ref.watch(appApiProvider), box);
+    });
+
+Future<Paged<VoicemailMessage>> _voicemailPage(
+  AppApi api,
+  String? box, {
+  String? before,
+}) async {
+  final p = await api.voicemail.getVoicemailMessages(
+    boxId: box,
+    before: before,
+  );
+  return Paged(p.items, p.nextBefore);
+}
+
+/// A box's messages on the phone: [voicemailMessagesProvider]'s page and the
+/// older ones scrolled to.
+final loadedVoicemailProvider = NotifierProvider.autoDispose
+    .family<LoadedVoicemail, Loaded<VoicemailMessage>, String?>(
+      LoadedVoicemail.new,
+    );
+
+class LoadedVoicemail extends LoadedList<VoicemailMessage> {
+  LoadedVoicemail(this.box);
+  final String? box;
+
+  @override
+  ProviderListenable<AsyncValue<List<VoicemailMessage>>> get newest =>
+      voicemailMessagesProvider(box);
+
+  @override
+  bool get byPosition => true;
+
+  @override
+  Future<List<VoicemailMessage>> older(String cursor) =>
+      _voicemailPage(ref.read(appApiProvider), box, before: cursor);
+
+  @override
+  Future<void> askNewest() {
+    ref.invalidate(voicemailMessagesProvider(box));
+    return ref.read(voicemailMessagesProvider(box).future);
+  }
+
+  @override
+  String idOf(VoicemailMessage item) => item.id;
+  @override
+  DateTime atOf(VoicemailMessage item) => item.at;
+}
+
+/// The voicemail of an older call, which can be on a page of its own: looked for
+/// among all the boxes' messages, as far back as the call. One that was deleted
+/// would otherwise be looked for to the very end, after each refresh again.
+final callVoicemailProvider = FutureProvider.autoDispose
+    .family<VoicemailMessage?, ({String id, DateTime call})>((ref, of) async {
+      final sub = ref.listen(loadedVoicemailProvider(null), (_, _) {});
+      ref.onDispose(sub.close);
+      await ref.read(voicemailMessagesProvider(null).future);
+      if (!ref.mounted) return null;
+      return ref
+          .read(loadedVoicemailProvider(null).notifier)
+          .find(
+            (m) => m.id == of.id,
+            // It is left after the call has begun.
+            since: of.call.subtract(const Duration(minutes: 5)),
+          );
     });
 
 /// The message open with the player; null opens the newest.

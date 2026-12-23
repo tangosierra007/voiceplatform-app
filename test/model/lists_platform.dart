@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:dio/dio.dart'
     show DioException, DioExceptionType, RequestOptions;
@@ -11,6 +12,7 @@ import 'package:voiceplatform_app/calls/numbers.dart' show nationalDigits;
 import 'package:voiceplatform_app/net/events.dart';
 
 import '../../tool/mock_server/fixtures.dart' as fx;
+import '../../tool/mock_server/paging.dart';
 import '../support/fake_api.dart';
 import 'platform.dart';
 
@@ -102,6 +104,8 @@ class ListsPlatform extends MemoryPlatform {
     super.random,
     DateTime Function() now, {
     required this.badgesOnOpen,
+    this.pageSize = 50,
+    this.many = 0,
   }) {
     this.now = now;
     void on(String route, Object? Function(SeenRequest, Lists) f) =>
@@ -118,7 +122,7 @@ class ListsPlatform extends MemoryPlatform {
     on('GET /history', (r, l) {
       final number = q(r, 'number');
       return {
-        'items': [
+        ..._page(r, [
           for (final h in l.calls(
             q(r, 'filter') ?? 'all',
             mine: q(r, 'mine') == 'true',
@@ -126,7 +130,7 @@ class ListsPlatform extends MemoryPlatform {
             if (number == null ||
                 nationalDigits('${h['number']}') == nationalDigits(number))
               h,
-        ],
+        ]),
         'counts': {'missed': l.unseen.length, 'voicemail': l.fresh.length},
       };
     });
@@ -152,12 +156,16 @@ class ListsPlatform extends MemoryPlatform {
     );
     on(
       'GET /voicemail/messages',
-      (r, l) => {'items': l.messages(q(r, 'boxId'))},
+      (r, l) => _page(r, l.messages(q(r, 'boxId')), by: By.position),
     );
     on(
       'GET /messages/threads',
       (r, l) => {
-        'items': l.conversations(q(r, 'lineId')),
+        ..._page(
+          r,
+          l.conversations(q(r, 'lineId')).take(mostThreads).toList(),
+          at: 'lastAt',
+        ),
         'unreadTotal': l.unread(q(r, 'lineId')),
       },
     );
@@ -187,7 +195,115 @@ class ListsPlatform extends MemoryPlatform {
   final bool badgesOnOpen;
 
   final _lists = <String, Lists>{};
-  Lists of(String person) => _lists[person] ??= Lists(now());
+  Lists of(String person) => _lists[person] ??= _filled(Lists(now()));
+
+  /// The rows of a page at most, however many the app asks for.
+  final int pageSize;
+
+  /// So many more of everything, older than the fixtures.
+  final int many;
+
+  Lists _filled(Lists l) {
+    final from = DateTime.parse('${l.history.last['at']}');
+    for (var i = 1; i <= many; i++) {
+      final at = _time(from.subtract(Duration(hours: 9 * i)));
+      final number = '+6149157${'${i % 1000}'.padLeft(4, '0')}';
+      final missed = i % 5 == 0;
+      l.history.add({
+        ...l.history[1],
+        'id': 'old-call-$i',
+        'at': at,
+        'number': number,
+        'name': 'Old $i',
+        'outcome': missed ? 'voicemail' : 'answered',
+        'mine': i.isEven,
+        if (missed) 'voicemailId': 'old-voicemail-$i',
+      });
+      if (missed || i % 3 == 0) {
+        final box = fx.voicemailBoxes[i % 3];
+        l.voicemails.add({
+          ...l.voicemails.first,
+          'id': 'old-voicemail-$i',
+          'boxId': box['id'],
+          'boxName': box['name'],
+          'at': at,
+          'number': number,
+          'name': 'Old $i',
+          'heard': i != 45,
+          // Short: dio reads an answer over 50 KB in an isolate of its own, which
+          // a test's clock never sees done.
+          'waveform': const <double>[],
+        });
+        _voicemailRoutes('old-voicemail-$i');
+      }
+      final id = 'old-thread-$i';
+      final text = {
+        'id': 'old-text-$i',
+        'threadId': id,
+        'direction': 'in',
+        'at': at,
+        'kind': 'text',
+        'text': 'old text $i',
+        'status': 'received',
+      };
+      l.threads.add({
+        ...l.threads[i % 4],
+        'id': id,
+        'number': number,
+        'name': 'Old $i',
+        'lastAt': at,
+        'lastText': text['text'],
+        'unread': i == 40 ? 2 : 0,
+      });
+      l.texts[id] = [text];
+      _threadRoutes(id);
+      final olivia = '${fx.threads.first['id']}';
+      l.texts[olivia]!.insert(0, {
+        ...text,
+        'id': 'older-text-$i',
+        'threadId': olivia,
+        'at': _time(from.subtract(Duration(minutes: 40 * i))),
+        'text': 'older text $i',
+      });
+    }
+    for (final rows in [
+      l.history,
+      l.voicemails,
+      l.threads,
+      ...l.texts.values,
+    ]) {
+      final oldestFirst = l.texts.values.contains(rows);
+      final by = rows == l.threads ? 'lastAt' : 'at';
+      rows.sort((a, b) => '${b[by]}'.compareTo('${a[by]}'));
+      if (oldestFirst) rows.setAll(0, [...rows.reversed]);
+    }
+    return l;
+  }
+
+  Json _page(
+    SeenRequest r,
+    List<Json> rows, {
+    String at = 'at',
+    By by = By.row,
+  }) {
+    final q = r.uri.queryParameters;
+    final page = pageOf(
+      rows,
+      before: q['before'],
+      limit: min(pageSize, int.parse(q['limit'] ?? '50')),
+      at: at,
+      by: by,
+    );
+    if (page == null) throw StateError('no such limit: ${r.uri}');
+    if (q['before'] != null) {
+      olderPages++;
+    }
+    return {'items': page.items, 'nextBefore': ?page.next};
+  }
+
+  /// Requests for another page than the newest.
+  int olderPages = 0;
+
   Lists _of(String device) => of(who[device]!);
 
   /// The texts the platform has taken, in order.
@@ -284,9 +400,12 @@ class ListsPlatform extends MemoryPlatform {
   }
 
   void _threadRoutes(String id) {
-    _own('GET /messages/threads/$id/messages', changes: false, (_, l) {
+    _own('GET /messages/threads/$id/messages', changes: false, (r, l) {
       final t = l.texts[id];
-      return t == null ? _gone : {'items': t};
+      if (t == null) return _gone;
+      // The newest page first, and in it the oldest text first.
+      final page = _page(r, [...t.reversed], by: By.time);
+      return {...page, 'items': (page['items']! as List).reversed.toList()};
     });
     _own('POST /messages/threads/$id/read', changes: false, (_, l) {
       read(l, id);
@@ -392,6 +511,9 @@ class ListsPlatform extends MemoryPlatform {
     _thread(l, '${fx.smsLines[random.nextInt(2)]['id']}', number),
     {'direction': 'in', 'text': 'word ${++_ids}', 'status': 'received'},
   );
+
+  void textIn(Lists l, Json thread, String text) =>
+      _say(l, thread, {'direction': 'in', 'text': text, 'status': 'received'});
 
   Json _thread(Lists l, String line, String number) {
     final e164 = number.startsWith('+')

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,6 +19,7 @@ import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
+import '../../widgets/vp_long_list.dart';
 import '../../widgets/vp_wide.dart';
 import '../../shell/list_detail.dart';
 import '../../shell/layout.dart';
@@ -41,6 +43,15 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
   /// On the screen: the tabs keep this page when another is opened.
   bool _shows = false;
 
+  /// Somebody has opened it or picked a filter, and no call has rung since: the
+  /// missed calls listed are seen.
+  bool _opened = false;
+
+  /// The lists on the phone when they were last marked seen: kept from before,
+  /// they go on counting them.
+  final _marked = Set<HistoryPage>.identity();
+  late final StreamSubscription<CallSnapshot> _calls;
+
   /// The list and a call side by side.
   bool _split = false;
 
@@ -48,6 +59,10 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
   void initState() {
     super.initState();
     _player = ref.read(voicemailPlayerProvider.notifier);
+    // The phone may ring in a pocket: a call missed then isn't seen.
+    _calls = ref.read(callEngineProvider).calls.listen((c) {
+      if (c.state == CallState.incoming) _opened = false;
+    });
   }
 
   @override
@@ -66,10 +81,11 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (shows) {
-        // Opening Recents clears the missed-call part of the badge.
         if (ref.read(returnFromCallProvider).take()) return;
-        unawaited(ref.read(markHistorySeenProvider)());
+        _opened = true;
+        _markSeen();
       } else {
+        _opened = false;
         // Left over from a call that was gone before its screen could show.
         ref.read(returnFromCallProvider).take();
         // Not for a call, which only pauses it.
@@ -79,8 +95,41 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
     });
   }
 
+  /// Missed calls on the screen clear their part of the badge. Not from
+  /// Voicemail, Mine only or a call's own page, which don't list them.
+  void _markSeen() {
+    if (!mounted || !_opened) return;
+    final filter = ref.read(recentsFilterProvider);
+    if (filter != RecentsFilter.all && filter != RecentsFilter.missed) return;
+    final picked = ref.read(pickedRecentProvider);
+    if (picked != null &&
+        !isListDetailLayout(context) &&
+        _find(picked, filter) != null) {
+      return;
+    }
+    final page = ref.read(historyProvider(filter));
+    final list = page.value;
+    if (page.isLoading || page.hasError || list == null) return;
+    if (list.counts.missed == 0 || _marked.contains(list)) return;
+    _marked.clear();
+    for (final f in [RecentsFilter.all, RecentsFilter.missed]) {
+      if (!ref.read(historyProvider(f).exists)) continue;
+      if (ref.read(historyProvider(f)).value case final kept?) {
+        _marked.add(kept);
+      }
+    }
+    unawaited(
+      ref.read(markHistorySeenProvider)().then((taken) {
+        if (taken) return;
+        _marked.clear();
+        _opened = false;
+      }),
+    );
+  }
+
   @override
   void dispose() {
+    unawaited(_calls.cancel());
     unawaited(_player.stop().catchError((_) {}));
     _list?.dispose();
     super.dispose();
@@ -111,7 +160,9 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
 
   HistoryEntry? _find(String id, RecentsFilter filter) {
     for (final f in {filter, RecentsFilter.all}) {
-      final hit = (ref.read(historyProvider(f)).value?.items ?? const [])
+      final hit = ref
+          .read(loadedCallsProvider(f))
+          .items
           .where((h) => h.id == id)
           .firstOrNull;
       if (hit != null) return hit;
@@ -134,10 +185,13 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
   @override
   Widget build(BuildContext context) {
     final filter = ref.watch(recentsFilterProvider);
-    ref.watch(historyProvider(filter));
-    ref.watch(historyProvider(RecentsFilter.all));
+    ref.watch(loadedCallsProvider(filter));
+    ref.watch(loadedCallsProvider(RecentsFilter.all));
     final picked = ref.watch(pickedRecentProvider);
     final entry = picked == null ? null : _find(picked, filter);
+    if (_opened) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _markSeen());
+    }
     if (isListDetailLayout(context)) return _wide(context, filter, entry);
     if (entry != null) {
       // The call's own page on the phone; Back returns to the list.
@@ -191,6 +245,7 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
         if (f != RecentsFilter.voicemail) {
           unawaited(_player.stop());
         }
+        _opened = true;
         ref.read(recentsFilterProvider.notifier).set(f);
       },
     );
@@ -222,12 +277,8 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
     final kept = _unasked;
     final first =
         (kept != null && kept.$1 == filter ? _find(kept.$2, filter) : null) ??
-        (ref.watch(historyProvider(filter)).value?.items ??
-                const <HistoryEntry>[])
-            .firstOrNull ??
-        (ref.watch(historyProvider(RecentsFilter.all)).value?.items ??
-                const <HistoryEntry>[])
-            .firstOrNull;
+        ref.watch(loadedCallsProvider(filter)).items.firstOrNull ??
+        ref.watch(loadedCallsProvider(RecentsFilter.all)).items.firstOrNull;
     if (first != null) _unasked = (filter, first.id);
     final shown = picked ?? first;
     return SafeArea(
@@ -353,22 +404,24 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
         ref.watch(wrongClockProvider) ||
         ref.watch(shellStatusProvider.select((s) => s.meFailed));
     _stale.see(page);
-    Future<void> refresh() async {
+    final loaded = ref.watch(loadedCallsProvider(filter));
+    final list = ref.read(loadedCallsProvider(filter).notifier);
+    final items = page.hasValue ? loaded.items : null;
+    Future<void> refresh() {
       _stale.pulled();
-      ref.invalidate(historyProvider(filter));
-      try {
-        await ref.read(historyProvider(filter).future);
-      } catch (_) {}
+      return list.startOver();
     }
 
-    final items = page.value?.items;
     return RefreshIndicator(
       onRefresh: refresh,
-      child: ListView(
+      child: VpLongList(
         controller: widget.controller,
-        padding: EdgeInsets.zero,
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
+        what: 'calls',
+        more: loaded.more,
+        failed: loaded.failed,
+        full: loaded.full,
+        onMore: list.load,
+        header: [
           // FU473: the list is out of date and the calls below are the last
           // that came. After a refresh by itself only once it has been so for
           // a while (recentsStaleAfter), so a blip isn't read out.
@@ -392,24 +445,26 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
               RecentsFilter.missed => 'No missed calls.',
               RecentsFilter.mine => 'No calls to or from you yet.',
               _ => 'No calls yet.',
-            })
-          else if (wide)
-            for (final h in items)
-              _WideHistoryRow(
-                entry: h,
-                title: historyTitle(h, matcher),
-                when: recentsWhen(h.at, now),
-                selected: h.id == widget.shownId,
-                onTap: () => widget.onPick?.call(h.id),
-              )
-          else
-            for (final h in items)
-              _HistoryRow(
-                entry: h,
-                title: historyTitle(h, matcher),
-                when: recentsWhen(h.at, now),
-              ),
+            }),
         ],
+        count: items?.length ?? 0,
+        idOf: (i) => items![i].id,
+        row: (context, i) {
+          final h = items![i];
+          return wide
+              ? _WideHistoryRow(
+                  entry: h,
+                  title: historyTitle(h, matcher),
+                  when: recentsWhen(h.at, now),
+                  selected: h.id == widget.shownId,
+                  onTap: () => widget.onPick?.call(h.id),
+                )
+              : _HistoryRow(
+                  entry: h,
+                  title: historyTitle(h, matcher),
+                  when: recentsWhen(h.at, now),
+                );
+        },
       ),
     );
   }

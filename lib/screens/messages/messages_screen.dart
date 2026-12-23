@@ -13,6 +13,7 @@ import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
+import '../../widgets/vp_long_list.dart';
 import '../../widgets/vp_wide.dart';
 import '../../shell/layout.dart';
 import '../../shell/list_detail.dart';
@@ -59,7 +60,9 @@ class _PhoneMessages extends ConsumerWidget {
     final page = ref.watch(threadsProvider(line));
     final matcher = ref.watch(contactMatcherProvider);
     final now = ref.watch(clockProvider)();
-    final items = page.value?.items;
+    final loaded = ref.watch(loadedThreadsProvider(line));
+    final list = ref.read(loadedThreadsProvider(line).notifier);
+    final items = page.hasValue ? loaded.items : null;
     return SafeArea(
       bottom: false,
       child: VpFitPage.list(
@@ -88,31 +91,33 @@ class _PhoneMessages extends ConsumerWidget {
           ),
           VpFit.list(
             child: RefreshIndicator(
-              onRefresh: () async {
-                ref.invalidate(threadsProvider(line));
-                try {
-                  await ref.read(threadsProvider(line).future);
-                } catch (_) {}
-              },
-              child: ListView(
+              onRefresh: list.startOver,
+              child: VpLongList(
                 key: const PageStorageKey('messages-threads'),
-                padding: EdgeInsets.zero,
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: [
+                what: 'conversations',
+                more: loaded.more,
+                failed: loaded.failed,
+                full: loaded.full,
+                onMore: list.load,
+                header: [
                   if (items == null && page.hasError)
                     const VpEmpty(
                       "Messages didn't load. Pull down to try again.",
                     )
                   else if (items != null && items.isEmpty)
                     const VpEmpty('No texts yet.'),
-                  for (final t in items ?? const <Thread>[])
-                    _ThreadRow(
-                      thread: t,
-                      title: threadTitle(t, matcher),
-                      when: recentsWhen(t.lastAt, now),
-                    ),
-                  if (items != null) const _WhatsAppCard(),
                 ],
+                count: items?.length ?? 0,
+                idOf: (i) => items![i].id,
+                row: (context, i) {
+                  final t = items![i];
+                  return _ThreadRow(
+                    thread: t,
+                    title: threadTitle(t, matcher),
+                    when: recentsWhen(t.lastAt, now),
+                  );
+                },
+                footer: [if (items != null) const _WhatsAppCard()],
               ),
             ),
           ),
@@ -345,7 +350,9 @@ class _WideMessagesState extends ConsumerState<_WideMessages> {
     final matcher = ref.watch(contactMatcherProvider);
     final now = ref.watch(clockProvider)();
     final picked = ref.watch(pickedThreadProvider);
-    final items = page.value?.items;
+    final loaded = ref.watch(loadedThreadsProvider(line));
+    final list = ref.read(loadedThreadsProvider(line).notifier);
+    final items = page.hasValue ? loaded.items : null;
     final kept = _unasked;
     final first =
         kept != null &&
@@ -381,34 +388,36 @@ class _WideMessagesState extends ConsumerState<_WideMessages> {
             ),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: () async {
-                  ref.invalidate(threadsProvider(line));
-                  try {
-                    await ref.read(threadsProvider(line).future);
-                  } catch (_) {}
-                },
-                child: ListView(
+                onRefresh: list.startOver,
+                child: VpLongList(
                   key: const PageStorageKey('messages-threads'),
-                  padding: EdgeInsets.zero,
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  children: [
+                  what: 'conversations',
+                  more: loaded.more,
+                  failed: loaded.failed,
+                  full: loaded.full,
+                  onMore: list.load,
+                  header: [
                     if (items == null && page.hasError)
                       const VpEmpty(
                         "Messages didn't load. Pull down to try again.",
                       )
                     else if (items != null && items.isEmpty)
                       const VpEmpty('No texts yet.'),
-                    for (final t in items ?? const <Thread>[])
-                      _WideThreadRow(
-                        thread: t,
-                        title: title(t),
-                        when: recentsWhen(t.lastAt, now),
-                        selected: t.id == shown,
-                        onTap: () =>
-                            ref.read(pickedThreadProvider.notifier).pick(t.id),
-                      ),
-                    if (items != null) const _WhatsAppCard(),
                   ],
+                  count: items?.length ?? 0,
+                  idOf: (i) => items![i].id,
+                  row: (context, i) {
+                    final t = items![i];
+                    return _WideThreadRow(
+                      thread: t,
+                      title: title(t),
+                      when: recentsWhen(t.lastAt, now),
+                      selected: t.id == shown,
+                      onTap: () =>
+                          ref.read(pickedThreadProvider.notifier).pick(t.id),
+                    );
+                  },
+                  footer: [if (items != null) const _WhatsAppCard()],
                 ),
               ),
             ),

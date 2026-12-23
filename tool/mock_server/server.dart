@@ -18,6 +18,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'fixtures.dart';
+import 'paging.dart';
 
 typedef _Handler = Future<void> Function(_Req r);
 
@@ -176,7 +177,12 @@ class MockServer {
       (r) => r.json(200, _mediaUrl('greeting-${r.params[0]}')),
     ),
     ('POST', _p('/voicemail/pin'), true, _pin),
-    ('GET', _p('/recordings'), true, (r) => _page(r, recordings)),
+    (
+      'GET',
+      _p('/recordings'),
+      true,
+      (r) => _page(r, recordings, by: By.position),
+    ),
     ('POST', _p('/recordings/{id}/media-url'), true, _recordingMedia),
     ('GET', _p('/media/{token}'), true, _media),
     ('GET', _p('/messages/lines'), true, (r) => r.json(200, smsLines)),
@@ -869,14 +875,25 @@ class MockServer {
     _Req r,
     List<Map<String, Object?>> items, {
     Map<String, Object?> extra = const {},
+    String at = 'at',
+    By by = By.row,
+
+    /// A conversation's pages have their oldest text first.
+    bool oldestFirst = false,
   }) {
-    final limit = (int.tryParse(r.query['limit'] ?? '') ?? 50).clamp(1, 100);
-    final start = int.tryParse(r.query['before'] ?? '') ?? 0;
-    final page = items.skip(start).take(limit).toList();
-    final next = start + page.length < items.length
-        ? '${start + page.length}'
-        : null;
-    return r.json(200, {'items': page, 'nextBefore': ?next, ...extra});
+    final page = pageOf(
+      items,
+      before: r.query['before'],
+      limit: int.tryParse(r.query['limit'] ?? '') ?? 50,
+      at: at,
+      by: by,
+    );
+    if (page == null) return r.error(400, 'validation', 'limit');
+    return r.json(200, {
+      'items': oldestFirst ? page.items.reversed.toList() : page.items,
+      'nextBefore': ?page.next,
+      ...extra,
+    });
   }
 
   Future<void> _history(_Req r) {
@@ -933,7 +950,7 @@ class MockServer {
             (status == 'all' || (status == 'new') == !(v['heard'] as bool)))
           v,
     ];
-    return _page(r, items);
+    return _page(r, items, by: By.position);
   }
 
   Map<String, Object?> _mediaUrl(String what) => {
@@ -1070,15 +1087,22 @@ class MockServer {
         if (line == null || t['lineId'] == line) t,
     ];
     final unread = items.fold<int>(0, (n, t) => n + (t['unread'] as int));
-    return _page(r, items, extra: {'unreadTotal': unread});
+    return _page(
+      r,
+      items.take(mostThreads).toList(),
+      extra: {'unreadTotal': unread},
+      at: 'lastAt',
+    );
   }
 
   Future<void> _threadMessages(_Req r) {
     final list = threadMessages[r.params[0]];
     if (list == null) return r.error(404, 'not_found', 'Not found');
-    return _page(r, [
-      ...list,
-      ..._sent.where((m) => m['threadId'] == r.params[0]),
+    return _page(r, oldestFirst: true, by: By.time, [
+      ...[
+        ...list,
+        ..._sent.where((m) => m['threadId'] == r.params[0]),
+      ].reversed,
     ]);
   }
 

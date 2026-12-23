@@ -28,6 +28,9 @@ void main() {
           t,
           seed,
           ios: defaultTargetPlatform == TargetPlatform.iOS,
+          // Two in three with short pages, half of those with much on them.
+          pageSize: seed % 3 == 0 ? 50 : 4 + seed % 5,
+          many: seed % 3 == 1 ? 25 : 0,
         );
         void add(String rule) => broken
             .putIfAbsent(
@@ -36,23 +39,23 @@ void main() {
             )
             .add('seed $seed: $rule\n      ${l.m.done.join('\n      ')}');
         try {
-          await l.start();
-          for (var i = 0; i < 30; i++) {
-            await l.step();
-          }
-          await l.heal();
+          await l.m.inOneZone(() async {
+            await l.start();
+            for (var i = 0; i < 30; i++) {
+              await l.step();
+            }
+            await l.heal();
+          });
         } on BrokenRule catch (e) {
           add(e.rule);
         } on DebugCheck {
-          // Nothing the app's own build does.
+          // Nothing the app's own build does. What is half built can't be closed,
+          // and would answer to the next seeds.
+          debugPrint('seed $seed ends in a check of debug builds, and the run');
+          await l.close();
+          break;
         }
-        // Riverpod lets go of a request's failure that nobody waits for any more.
-        l.m.loose
-            .where(
-              (x) => !x.startsWith(RegExp('DioException|ProviderDisposed')),
-            )
-            .map((x) => 'uncaught $x')
-            .forEach(add);
+        l.m.loose.map((x) => 'uncaught $x').forEach(add);
         await l.close();
       }
       if (broken.isEmpty) return;
