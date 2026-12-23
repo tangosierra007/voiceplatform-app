@@ -1,3 +1,6 @@
+import 'dart:io' show HandshakeException, SocketException;
+
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -132,16 +135,49 @@ class MessageActions {
     required String to,
     required String text,
   }) async {
-    final m = await _ref
-        .read(appApiProvider)
-        .messages
-        .postMessagesSend(
-          body: SendInput(lineId: lineId, to: to, text: text),
-        );
+    final Message m;
+    try {
+      m = await _ref
+          .read(appApiProvider)
+          .messages
+          .postMessagesSend(
+            body: SendInput(lineId: lineId, to: to, text: text),
+          );
+    } catch (e) {
+      // To show it, if it did go.
+      if (_mayHaveGone(e)) refreshMessages(_ref);
+      rethrow;
+    }
     refreshMessages(_ref);
     return m;
   }
 }
+
+/// The platform may have had the text, and no answer says what became of it: a
+/// second send could be a second text. Not when there was no connection (a Wi-Fi
+/// sign-in page in between counts as none), or when it was refused: a 4xx, or a
+/// 503, which takes nothing on. A 500 can come after the text went, and so can an
+/// answer this app can't read.
+bool _mayHaveGone(Object e) {
+  if (e is! DioException) return true;
+  if (e.response?.statusCode case final status?) {
+    return status < 400 || (status >= 500 && status != 503);
+  }
+  return switch (e.type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.badCertificate ||
+    DioExceptionType.cancel => false,
+    // Only while connecting: dio's adapter gives a later loss another type.
+    DioExceptionType.connectionError => e.error is! SocketException,
+    _ => e.error is! HandshakeException,
+  };
+}
+
+/// Under the box when a text failed.
+String sendFailedText(Object e) => _mayHaveGone(e)
+    ? 'This text may have gone. Check the conversation before you send it '
+          'again.'
+    : "The text didn't send. Try again.";
 
 // ------------------------------------------------------------- SMS parts
 

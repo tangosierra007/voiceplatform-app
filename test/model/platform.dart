@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:dio/dio.dart' show DioException, RequestOptions;
+
 import '../../tool/mock_server/fixtures.dart' as fx;
 import '../support/fake_api.dart';
 
@@ -15,9 +17,9 @@ class MemoryPlatform {
   MemoryPlatform(this.random) {
     api = FakeApi({
       for (final MapEntry(:key, :value) in _open.entries)
-        key: (r) => _answer(r, value, signedIn: false),
+        key: (r) => answer(r, value, signedIn: false),
       for (final MapEntry(:key, :value) in _personal.entries)
-        key: (r) => _answer(r, value, signedIn: true),
+        key: (r) => answer(r, value, signedIn: true),
     });
   }
 
@@ -36,7 +38,7 @@ class MemoryPlatform {
 
   final _tokens = <String, String>{}; // access token to device
   final _refresh = <String, String>{}; // device to refresh token
-  final _who = <String, String>{}; // device to person
+  final who = <String, String>{}; // device to person
   final passwords = <String, String>{}; // SIP user to password
   final revoked = <String>{};
   int _n = 0;
@@ -45,7 +47,7 @@ class MemoryPlatform {
       !refusesSip && passwords[user] == password;
 
   /// Whose SIP user it is, or null when the device is signed out.
-  String? personOf(String user) => revoked.contains(user) ? null : _who[user];
+  String? personOf(String user) => revoked.contains(user) ? null : who[user];
 
   void expireTokens() => _tokens.clear();
 
@@ -56,7 +58,7 @@ class MemoryPlatform {
     _tokens.removeWhere((_, d) => d == device);
   }
 
-  Future<Object?> _answer(
+  Future<Object?> answer(
     SeenRequest r,
     Object? Function(SeenRequest r, String device) f, {
     required bool signedIn,
@@ -65,7 +67,13 @@ class MemoryPlatform {
     try {
       final far = random.nextInt(6) == 0 ? 900 : 60;
       await Future<void>.delayed(Duration(milliseconds: random.nextInt(far)));
-      if (!network) throw const SocketException('no network');
+      if (!network) {
+        throw DioException.connectionError(
+          requestOptions: RequestOptions(),
+          reason: 'no network',
+          error: const SocketException('no network'),
+        );
+      }
       if (ill) return (503, {'error': 'unavailable', 'message': 'Later'});
       var device = '';
       if (signedIn) {
@@ -90,7 +98,7 @@ class MemoryPlatform {
   }
 
   static final _json = RegExp('"([a-zA-Z]+)":"([^"]*)"');
-  static String? _field(SeenRequest r, String name) =>
+  static String? field(SeenRequest r, String name) =>
       _json.allMatches(r.body).where((m) => m[1] == name).firstOrNull?.group(2);
 
   String _token(String device) {
@@ -101,27 +109,27 @@ class MemoryPlatform {
 
   late final _open = <String, Object? Function(SeenRequest, String)>{
     'POST /auth/qr/complete': (r, _) {
-      final who = _field(r, 'qrToken')!;
-      final device = 'd${++_n}$who';
-      _who[device] = who;
+      final person = field(r, 'qrToken')!;
+      final device = 'd${++_n}$person';
+      who[device] = person;
       return {
         'accessToken': _token(device),
         'accessExpiresAt': '2027-01-23T01:00:00Z',
         'refreshToken': _refresh[device] = 'r${++_n}',
         'refreshExpiresAt': '2027-01-23T01:00:00Z',
         'deviceId': device,
-        'me': _marked(fx.me(status: 'available'), who),
+        'me': marked(fx.me(status: 'available'), person),
       };
     },
     'POST /auth/refresh': (r, _) {
-      final device = _field(r, 'deviceId')!;
+      final device = field(r, 'deviceId')!;
       if (revoked.contains(device)) {
         return (
           401,
           {'error': 'device_revoked', 'message': 'This phone was signed out'},
         );
       }
-      if (_refresh[device] != _field(r, 'refreshToken')) {
+      if (_refresh[device] != field(r, 'refreshToken')) {
         return (401, {'error': 'refresh_invalid', 'message': 'Sign in again'});
       }
       return {
@@ -132,7 +140,7 @@ class MemoryPlatform {
       };
     },
     'POST /auth/sign-out': (r, _) {
-      revoke(_field(r, 'deviceId')!);
+      revoke(field(r, 'deviceId')!);
       return null;
     },
   };
@@ -153,27 +161,27 @@ class MemoryPlatform {
       'pushProvider': 'fcm',
       'pushParam': 'voiceplatform-app',
     },
-    'GET /me': (_, d) => _marked(fx.me(status: 'available'), _who[d]!),
-    'GET /me/caller-ids': (_, d) => _marked(fx.callerIds, _who[d]!),
-    'GET /history': (_, d) => _marked({
+    'GET /me': (_, d) => marked(fx.me(status: 'available'), who[d]!),
+    'GET /me/caller-ids': (_, d) => marked(fx.callerIds, who[d]!),
+    'GET /history': (_, d) => marked({
       'items': fx.history,
       'counts': {'missed': 1, 'voicemail': 1},
-    }, _who[d]!),
+    }, who[d]!),
     'POST /history/seen': (_, _) => null,
-    'GET /voicemail/boxes': (_, d) => _marked(fx.voicemailBoxes, _who[d]!),
+    'GET /voicemail/boxes': (_, d) => marked(fx.voicemailBoxes, who[d]!),
     'GET /voicemail/messages': (_, d) =>
-        _marked({'items': fx.voicemails}, _who[d]!),
-    'GET /messages/lines': (_, d) => _marked(fx.smsLines, _who[d]!),
+        marked({'items': fx.voicemails}, who[d]!),
+    'GET /messages/lines': (_, d) => marked(fx.smsLines, who[d]!),
     'GET /messages/threads': (_, d) =>
-        _marked({'items': fx.threads, 'unreadTotal': 1}, _who[d]!),
-    'GET /directory/colleagues': (_, d) => _marked({
+        marked({'items': fx.threads, 'unreadTotal': 1}, who[d]!),
+    'GET /directory/colleagues': (_, d) => marked({
       'total': fx.colleaguesTotal,
       'freeNow': 4,
       'items': _colleagues,
-    }, _who[d]!),
-    'GET /directory/teams': (_, d) => _marked(fx.teams, _who[d]!),
+    }, who[d]!),
+    'GET /directory/teams': (_, d) => marked(fx.teams, who[d]!),
     'GET /directory/shared-contacts': (_, d) =>
-        _marked(fx.sharedContacts, _who[d]!),
+        marked(fx.sharedContacts, who[d]!),
   };
 
   static final _colleagues = [
@@ -204,14 +212,14 @@ class MemoryPlatform {
   };
 
   /// [json] with every text a person would see marked as [who]'s.
-  static Object? _marked(Object? json, String who) => switch (json) {
+  static Object? marked(Object? json, String who) => switch (json) {
     final Map<Object?, Object?> m => <String, Object?>{
       for (final MapEntry(:key, :value) in m.entries)
         key! as String: _said.contains(key) && value is String
             ? '$value ${markOf(who)}'
-            : _marked(value, who),
+            : marked(value, who),
     },
-    final List<Object?> l => [for (final v in l) _marked(v, who)],
+    final List<Object?> l => [for (final v in l) marked(v, who)],
     _ => json,
   };
 }

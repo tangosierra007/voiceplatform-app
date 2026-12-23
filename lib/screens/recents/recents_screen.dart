@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../auth/auth.dart';
 import '../../calls/directory.dart';
 import '../../emergency/emergency.dart';
+import '../../engine/engine_provider.dart';
 import '../../features/recents/recents_data.dart';
 import '../../features/recents/recents_format.dart';
 import '../../features/recents/voicemail_actions.dart';
@@ -37,13 +38,44 @@ class RecentsScreen extends ConsumerStatefulWidget {
 class _RecentsScreenState extends ConsumerState<RecentsScreen> {
   late final VoicemailPlayerNotifier _player;
 
+  /// On the screen: the tabs keep this page when another is opened.
+  bool _shows = false;
+
+  /// The list and a call side by side.
+  bool _split = false;
+
   @override
   void initState() {
     super.initState();
     _player = ref.read(voicemailPlayerProvider.notifier);
-    // Opening Recents clears the missed-call part of the badge.
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Folded with a call beside the list that nobody picked: its voicemail goes
+    // from the screen with it.
+    final wide = isListDetailLayout(context);
+    if (_split && !wide && ref.read(pickedRecentProvider) == null) {
+      _stopUnlessListed();
+    }
+    _split = wide;
+    final shows = TickerMode.valuesOf(context).enabled;
+    if (shows == _shows) return;
+    _shows = shows;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(ref.read(markHistorySeenProvider)());
+      if (!mounted) return;
+      if (shows) {
+        // Opening Recents clears the missed-call part of the badge.
+        if (ref.read(returnFromCallProvider).take()) return;
+        unawaited(ref.read(markHistorySeenProvider)());
+      } else {
+        // Left over from a call that was gone before its screen could show.
+        ref.read(returnFromCallProvider).take();
+        // Not for a call, which only pauses it.
+        if (ref.read(callEngineProvider).activeCalls.isNotEmpty) return;
+        unawaited(_player.stop().catchError((_) {}));
+      }
     });
   }
 
@@ -87,7 +119,17 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
     return null;
   }
 
-  void _pick(String? id) => ref.read(pickedRecentProvider.notifier).pick(id);
+  void _pick(String? id) {
+    // The call's voicemail goes from the screen with it.
+    _stopUnlessListed();
+    ref.read(pickedRecentProvider.notifier).pick(id);
+  }
+
+  /// Under Voicemail the list has the player itself.
+  void _stopUnlessListed() {
+    if (ref.read(recentsFilterProvider) == RecentsFilter.voicemail) return;
+    unawaited(Future(_player.stop).catchError((_) {}));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -207,7 +249,10 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
                       controller: _listController(wide: true),
                       wide: true,
                       shownId: shown?.id,
-                      onPick: _pick,
+                      onPick: (id) => id == shown?.id
+                          // Beside the list already: its voicemail plays on.
+                          ? ref.read(pickedRecentProvider.notifier).pick(id)
+                          : _pick(id),
                     ),
             ),
           ],

@@ -59,18 +59,24 @@ class LiveEvents {
       Duration(seconds: 1 << math.min(math.max(failures - 1, 0), 5));
 
   final _out = StreamController<ServerEvent>.broadcast();
+  final _back = StreamController<void>.broadcast();
   StreamSubscription<ServerEvent>? _sub;
   Timer? _reconnect;
   Timer? _poll;
   bool _running = false;
   bool _presenceVisible = false;
   bool _gotEvent = false;
+  bool _wasLost = false;
   int _failures = 0;
   String? _etag;
   int _generation = 0;
 
   /// Presence snapshots and changes, badges; from the stream or polling.
   Stream<ServerEvent> get events => _out.stream;
+
+  /// The stream has events again after it was lost. Whatever changed meanwhile
+  /// went unsaid: `badges` comes only as a count changes.
+  Stream<void> get back => _back.stream;
 
   bool get isRunning => _running;
   bool get isStreamOpen => _sub != null;
@@ -93,6 +99,7 @@ class LiveEvents {
     // What failed before the app was away says nothing about now, and in
     // fallback one more failure would wait two minutes.
     _failures = 0;
+    _wasLost = false;
     _open();
     _updatePolling();
   }
@@ -110,6 +117,7 @@ class LiveEvents {
   Future<void> dispose() async {
     pause();
     await _out.close();
+    await _back.close();
   }
 
   void _open() {
@@ -133,6 +141,8 @@ class LiveEvents {
       _gotEvent = true;
       _failures = 0;
       _stopPolling();
+      if (_wasLost) _back.add(null);
+      _wasLost = false;
     }
     if (e.type == 'reauth') {
       final mine = ++_generation;
@@ -154,13 +164,17 @@ class LiveEvents {
   void _onError(int gen, Object e) {
     final silent =
         e is DioException && e.type == DioExceptionType.receiveTimeout;
-    if (silent && _gotEvent && gen == _generation) return _open();
+    if (silent && _gotEvent && gen == _generation) {
+      _wasLost = true;
+      return _open();
+    }
     _onFailure(gen);
   }
 
   void _onFailure(int gen) {
     if (gen != _generation || !_running) return;
     _sub = null;
+    _wasLost = true;
     _failures++;
     final delay = inFallback ? streamRetryInFallback : backoff(_failures);
     _reconnect = Timer(delay, _open);

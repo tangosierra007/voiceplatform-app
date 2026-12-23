@@ -22,6 +22,7 @@ import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/engine/engine_provider.dart';
 import 'package:voiceplatform_app/engine/kept_account.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
+import 'package:voiceplatform_app/features/auto_refresh.dart';
 import 'package:voiceplatform_app/features/recents/greetings.dart';
 import 'package:voiceplatform_app/features/recents/media_player.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
@@ -72,9 +73,22 @@ const _numbers = [
 ];
 
 class PhoneModel {
-  PhoneModel(this.t, this.seed, {required this.ios})
-    : random = Random(seed),
-      platform = MemoryPlatform(Random(seed ^ 0x5bd1e995));
+  PhoneModel(
+    this.t,
+    this.seed, {
+    required this.ios,
+    MemoryPlatform? platform,
+    this.live,
+    this.player,
+    this.retry,
+  }) : random = Random(seed),
+       platform = platform ?? MemoryPlatform(Random(seed ^ 0x5bd1e995));
+
+  /// In place of an event stream that says nothing, a player of no interest and
+  /// no second tries.
+  final LiveEvents? live;
+  final MediaPlayer Function(CallEngine)? player;
+  final Duration? Function(int count, Object error)? retry;
 
   final WidgetTester t;
   final int seed;
@@ -115,7 +129,7 @@ class PhoneModel {
     await t.pumpWidget(
       ProviderScope(
         key: UniqueKey(),
-        retry: (_, _) => null,
+        retry: retry ?? (_, _) => null,
         overrides: [
           sharedPreferencesProvider.overrideWithValue(sp),
           callEngineProvider.overrideWithValue(engine),
@@ -123,7 +137,11 @@ class PhoneModel {
             ios ? null : PhoneKept(engine),
           ),
           engineUiProvider.overrideWithValue(_ui),
-          liveEventsProvider.overrideWithValue(quietLiveEvents()),
+          liveEventsProvider.overrideWithValue(live ?? quietLiveEvents()),
+          // The same every run of a seed.
+          refreshSpreadProvider.overrideWithValue(
+            () => const Duration(seconds: 5),
+          ),
           appConfigProvider.overrideWith(NoConfigCheck.new),
           phoneLauncherProvider.overrideWithValue(phone),
           biometricsProvider.overrideWithValue(FakeBiometrics()),
@@ -150,7 +168,9 @@ class PhoneModel {
           ),
           addressBookScrubberProvider.overrideWithValue((_) {}),
           phoneExtrasProvider.overrideWithValue(extras),
-          mediaPlayerProvider.overrideWithValue(FakeMediaPlayer()),
+          mediaPlayerProvider.overrideWithValue(
+            player?.call(engine) ?? FakeMediaPlayer(),
+          ),
           greetingLeftoversProvider.overrideWithValue(() async {}),
         ],
         child: const VoicePlatformApp(),
@@ -251,11 +271,11 @@ class PhoneModel {
       b.handlePointerEvent(PointerUpEvent(pointer: p, position: at));
     },
     (e, s) => loose.add(
-      '$e, from ${_from(s)}, after ${done.skip(max(0, done.length - 4)).join(', ')}',
+      '$e, from ${from(s)}, after ${done.skip(max(0, done.length - 4)).join(', ')}',
     ),
   );
 
-  static String _from(StackTrace s) => '$s'
+  static String from(StackTrace s) => '$s'
       .split('\n')
       .where((l) => l.contains('package:voiceplatform_app'))
       .take(4)

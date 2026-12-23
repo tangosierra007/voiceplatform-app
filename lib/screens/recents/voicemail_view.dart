@@ -460,16 +460,14 @@ class VoicemailPlayerCard extends ConsumerWidget {
     VoicemailPlayerNotifier actions,
     VoicemailMessage m,
   ) async {
+    // Folding or another filter takes this card away; the words still show.
+    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await actions.toggle(m);
     } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text("This voicemail didn't play. Try again."),
-          ),
-        );
-      }
+      messenger?.showSnackBar(
+        const SnackBar(content: Text("This voicemail didn't play. Try again.")),
+      );
     }
   }
 
@@ -479,6 +477,7 @@ class VoicemailPlayerCard extends ConsumerWidget {
     VoicemailMessage m,
     String title,
   ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
     final shared = m.boxName != 'Mine';
     final yes = await vpAsk(
       context,
@@ -493,8 +492,7 @@ class VoicemailPlayerCard extends ConsumerWidget {
     try {
       await actions.delete(m);
     } on DioException catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      messenger?.showSnackBar(
         SnackBar(
           content: Text(
             e.response?.statusCode == 409

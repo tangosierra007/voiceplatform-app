@@ -257,12 +257,17 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
       // Every box on this conversation (this one, or a new one after a fold
       // or a reopen) follows the draft: see build.
       draft.removeSent(typed);
-    } catch (_) {
-      if (mounted) _error = "The text didn't send. Try again.";
+    } catch (e) {
+      if (mounted) _error = sendFailedText(e);
     } finally {
       if (mounted) setState(() => _sending = false);
     }
   }
+
+  /// Unfolding takes this page away by itself: a tap at that moment finds
+  /// nothing to go back from.
+  void _back() =>
+      context.canPop() ? context.pop() : context.go(Routes.messages);
 
   @override
   Widget build(BuildContext context) {
@@ -341,9 +346,9 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
                   button: true,
                   label: 'Back',
                   excludeSemantics: true,
-                  onTap: () => context.pop(),
+                  onTap: _back,
                   child: InkWell(
-                    onTap: () => context.pop(),
+                    onTap: _back,
                     child: SizedBox(
                       width: 48,
                       height: 48,
@@ -384,7 +389,19 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
           ),
         VpFit.list(
           child: messages.hasError && items.isEmpty
-              ? const VpEmpty("This conversation didn't load.")
+              ? SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      const VpEmpty("This conversation didn't load."),
+                      VpLink(
+                        'Try again',
+                        onTap: () => ref.invalidate(
+                          threadMessagesProvider(widget.threadId),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
               : ListView(
                   reverse: true,
                   padding: wide
@@ -737,9 +754,12 @@ class _ReplyBox extends StatelessWidget {
           if (error != null)
             Padding(
               padding: EdgeInsets.only(top: 6, left: wide ? 0 : 6),
-              child: Text(
-                error!,
-                style: VpType.caption.copyWith(color: c.statusBad),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  error!,
+                  style: VpType.caption.copyWith(color: c.statusBad),
+                ),
               ),
             ),
           if (countText != null)
@@ -791,8 +811,8 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
       if (mounted) {
         context.pushReplacement(MessagesScreen.threadPath(m.threadId));
       }
-    } catch (_) {
-      if (mounted) setState(() => _error = "The text didn't send. Try again.");
+    } catch (e) {
+      if (mounted) setState(() => _error = sendFailedText(e));
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -801,8 +821,9 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.vp;
+    final all = ref.watch(smsLinesProvider);
     final lines = [
-      for (final l in ref.watch(smsLinesProvider).value ?? const <SmsLine>[])
+      for (final l in all.value ?? const <SmsLine>[])
         if (l.canSend) l,
     ];
     final lineId =
@@ -864,6 +885,18 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
                 children: [
                   const VpPageTitle('New message'),
                   const SizedBox(height: 16),
+                  // Send stays off without one.
+                  if (all.hasError && !all.hasValue) ...[
+                    Text(
+                      "Your numbers to text from didn't load.",
+                      style: VpType.body.copyWith(color: c.textMuted),
+                    ),
+                    VpLink(
+                      'Try again',
+                      onTap: () => ref.invalidate(smsLinesProvider),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   _named(
                     'To: mobile number',
                     _to,
@@ -910,9 +943,12 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        _error!,
-                        style: VpType.caption.copyWith(color: c.statusBad),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _error!,
+                          style: VpType.caption.copyWith(color: c.statusBad),
+                        ),
                       ),
                     ),
                   const SizedBox(height: 16),

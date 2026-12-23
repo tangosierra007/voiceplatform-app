@@ -21,6 +21,7 @@ import 'package:voiceplatform_app/platform/phone.dart';
 import 'package:voiceplatform_app/engine/engine_provider.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
+import 'package:voiceplatform_app/features/auto_refresh.dart';
 import 'package:voiceplatform_app/features/me/me_data.dart';
 import 'package:voiceplatform_app/features/messages/messages_data.dart';
 import 'package:voiceplatform_app/features/recents/greetings.dart';
@@ -126,6 +127,10 @@ Future<Widget> appUnderTest({
   /// In place of the fixture's texts (refresh tests).
   ThreadPage Function(String? line)? threads,
   List<Message> Function(String id)? threadMessages,
+  List<SmsLine> Function()? smsLines,
+
+  /// How long the lists wait once the stream is back (auto_refresh.dart).
+  Duration refreshSpread = Duration.zero,
 }) async {
   SharedPreferences.setMockInitialValues({
     if (theme != ThemePreference.system)
@@ -144,6 +149,7 @@ Future<Widget> appUnderTest({
       if (status != null) shellStatusProvider.overrideWithValue(status),
       callEngineProvider.overrideWithValue(e),
       liveEventsProvider.overrideWithValue(live ?? quietLiveEvents()),
+      refreshSpreadProvider.overrideWithValue(() => refreshSpread),
       if (!realAuth)
         authProvider.overrideWith(() => authController ?? ScriptedAuth(auth)),
       appConfigProvider.overrideWith(() => NoConfigCheck(config)),
@@ -236,7 +242,9 @@ Future<Widget> appUnderTest({
             voicemail?.messages(box: box) ?? fixtureVoicemails(box: box),
       ),
       greetingsProvider.overrideWith((ref) async => fixtureGreetings()),
-      smsLinesProvider.overrideWith((ref) async => fixtureLines()),
+      smsLinesProvider.overrideWith(
+        (ref) async => smsLines?.call() ?? fixtureLines(),
+      ),
       threadsProvider.overrideWith(
         (ref, line) async =>
             threads?.call(line) ?? fixtureThreads(lineId: line),
