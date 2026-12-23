@@ -139,6 +139,22 @@ jobs:
       - run: flutter pub get
       - name: Debug APK
         run: flutter build apk --debug --build-number=${{ github.run_number }}
+      - name: Cache Robolectric's Android jars
+        # Robolectric downloads android-all-instrumented from Maven Central when
+        # the tests start, into ~/.m2 (not Gradle's cache, so setup-java's cache
+        # misses it). Maven Central answers runners 429 at times, and the three
+        # Robolectric classes then fail with initializationError (task 3543: 6
+        # runs in 14 days, each green again on the same commit).
+        # The key is the files that name the jars: Robolectric's version
+        # (build.gradle.kts) and the SDKs the tests ask for (@Config, src/test).
+        # A run restores only its own branch's (or PR's), its base's or main's
+        # caches, and no Gradle file here has mavenLocal(): only these tests
+        # read ~/.m2, never a build.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('packages/vp_linphone/android/build.gradle.kts', 'packages/vp_linphone/android/src/test/**') }}
+          restore-keys: robolectric-${{ runner.os }}-
       - name: Kotlin unit tests (vp_linphone, the emergency backstop included)
         # TJ approved this step (3 Nov). RulesTest checks the native emergency
         # rule against the table the Dart rule is tested on. Here, after the
