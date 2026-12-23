@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../calls/call_actions.dart' show callBookProvider;
@@ -54,8 +55,14 @@ sealed class AuthState {
 }
 
 /// Reading the stored session at start.
+///
+/// [unreadable]: the phone's storage has failed several times with the app in
+/// front, so the start screen offers to try again. Still starting, not
+/// signed out: nobody knows yet whether there is a session, and one there is
+/// must go on taking calls.
 final class AuthStarting extends AuthState {
-  const AuthStarting();
+  const AuthStarting({this.unreadable = false});
+  final bool unreadable;
 }
 
 /// No session. [notice] is shown on AppSignIn (for example a link opened on
@@ -324,12 +331,82 @@ class AuthController extends Notifier<AuthState> {
     );
   }
 
-  Future<void> _restore() async {
+  /// Reads that failed with the app in front are tried again after these
+  /// waits: the phone is unlocked, so it is a hiccup.
+  static const _storageWaits = [
+    Duration(milliseconds: 300),
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+  ];
+
+  static bool get _inFront =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  StreamSubscription<void>? _resumes;
+  Future<void>? _restoring;
+
+  /// A link that is no use here, opened before the start had read who is signed
+  /// in: said after it, if nobody is.
+  String? _startNotice;
+
+  /// The storage has not been read yet; [_epoch] when that began.
+  int? _unreadSince;
+
+  Future<void> _restore() =>
+      _restoring ??= _readSession().whenComplete(() => _restoring = null);
+
+  /// The start screen's "Try again", and each return to the front, until the
+  /// storage has been read or someone has signed in.
+  Future<void> restoreAgain() async {
+    if (!ref.mounted || _unreadSince != _epoch) return;
+    if (state is AuthStarting) state = const AuthStarting();
+    await _restore();
+  }
+
+  /// The start screen's "Sign in again": a Keystore key can be gone
+  /// for good, and then neither trying again nor a restart helps.
+  Future<void> startOver() async {
+    if (!ref.mounted || _unreadSince != _epoch) return;
+    await signOutLocally(notice: SignInFailure.signInAgain);
+  }
+
+  /// What the phone's storage holds, or null when it can't be read for now. A
+  /// failure is never taken for signed out.
+  Future<({StoredSession? session})?> _readStorage() async {
+    final epoch = _unreadSince = _epoch;
+    for (var i = 0; ; i++) {
+      try {
+        final session = await _store.read();
+        if (!ref.mounted || epoch != _epoch) return null;
+        _unreadSince = null;
+        return (session: session);
+      } catch (_) {}
+      if (!ref.mounted || epoch != _epoch) return null;
+      if (!_inFront) break;
+      if (i == _storageWaits.length) {
+        if (state is AuthStarting) state = const AuthStarting(unreadable: true);
+        break;
+      }
+      await Future<void>.delayed(_storageWaits[i]);
+      if (!ref.mounted || epoch != _epoch) return null;
+    }
+    if (_resumes == null) {
+      final sub = _resumes = ref
+          .read(appResumesProvider)
+          .listen((_) => unawaited(restoreAgain()));
+      ref.onDispose(sub.cancel);
+    }
+    return null;
+  }
+
+  Future<void> _readSession() async {
     final epoch = _epoch;
     StoredSession? stored;
     final bool unfinished;
     try {
-      stored = await _store.read();
+      final read = await _readStorage();
+      if (read == null) return;
+      stored = read.session;
       unfinished = await _signOutUnfinished(stored);
     } finally {
       // A sign-out made offline last time goes before anything else is asked,
@@ -340,14 +417,12 @@ class AuthController extends Notifier<AuthState> {
     if (unfinished) {
       final s = state;
       return _leave(
-        notice: s is NotSignedIn ? s.notice : null,
+        notice: s is NotSignedIn ? s.notice : _startNotice,
         deviceId: stored?.deviceId,
       );
     }
     if (stored == null) {
-      // A link opened the app cold and already answered (for example "This
-      // link only signs in the phone that asked for it"): keep its notice.
-      if (state is AuthStarting) state = const NotSignedIn();
+      if (state is AuthStarting) state = NotSignedIn(notice: _startNotice);
       return;
     }
     // Signed in at once (offline still opens the app); the access token
@@ -415,6 +490,8 @@ class AuthController extends Notifier<AuthState> {
         ),
       ),
     );
+    // Another address meanwhile, or signed in: this one is over.
+    if (!identical(ref.read(pendingSignInProvider), p)) return;
     final now = _now();
     ref
         .read(pendingSignInProvider.notifier)
@@ -435,7 +512,14 @@ class AuthController extends Notifier<AuthState> {
   Future<void> completeWithLink(String requestId, String linkToken) async {
     final p = ref.read(pendingSignInProvider);
     if (p == null || p.requestId != requestId) {
-      state = const NotSignedIn(notice: SignInFailure.notThisPhone);
+      if (state is AuthStarting) {
+        // Someone may well be signed in: the sign-in page would say otherwise.
+        _startNotice = SignInFailure.notThisPhone;
+      } else {
+        // Not const: the same words again are said again.
+        // ignore: prefer_const_constructors
+        state = NotSignedIn(notice: SignInFailure.notThisPhone);
+      }
       throw const SignInFailure(
         SignInFailure.notThisPhone,
         code: 'not_this_phone',
@@ -449,6 +533,7 @@ class AuthController extends Notifier<AuthState> {
 
   Future<void> _completeEmail({String? code, String? linkToken}) async {
     final p = _pending();
+    final under = _epoch;
     await _oldSignOutFirst();
     final key = await _keys.publicKey();
     final session = await _call(
@@ -463,7 +548,7 @@ class AuthController extends Notifier<AuthState> {
         ),
       ),
     );
-    await _signedIn(session);
+    await _signedIn(session, under);
   }
 
   /// "Scan the QR code instead", or a `vpapp://signin/<token>` link.
@@ -471,6 +556,7 @@ class AuthController extends Notifier<AuthState> {
       _explained(() => _completeQr(qrToken));
 
   Future<void> _completeQr(String qrToken) async {
+    final under = _epoch;
     await _oldSignOutFirst();
     final key = await _keys.publicKey();
     final session = await _call(
@@ -482,15 +568,34 @@ class AuthController extends Notifier<AuthState> {
         ),
       ),
     );
-    await _signedIn(session);
+    await _signedIn(session, under);
   }
 
-  Future<void> _signedIn(Session s) async {
+  /// [under] is the [_epoch] it was asked under. A slow answer can come after
+  /// somebody has signed in another way (the code, then a QR code): whoever is in
+  /// stays in, and the platform hears that this one isn't used.
+  Future<void> _signedIn(Session s, int under) async {
+    if (under != _epoch) {
+      final now = state;
+      // The platform may give a phone the same device id again: ending that one
+      // would sign out whoever is in.
+      if (now is! SignedIn || now.deviceId != s.deviceId) {
+        unawaited(_signOuts.tell(s.accessToken, null));
+      }
+      throw _tooLate;
+    }
     _moveOn();
     _refreshing = null;
-    await _store.write(
-      StoredSession(deviceId: s.deviceId, refreshToken: s.refreshToken),
-    );
+    try {
+      await _store.write(
+        StoredSession(deviceId: s.deviceId, refreshToken: s.refreshToken),
+      );
+    } catch (_) {
+      // No sign-in without it, and the platform must not count this phone.
+      await _did(_store.clear);
+      unawaited(_signOuts.tell(s.accessToken, null));
+      rethrow;
+    }
     if (_uncleared) {
       // Written over: the last sign-out is finished.
       _uncleared = false;
@@ -1099,7 +1204,11 @@ class AuthController extends Notifier<AuthState> {
   /// Runs an API call and turns failures into [SignInFailure] (or AppBasic).
   Future<T> _call<T>(Future<T> Function() f) => _explained(() => _ask(f));
 
+  /// Nothing to say: somebody has signed in since.
+  static const _tooLate = SignInFailure('', code: 'too_late');
+
   Future<T> _ask<T>(Future<T> Function() f) async {
+    final under = _epoch;
     try {
       return await f();
     } on DioException catch (e) {
@@ -1117,6 +1226,7 @@ class AuthController extends Notifier<AuthState> {
           data['error'] == 'licence_basic') {
         final refusal = LicenceRefusal.fromJson(data);
         await _keepRefusalDiagnostic(refusal);
+        if (under != _epoch) throw _tooLate;
         state = LicenceRefused(refusal);
         throw const SignInFailure('', code: 'licence_basic');
       }

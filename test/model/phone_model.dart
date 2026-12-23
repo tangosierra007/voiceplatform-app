@@ -723,13 +723,14 @@ class PhoneModel {
         '· on hold',
         {CallState.heldByMe, CallState.heldByRemote, CallState.transferring},
       ),
-      ('· on this call', {CallState.connected}),
+      (RegExp('· (on this call|connected)'), {CallState.connected}),
       ('· calling', {CallState.dialling, CallState.ringing}),
     ]) {
       final said = find.textContaining(words).evaluate().length;
       final are = others.values.where(right.contains).length;
       if (said != are) {
-        _broken('$said others are said to be "$words" of $others');
+        final what = words is RegExp ? words.pattern : words;
+        _broken('$said others are said to be "$what" of $others');
       }
     }
     if (controls.containsKey('Complete transfer') && others.isEmpty) {

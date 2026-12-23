@@ -98,7 +98,12 @@ class _Open {
 }
 
 class ListsPlatform extends MemoryPlatform {
-  ListsPlatform(super.random, this.now, {required this.badgesOnOpen}) {
+  ListsPlatform(
+    super.random,
+    DateTime Function() now, {
+    required this.badgesOnOpen,
+  }) {
+    this.now = now;
     void on(String route, Object? Function(SeenRequest, Lists) f) =>
         api.routes[route] = (r) => answer(
           r,
@@ -176,8 +181,6 @@ class ListsPlatform extends MemoryPlatform {
       _threadRoutes('${t['id']}');
     }
   }
-
-  final DateTime Function() now;
 
   /// The mock server says the counts as a stream opens. The contract promises
   /// them only "when either changes".

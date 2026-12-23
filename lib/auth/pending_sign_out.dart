@@ -96,7 +96,11 @@ abstract interface class PendingSignOutStore {
 /// them. One item, so it is written whole or not at all.
 class SecurePendingSignOutStore implements PendingSignOutStore {
   SecurePendingSignOutStore([FlutterSecureStorage? storage])
-    : _s = storage ?? const FlutterSecureStorage();
+    : _s =
+          storage ??
+          const FlutterSecureStorage(
+            aOptions: SecureSessionStore.androidOptions,
+          );
 
   final FlutterSecureStorage _s;
   static const _key = 'vp.pendingSignOuts';

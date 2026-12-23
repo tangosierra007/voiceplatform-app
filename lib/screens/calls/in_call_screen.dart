@@ -421,7 +421,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
   }
 
   /// A refused key is said. Not when the call is connected: whatever refused it
-  /// has passed, and the user can only press on. Both engines queue the keys, so
+  /// has passed, and the user can only press on. The engine queues the keys, so
   /// a key pressed soon after another isn't refused (`EngineTones`).
   Future<void> _sendKey(String callId, String key) async {
     try {
@@ -560,7 +560,7 @@ class _HeldBar extends ConsumerWidget {
     final live = call.state == CallState.connected;
     final calling =
         call.state == CallState.dialling || call.state == CallState.ringing;
-    final text = isTransfer
+    final text = isTransfer && !live
         ? '$name · on hold, to transfer'
         : live
         ? isMerged

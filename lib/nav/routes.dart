@@ -25,6 +25,7 @@ import '../screens/signin/code_screen.dart';
 import '../screens/signin/qr_screen.dart';
 import '../screens/signin/sign_in_screen.dart';
 import '../screens/signin/signed_out_screen.dart';
+import '../screens/signin/starting_screen.dart';
 import '../screens/signin/update_screen.dart';
 import '../shell/app_shell.dart';
 import '../shell/shell_status.dart';
@@ -330,7 +331,8 @@ class _Starting extends StatelessWidget {
   const _Starting();
 
   @override
-  Widget build(BuildContext context) => ColoredBox(color: context.vp.canvas);
+  Widget build(BuildContext context) =>
+      ColoredBox(color: context.vp.canvas, child: const StartingScreen());
 }
 
 /// Goes along (`extra`) when a call has ended and another takes its place on

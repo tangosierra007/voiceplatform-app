@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -53,124 +55,134 @@ class _BasicScreenState extends ConsumerState<BasicScreen> {
       color: c.text,
     );
 
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: VpFitPage(
-          side: 28,
-          stretch: true,
-          children: [
-            const SizedBox(height: 60),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: VpIconTile(
-                icon: VpIcon.lock,
-                size: 64,
-                radius: 18,
-                iconSize: 30,
-                background: c.surface,
-                border: c.border,
-                colour: c.text,
+    // Back leaves the refusal as "Use a different email" does: kept, it would
+    // put this page over whatever is opened next. Not when a link has ended the
+    // refusal, which takes this page away as well.
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop || ref.read(authProvider) is! LicenceRefused) return;
+        final leaving = ref.read(authProvider.notifier);
+        scheduleMicrotask(leaving.useDifferentEmail);
+      },
+      child: Scaffold(
+        body: SafeArea(
+          bottom: false,
+          child: VpFitPage(
+            side: 28,
+            stretch: true,
+            children: [
+              const SizedBox(height: 60),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: VpIconTile(
+                  icon: VpIcon.lock,
+                  size: 64,
+                  radius: 18,
+                  iconSize: 30,
+                  background: c.surface,
+                  border: c.border,
+                  colour: c.text,
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Semantics(
-              header: true,
-              child: VpWordSafeText(
-                'This app needs an Advanced licence',
-                style: vpTitle(context),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Your extension${ext.isEmpty ? '' : ', $ext,'} is on Basic. '
-              'Basic covers a desk phone with calls charged as they go. '
-              'The mobile and desktop app comes with Advanced.',
-              style: vpMuted(context),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: c.surface,
-                border: Border.all(color: c.border),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      tick,
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Your desk phone keeps working',
-                          style: row,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      tick,
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Voicemail still arrives by email',
-                          style: row,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const VpFit.gap(16, least: 16, fill: true),
-            if (_sent)
+              const SizedBox(height: 16),
               Semantics(
-                liveRegion: true,
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: c.success100,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    "We've asked your admin. They'll get a notification and an email.",
-                    style: VpType.bodyStrong.copyWith(color: c.text),
-                  ),
+                header: true,
+                child: VpWordSafeText(
+                  'This app needs an Advanced licence',
+                  style: vpTitle(context),
                 ),
-              )
-            else
-              VpButton(
-                label: 'Ask my admin to upgrade',
-                busy: _busy,
-                onPressed: _ask,
               ),
-            if (_error != null) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
               Text(
-                _error!,
-                style: VpType.small.copyWith(
-                  color: c.statusBad,
-                  fontWeight: FontWeight.w700,
-                  fontVariations: const [FontVariation('wght', 700)],
+                'Your extension${ext.isEmpty ? '' : ', $ext,'} is on Basic. '
+                'Basic covers a desk phone with calls charged as they go. '
+                'The mobile and desktop app comes with Advanced.',
+                style: vpMuted(context),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  border: Border.all(color: c.border),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        tick,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Your desk phone keeps working',
+                            style: row,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        tick,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Voicemail still arrives by email',
+                            style: row,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
+              const VpFit.gap(16, least: 16, fill: true),
+              if (_sent)
+                Semantics(
+                  liveRegion: true,
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: c.success100,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      "We've asked your admin. They'll get a notification and an email.",
+                      style: VpType.bodyStrong.copyWith(color: c.text),
+                    ),
+                  ),
+                )
+              else
+                VpButton(
+                  label: 'Ask my admin to upgrade',
+                  busy: _busy,
+                  onPressed: _ask,
+                ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _error!,
+                  style: VpType.small.copyWith(
+                    color: c.statusBad,
+                    fontWeight: FontWeight.w700,
+                    fontVariations: const [FontVariation('wght', 700)],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              VpButton(
+                label: 'Use a different email',
+                kind: VpButtonKind.ghost,
+                large: false,
+                height: VpSize.controlHeight,
+                onPressed: () =>
+                    ref.read(authProvider.notifier).useDifferentEmail(),
+              ),
+              SizedBox(height: 20 + vpBottomInset(context)),
             ],
-            const SizedBox(height: 10),
-            VpButton(
-              label: 'Use a different email',
-              kind: VpButtonKind.ghost,
-              large: false,
-              height: VpSize.controlHeight,
-              onPressed: () =>
-                  ref.read(authProvider.notifier).useDifferentEmail(),
-            ),
-            SizedBox(height: 20 + vpBottomInset(context)),
-          ],
+          ),
         ),
       ),
     );

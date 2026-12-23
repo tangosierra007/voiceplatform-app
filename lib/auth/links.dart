@@ -86,7 +86,7 @@ class _SignInLinkListenerState extends ConsumerState<SignInLinkListener> {
           await auth.completeWithLink(requestId, linkToken);
       }
     } on SignInFailure catch (e) {
-      if (e.message.isNotEmpty && e.code != 'not_this_phone') {
+      if (mounted && e.message.isNotEmpty && e.code != 'not_this_phone') {
         auth.showNotice(e.message);
       }
     }
