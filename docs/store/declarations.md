@@ -51,7 +51,7 @@ Submitted for review on 23 Dec 2026 at 08:07 by TJ, and approved and published a
 | Item | Entered |
 | --- | --- |
 | Privacy policy | The published copy of `privacy-policy.md` (its link is in `listing.md`). |
-| App access | Restricted: sign-in needed. Sign-in details for the store reviewer are saved as "Store reviewer account", typed by TJ (`reviewer-notes.md`). The reviewer account must be open whenever the app is in review: from the submission until Google's review result (TJ, 23 Dec 06:45), then turned off (TJ's step on production). |
+| App access | Restricted: sign-in needed. Sign-in details for the store reviewer are saved as "Store reviewer account", typed by TJ (`reviewer-notes.md`). The reviewer account must be open whenever the app is in review: from the submission until Google's review result (TJ, 23 Dec 06:45). It stays on through the Production review that follows (TJ's step on production). |
 | Ads | No ads. |
 | Content rating | Everyone; PEGI Parental guidance. The questionnaire says users interact (calls and texts between users). |
 | Target audience | 18 and over. |

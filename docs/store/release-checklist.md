@@ -16,7 +16,8 @@ For TJ and mobile-lead together. Internal testing only; nothing else in Play Con
   - content rating, target audience 18 and over, the privacy policy link, ads, Data safety (`data-safety.md`), and the full-screen intent and health apps declarations (`declarations.md`);
   - trader status.
 - Play Console shows no pending changes ("Last published on 23 December 2026"). TJ's later press at 11:24 found nothing pending.
-- **Reviewer account:** turned off once the result is in (TJ's 06:45 rule: on from the submission until the result). That's TJ's step on production; this repo doesn't record when it's done. Its details are never written here (`reviewer-notes.md`).
+- **Reviewer account: stays on until the Production review result** (TJ's 06:45 rule, on from the submission until the result, now runs to the Production result, because a Production submission follows and Google reviews it too). If it was turned off after the Alpha result, it's turned back on before the Production submission. That's TJ's step on production. Its details are never written here (`reviewer-notes.md`).
+- **Next: Production,** Australia only, with managed publishing on (TJ, 23 Dec): after Google approves, the release waits until TJ presses Publish. Production stays in TJ's Play Console.
 - **Play Console changes stay TJ's job,** including any wording or declaration Google asks to change. Claude only writes up what Google asks for.
 
 **v1.0.9: what Google review needs again**
