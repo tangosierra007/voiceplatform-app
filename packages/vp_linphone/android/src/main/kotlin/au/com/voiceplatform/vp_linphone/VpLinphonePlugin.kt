@@ -6,6 +6,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.PowerManager
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -62,9 +63,14 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
             if (a === activity) LinphoneEngine.onAppResumed()
         }
         override fun onActivityCreated(a: Activity, state: Bundle?) {}
-        override fun onActivityStarted(a: Activity) {}
+        // B989: whether the app is in front when a call rings ([AppFront]).
+        override fun onActivityStarted(a: Activity) {
+            if (a === activity) AppFront.app.activityStarted()
+        }
         override fun onActivityPaused(a: Activity) {}
-        override fun onActivityStopped(a: Activity) {}
+        override fun onActivityStopped(a: Activity) {
+            if (a === activity) AppFront.app.activityStopped(screenOn = screenOn())
+        }
         override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
         override fun onActivityDestroyed(a: Activity) {}
     }
@@ -135,7 +141,12 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
         activity?.application?.unregisterActivityLifecycleCallbacks(resumeCallbacks)
         activityBinding = null
         activity = null
+        AppFront.app.activityGone()
     }
+
+    /** False once the screen has gone off (PowerManager.isInteractive); true where it can't be told. */
+    private fun screenOn(): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isInteractive != false
 
     /**
      * The launcher activity is exported, so its intent extras are never
@@ -234,6 +245,18 @@ class VpLinphonePlugin : FlutterPlugin, ActivityAware, VpLinphoneHostApi {
     // (FU69: a permission prompt then opens behind it).
     override fun isKeyguardLocked(): Boolean =
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    // B989: the app asks as the last call's screen closes. Not while another
+    // call rings or is up (that call keeps the hand-back for itself); over
+    // the lock screen the activity no longer shows when locked (onCall), so
+    // the lock screen comes back and, after unlocking, the app that was in
+    // front before.
+    override fun moveToBackAfterCall(): Boolean {
+        if (LinphoneEngine.hasLiveCall || !AppFront.app.takeHandBack()) return false
+        val a = activity ?: return false
+        LinphoneEngine.logLine("TELECOM", "last call ended: back to the app or lock screen in front when it rang")
+        return a.moveTaskToBack(true)
+    }
     override fun pushTokenUnsent(): Boolean = PushTokenFlag.isUnsent(context)
     override fun markPushTokenSent() = PushTokenFlag.markSent(context)
 }

@@ -70,6 +70,9 @@ object LinphoneEngine {
 
     private var pendingUnregister: (() -> Unit)? = null
 
+    /** The edge refused the account's password: no re-REGISTER until new credentials. */
+    private val hold = RegisterHold(::pauseHeldAccount)
+
     /** Outgoing call states whose reply may carry X-VP-Caller-Applied (180/183, 200). */
     private val APPLIED_STATES = setOf(
         Call.State.OutgoingRinging,
@@ -238,6 +241,8 @@ object LinphoneEngine {
         // after placeCall. Left at its default, liblinphone reads that as a loss
         // and pauses a call already answered, for good: *97 on a fresh start.
         config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
+        // A REFER from the far end never makes this device call anyone (default 1: liblinphone dials the Refer-To itself).
+        config.setInt("sip", "auto_accept_refer", 0)
         val c = factory.createCoreWithConfig(config, context)
         coreInstance = lastInstance
         try {
@@ -251,6 +256,7 @@ object LinphoneEngine {
         }
         core = c
         log("core started ${c.version}")
+        log("auto_accept_refer ${c.config.getInt("sip", "auto_accept_refer", 1)}")
         emitAudio()
     }
 
@@ -570,15 +576,19 @@ object LinphoneEngine {
     fun updatePush(provider: String, prid: String, param: String) {
         val acc = account ?: throw VpFlutterError("not_registered", "No account")
         scrubber.addSecret(prid)
-        val params = acc.params.clone()
-        applyPush(params, provider, prid, param)
-        acc.setParams(params)
-        acc.refreshRegister()
+        // A held account isn't touched: new Contact params would send its
+        // refused password again. The store keeps the new token either way.
+        val refreshed = hold.refreshUnlessHeld {
+            val params = acc.params.clone()
+            applyPush(params, provider, prid, param)
+            acc.setParams(params)
+            acc.refreshRegister()
+        }
         appContext?.let { ctx ->
             val store = CredentialStore(ctx)
             store.load()?.let { store.save(it.copy(pushProvider = provider, pushPrid = prid, pushParam = param)) }
         }
-        log("push params updated")
+        log(if (refreshed) "push params updated" else "push params stored; the account is held (refused), not refreshed")
     }
 
     fun unregister(done: () -> Unit) {
@@ -639,7 +649,23 @@ object LinphoneEngine {
         c.clearAllAuthInfo()
         account = null
         authInfo = null
+        hold.onNewAccount()
         scrubber.clearSecrets()
+    }
+
+    /**
+     * [RegisterHold]'s pause: stops liblinphone's own re-REGISTERs of the
+     * refused account (its refresher). Posted, so not from inside
+     * liblinphone's registration callback; skipped if the account changed.
+     */
+    private fun pauseHeldAccount() {
+        val acc = account ?: return
+        main.post {
+            if (acc == account && !hold.mayRefresh()) {
+                acc.pauseRegister()
+                log("registration paused until new credentials")
+            }
+        }
     }
 
     private fun emitRegistration(event: RegistrationMsg) = listeners.forEach { it.onRegistration(event) }
@@ -651,17 +677,24 @@ object LinphoneEngine {
             RegistrationState.Progress -> RegistrationMsg(RegStateMsg.PROGRESS)
             RegistrationState.Ok -> {
                 appContext?.let { VpPush.get(it).onRegistered() }
+                if (acc == account) hold.onRegistered()
                 RegistrationMsg(RegStateMsg.OK, sipCode = 200)
             }
             RegistrationState.Cleared -> RegistrationMsg(RegStateMsg.CLEARED)
             RegistrationState.Failed -> {
                 val ei = acc.errorInfo
                 val code = ei.protocolCode
-                RegistrationMsg(
-                    RegStateMsg.FAILED,
-                    Mapping.registrationFailure(code, acc.error, ei.phrase),
-                    if (code > 0) code.toLong() else null,
-                )
+                val failure = Mapping.registrationFailure(code, acc.error, ei.phrase)
+                val sipCode = if (code > 0) code.toLong() else null
+                // 401, 407 or 403: liblinphone would send the same password
+                // again every minute, and the edge bans the address (an
+                // office's, shared) after 5 failures in 10 minutes. Held until
+                // new credentials. Network, timeout and TLS failures are
+                // retried as before.
+                if (acc == account && pendingUnregister == null && hold.onFailed(failure, sipCode)) {
+                    log("registration refused ($code): held until new credentials")
+                }
+                RegistrationMsg(RegStateMsg.FAILED, failure, sipCode)
             }
             RegistrationState.Refreshing -> null // still registered
         }
@@ -749,6 +782,8 @@ object LinphoneEngine {
             ?: throw VpFlutterError("invalid_state", "Call could not be placed")
         val t = track(call)
         log("call ${t.id} outgoing")
+        // B989: a call the user placed from the app never hands the phone back.
+        AppFront.app.dialled()
         service?.let { TelecomBridge.placeOutgoing(it, TelecomBridge.CallInfo(t.id, false, Rules.dialString(number), null)) }
         emitCall(t)
         return t.id
@@ -982,6 +1017,9 @@ object LinphoneEngine {
     /** A tracked call's state, or null if it isn't tracked (main thread). */
     fun callState(callId: String): CallStateMsg? = calls[callId]?.state
 
+    /** Another call is ringing, being dialled or up (not ended). */
+    fun hasOtherLiveCall(callId: String): Boolean = calls.values.any { it.id != callId && it.state != CallStateMsg.ENDED }
+
     /** Another call is connected, held or being transferred: [callId] would be a waiting call. */
     fun hasOtherCallUp(callId: String): Boolean = calls.values.any {
         it.id != callId && (it.state == CallStateMsg.CONNECTED || it.state == CallStateMsg.HELD_BY_ME ||
@@ -1050,8 +1088,11 @@ object LinphoneEngine {
             }
             val acc = account
             if (acc != null) {
-                acc.refreshRegister()
-                log("push wake: registration refreshed")
+                if (hold.refreshUnlessHeld { acc.refreshRegister() }) {
+                    log("push wake: registration refreshed")
+                } else {
+                    log("push wake: not refreshed, the edge refused this account's password (held until new credentials)")
+                }
                 return@requestStart
             }
             val record = CredentialStore(context).load()
@@ -1172,7 +1213,10 @@ object LinphoneEngine {
                     updatePush(r.pushProvider, prid, r.pushParam)
                     PushTokenFlag.setUnsent(app)
                 } else {
-                    account?.refreshRegister()
+                    val acc = account
+                    if (acc != null && !hold.refreshUnlessHeld { acc.refreshRegister() }) {
+                        log("background registration: not refreshed, the account is held (refused)")
+                    }
                 }
                 log("background registration: engine running, refreshed${if (prid != null) " with a new push token" else ""}")
                 done(BackgroundRegistration.Outcome.ENGINE_RUNNING)
@@ -1268,6 +1312,9 @@ object LinphoneEngine {
         reachable: Boolean = core?.isNetworkReachable ?: true,
     ): RegistrationMsg = if (account != null && !reachable) {
         RegistrationMsg(RegStateMsg.FAILED, RegFailureMsg.NETWORK)
+    } else if (account != null && hold.held) {
+        // Held after a refusal: still refused, whatever liblinphone's state.
+        RegistrationMsg(RegStateMsg.FAILED, hold.refusal, hold.refusedCode)
     } else when (account?.state) {
         RegistrationState.Ok, RegistrationState.Refreshing -> RegistrationMsg(RegStateMsg.OK, sipCode = 200)
         RegistrationState.Progress -> RegistrationMsg(RegStateMsg.PROGRESS)
@@ -1425,6 +1472,8 @@ object LinphoneEngine {
             judge = { s -> endIfInsecure(t, s) },
         )
         if (endingNow) return
+        // A far end's REFER (auto_accept_refer 0: nothing dialled) is an event, not a state: the call stays as it was.
+        if (state == Call.State.Referred && !t.transferring) return
         var mapped = Mapping.callState(state) ?: return
         if (mapped == CallStateMsg.CONNECTED && t.connectedAt == null) t.connectedAt = System.currentTimeMillis()
         if (t.transferring && mapped != CallStateMsg.ENDED) mapped = CallStateMsg.TRANSFERRING
