@@ -37,6 +37,14 @@ String callsShow(CallerId? id) {
   return 'Calls show ${formatAuNumber(id.value)}';
 }
 
+/// [callsShow] without "Calls show", for a chip too narrow for the whole
+/// line (200 % text): "03 5550 1200", "Withheld", "Your number".
+String callsShowShort(CallerId? id) {
+  if (id == null) return 'Your number';
+  if (id.value == 'withheld') return 'Withheld';
+  return formatAuNumber(id.value);
+}
+
 /// My status for the keypad chip: Available, Do not disturb, Away.
 final myStatusProvider = NotifierProvider<MyStatusNotifier, StatusStatus?>(
   MyStatusNotifier.new,
@@ -97,4 +105,26 @@ class OfflineNotifier extends Notifier<bool> {
 
   /// Tests and the debug menu.
   void set(bool offline) => state = offline;
+}
+
+/// The edge refused this phone's SIP credentials (401 or 403 on REGISTER):
+/// the engine stopped sending them (task 3445). The status chip says "Not
+/// connected", and a tap asks for new ones.
+final registrationRefusedProvider =
+    NotifierProvider<RegistrationRefusedNotifier, bool>(
+      RegistrationRefusedNotifier.new,
+    );
+
+class RegistrationRefusedNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    final sub = ref.watch(callEngineProvider).registration.listen((r) {
+      // A retry under way keeps the chip until it is answered.
+      if (r.state != RegistrationState.progress) {
+        state = isRegistrationRefusal(r);
+      }
+    });
+    ref.onDispose(sub.cancel);
+    return false;
+  }
 }

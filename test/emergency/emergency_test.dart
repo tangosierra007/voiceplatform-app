@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/emergency/emergency.dart';
@@ -22,6 +25,17 @@ class _SpyEngine extends FakeCallEngine {
   Future<String> call(String number, {String? callerId}) {
     asked.add(number);
     return Future.value('call-1');
+  }
+}
+
+/// Keeps every request for the dialler waiting for the test's answer.
+class _SlowPhone extends FakePhone {
+  final asked = <Completer<void>>[];
+
+  @override
+  Future<void> openDialler(String number) {
+    asked.add(Completer<void>());
+    return asked.last.future;
   }
 }
 
@@ -173,6 +187,89 @@ void main() {
     );
     expect(phone.dialled, isEmpty);
     expect(engine.asked, isEmpty);
+  });
+
+  // Each entry answers one tap on "Call 000 now", when the test completes it.
+  Future<List<Completer<void>>> openSheet(WidgetTester tester) async {
+    usePhone(tester);
+    final phone = _SlowPhone();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          phoneLauncherProvider.overrideWithValue(phone),
+          callEngineProvider.overrideWithValue(_SpyEngine()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Text('first page'),
+          routes: {'/dial': (_) => const _DialButton('000')},
+          initialRoute: '/dial',
+        ),
+      ),
+    );
+    await tester.tap(find.text('dial 000'));
+    await tester.pumpAndSettle();
+    return phone.asked;
+  }
+
+  final callNow = find.text('Call 000 now');
+
+  testWidgets('not opened, for any reason: says what to do, and the button '
+      'works again', (tester) async {
+    final asked = await openSheet(tester);
+    for (final (i, e) in [
+      PlatformException(code: 'error'),
+      MissingPluginException(),
+    ].indexed) {
+      await tester.tap(callNow);
+      expect(asked, hasLength(i + 1), reason: 'asked at once');
+      asked.last.completeError(e);
+      await tester.pump();
+      expect(
+        find.text(
+          "For 000, use your phone's own dialler.\n"
+          'It works without the app.',
+        ),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(callNow);
+    asked.last.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(EmergencySheet), findsNothing);
+    expect(find.text('dial 000'), findsOneWidget);
+  });
+
+  testWidgets('taps while the dialler opens are ignored, but a phone that '
+      'never answers does not leave the button dead', (tester) async {
+    final asked = await openSheet(tester);
+    await tester.tap(callNow);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(callNow);
+    expect(asked, hasLength(1));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.tap(callNow);
+    expect(asked, hasLength(2));
+    // Both answer after all: only the sheet closes.
+    asked.first.complete();
+    await tester.pump();
+    asked.last.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(EmergencySheet), findsNothing);
+    expect(find.text('dial 000'), findsOneWidget);
+  });
+
+  testWidgets('Cancel while the dialler opens closes only the sheet', (
+    tester,
+  ) async {
+    final asked = await openSheet(tester);
+    await tester.tap(callNow);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    asked.single.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(EmergencySheet), findsNothing);
+    expect(find.text('dial 000'), findsOneWidget);
   });
 
   testWidgets('no dialler on this device: says it cannot, offers no call', (
