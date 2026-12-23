@@ -474,6 +474,107 @@ void main() {
     expect(engine.attempted, hasLength(2));
     await engine.dispose();
   });
+
+  // Task 3445: the edge refused the password. The native side stops sending
+  // it; only new credentials (a POST) register again, within
+  // RegistrationRetries (2 refusals in 10 minutes).
+  test('a refused registration waits; a resume registers again with new '
+      'credentials', () async {
+    final engine = _GatedEngine()
+      ..failNextRegistration(RegistrationFailure.badCredentials, sipCode: 401);
+    final (c, resumes) = await session(engine);
+    await c.read(authProvider.notifier).completeWithQr(SignInFixtures.qrToken);
+    await settle();
+    expect(engine.attempted, hasLength(1));
+    expect(engine.registrationState, RegistrationState.failed);
+    await settle();
+    expect(engine.attempted, hasLength(1), reason: 'nothing by itself');
+
+    resumes.add(null);
+    await settle();
+    expect(engine.attempted, hasLength(2));
+    expect(
+      engine.attempted[1].password,
+      isNot(engine.attempted[0].password),
+      reason: 'new credentials: each POST rotates the password',
+    );
+    expect(engine.registrationState, RegistrationState.ok);
+
+    resumes.add(null);
+    await settle();
+    expect(engine.attempted, hasLength(2), reason: 'registered: no new POST');
+    await engine.dispose();
+  });
+
+  test('after one refusal the status chip\'s retry registers with new '
+      'credentials', () async {
+    final engine = _GatedEngine()
+      ..failNextRegistration(RegistrationFailure.forbidden, sipCode: 403);
+    final (c, _) = await session(engine);
+    await c.read(authProvider.notifier).completeWithQr(SignInFixtures.qrToken);
+    await settle();
+    expect(engine.attempted, hasLength(1));
+
+    expect(c.read(registrationRetriesProvider).request(), isTrue);
+    await settle();
+    expect(engine.attempted, hasLength(2));
+    expect(engine.registrationState, RegistrationState.ok);
+    await engine.dispose();
+  });
+
+  test('two refusals in ten minutes: resumes and the chip\'s retry stop '
+      'asking; a new sign-in still registers', () async {
+    final engine = _GatedEngine()
+      ..failNextRegistration(RegistrationFailure.forbidden, sipCode: 403);
+    final (c, resumes) = await session(engine);
+    await c.read(authProvider.notifier).completeWithQr(SignInFixtures.qrToken);
+    await settle();
+    expect(engine.attempted, hasLength(1));
+
+    engine.failNextRegistration(
+      RegistrationFailure.badCredentials,
+      sipCode: 401,
+    );
+    resumes.add(null);
+    await settle();
+    expect(engine.attempted, hasLength(2));
+    expect(engine.registrationState, RegistrationState.failed);
+
+    resumes.add(null);
+    await settle();
+    expect(engine.attempted, hasLength(2), reason: '2 refusals in 10 minutes');
+    expect(c.read(registrationRetriesProvider).request(), isFalse);
+    await settle();
+    expect(engine.attempted, hasLength(2));
+
+    await c.read(authProvider.notifier).signOutLocally();
+    await settle();
+    await c
+        .read(authProvider.notifier)
+        .requestEmail(SignInFixtures.advancedEmail);
+    await c.read(authProvider.notifier).completeWithCode(SignInFixtures.code);
+    await settle();
+    expect(engine.attempted, hasLength(3));
+    expect(engine.registrationState, RegistrationState.ok);
+    await engine.dispose();
+  });
+
+  test('a network failure is no refusal: the app asks for nothing new (the '
+      'native side retries it)', () async {
+    final engine = _GatedEngine()
+      ..failNextRegistration(RegistrationFailure.network, sipCode: 503);
+    final (c, resumes) = await session(engine);
+    await c.read(authProvider.notifier).completeWithQr(SignInFixtures.qrToken);
+    await settle();
+    expect(engine.attempted, hasLength(1));
+
+    resumes.add(null);
+    await settle();
+    c.read(registrationRetriesProvider).request();
+    await settle();
+    expect(engine.attempted, hasLength(1));
+    await engine.dispose();
+  });
   // WS6's low findings on #52.
   test('an offline sign-out is not held up by the run\'s network step: it '
       'unregisters at once, and the run never registers', () async {
