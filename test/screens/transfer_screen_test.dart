@@ -204,6 +204,10 @@ void main() {
       connect: () => events.stream,
       poll: (_) async => (items: null, etag: null),
     );
+    // Tear-downs run last first, so this stops LiveEvents before the stream
+    // closes. Otherwise the close starts its 1 s reconnect timer, and Flutter
+    // 3.50 checks for pending timers after the tear-downs.
+    addTearDown(live.dispose);
     await _toTransfer(tester, live: live);
     // Live presence for the switched-out desk's extension still adds no row.
     events.add(
@@ -233,6 +237,8 @@ void main() {
       connect: () => events.stream,
       poll: (_) async => (items: null, etag: null),
     );
+    // As above: stop LiveEvents before the stream closes.
+    addTearDown(live.dispose);
     await _toTransfer(tester, live: live);
     await tester.enterText(find.byType(TextField), '210');
     await tester.pump();
