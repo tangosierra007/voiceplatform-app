@@ -1,0 +1,84 @@
+name: ci-markers
+
+# FU476. A squash merge copies the branch's commit messages into the commit on
+# main. On 23 Dec, a CI-skip marker in one of #115's commits skipped app main CI
+# on the merged commit 2b17bb52. This job fails a pull request whose commits,
+# title or description carry a marker that GitHub honours, unless the pull
+# request has the ci-marker-approved label (added by the project lead only).
+#
+# The markers are built from pieces below, so their literal text is never in
+# this file. Limit: GitHub skips every workflow when the marker is in the head
+# commit, this one included. Such a pull request shows no checks at all, which
+# is visible in itself. This job catches the case that bit on 23 Dec: a marker
+# in an earlier commit, which the squash then carries onto main.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  markers:
+    name: No CI-skip markers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Write the pull request title and description
+        # Straight from the event file to files, never through env or echo, as
+        # in secret-scan.yml.
+        run: |
+          jq -r '.pull_request.title // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pr-title.txt"
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pr-body.txt"
+      - name: Refuse CI-skip markers in the commits, title and description
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'ci-marker-approved') }}
+        run: |
+          s=skip; c=ci; a=actions
+          # The five bracketed markers, in any letter case, and the checks trailer.
+          re="\[(${s} ${c}|${c} ${s}|no ${c}|${s} ${a}|${a} ${s})\]|^${s}-checks: *true"
+          hits() { grep -c -i -E -- "$re" || true; }
+
+          # Self-test first: every marker is found, and ordinary text is not.
+          for m in "${s} ${c}" "${c} ${s}" "no ${c}" "${s} ${a}" "${a} ${s}" "${c^^} ${s^^}"; do
+            if [ "$(printf 'fix: a thing\n\nBody line [%s]\n' "$m" | hits)" != 1 ]; then
+              echo "::error title=Self-test::a bracketed marker was not found"; exit 2
+            fi
+          done
+          if [ "$(printf 'fix: a thing\n\n%s-checks: true\n' "$s" | hits)" != 1 ]; then
+            echo "::error title=Self-test::the checks trailer was not found"; exit 2
+          fi
+          if [ "$(printf 'ci: %s a step [%s]\n\nThe %s checks run.\n' "$s" "$c" "$s" | hits)" != 0 ]; then
+            echo "::error title=Self-test::ordinary text was taken for a marker"; exit 2
+          fi
+          echo "Self-test passed."
+
+          bad=0
+          n=0
+          while read -r h; do
+            n=$((n + 1))
+            if git log -1 --format=%B "$h" | grep -q -i -E -- "$re"; then
+              echo "::error title=CI-skip marker::commit ${h:0:12} carries a CI-skip marker"
+              bad=1
+            fi
+          done < <(git rev-list "$PR_BASE..$PR_HEAD")
+          for f in title body; do
+            if grep -q -i -E -- "$re" "$RUNNER_TEMP/pr-$f.txt"; then
+              echo "::error title=CI-skip marker::the pull request $f carries a CI-skip marker"
+              bad=1
+            fi
+          done
+          echo "Checked $n commits, the title and the description."
+          if [ "$bad" = 1 ] && [ "$APPROVED" = true ]; then
+            echo "A marker was found; allowed by the ci-marker-approved label."
+            bad=0
+          elif [ "$bad" = 1 ]; then
+            echo "Remove the marker (reword the commit, or edit the title or description), or ask the project lead for the ci-marker-approved label."
+          fi
+          exit "$bad"
