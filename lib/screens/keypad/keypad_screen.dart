@@ -167,7 +167,7 @@ class _KeypadPane extends ConsumerWidget {
           inCall: current != null,
         );
         if (box.maxHeight < shortBelow) {
-          return _ShortKeypad(
+          final short = _ShortKeypad(
             side: side,
             note: note,
             offline: offline,
@@ -177,6 +177,14 @@ class _KeypadPane extends ConsumerWidget {
             onKey: press,
             onCall: call,
           );
+          // Under four rows of 48 px keys it scrolls, rather than push the
+          // bottom row, Call with it, off the window.
+          final least = _ShortKeypad.least(context, note: note && !offline);
+          return box.maxHeight >= least
+              ? short
+              : SingleChildScrollView(
+                  child: SizedBox(height: least, child: short),
+                );
         }
         return SingleChildScrollView(
           child: ConstrainedBox(
@@ -361,6 +369,14 @@ class _ShortKeypad extends ConsumerWidget {
 
   /// The gaps between keys, down and across.
   static const _gap = 8.0;
+
+  /// The control row and four rows of 48 px keys, with the note's two lines.
+  static double least(BuildContext context, {required bool note}) {
+    final line = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: 1.5)
+        .scale(12);
+    return 4 + 48 + 8 + 4 * 48 + 3 * _gap + 8 + (note ? 6 + 2 * line * 1.4 : 0);
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/emergency/emergency.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
+import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/screens/keypad/keypad_screen.dart';
 import 'package:voiceplatform_app/shell/layout.dart';
 import 'package:voiceplatform_app/theme/theme_preference.dart';
@@ -445,4 +446,35 @@ void main() {
       await _end(tester, e);
     });
   });
+
+  // Split screen, large text, a banner: less than four rows of keys fit.
+  for (final size in const [Size(360, 320), Size(568, 320), Size(640, 360)]) {
+    for (final banner in [false, true]) {
+      testWidgets('${size.width.toInt()} x ${size.height.toInt()} at 200 %'
+          '${banner ? ", can't reach VoicePlatform" : ''}: every key and Call '
+          'can be scrolled to', (tester) async {
+        _window(tester, size, text: 2);
+        final semantics = tester.ensureSemantics();
+        await tester.pumpWidget(
+          await appUnderTest(
+            clock: () => _now,
+            status: banner ? null : artboardStatus,
+            me: banner ? () async => throw const MeUnavailable() : null,
+          ),
+        );
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+        for (final k in ['1', '5', '9', '*', '0', '#']) {
+          await tester.ensureVisible(_key(k));
+          await tester.pump();
+          expect(_key(k).hitTestable(), findsOneWidget, reason: k);
+        }
+        final call = find.bySemanticsLabel('Call');
+        await tester.ensureVisible(call);
+        await tester.pump();
+        expect(call.hitTestable(), findsOneWidget);
+        semantics.dispose();
+      });
+    }
+  }
 }

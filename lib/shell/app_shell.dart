@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -108,28 +109,39 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
 
     final wide = isWideLayout(context);
-    Widget screens = Column(
-      children: [
-        if (updateBanner || meBanner)
-          SafeArea(
-            bottom: false,
-            left: !wide,
-            child: Column(
-              children: [
-                // Between minimum and recommended versions, once a day.
-                if (updateBanner) const UpdateBanner(),
-                if (meBanner) MeFailedBanner(status: status),
-              ],
+    // In a low window (a phone on its side, large text) the banners scroll in
+    // half of it, or in what leaves the tab 160: they never take all of it.
+    Widget screens = LayoutBuilder(
+      builder: (context, box) => Column(
+        children: [
+          if (updateBanner || meBanner)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: math.max(box.maxHeight / 2, box.maxHeight - 160),
+              ),
+              child: SafeArea(
+                bottom: false,
+                left: !wide,
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      // Between minimum and recommended versions, once a day.
+                      if (updateBanner) const UpdateBanner(),
+                      if (meBanner) MeFailedBanner(status: status),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: updateBanner || meBanner,
+              child: shell,
             ),
           ),
-        Expanded(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: updateBanner || meBanner,
-            child: shell,
-          ),
-        ),
-      ],
+        ],
+      ),
     );
     if (!wide) {
       return Scaffold(
