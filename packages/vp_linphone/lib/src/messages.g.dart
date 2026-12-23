@@ -1088,6 +1088,30 @@ class VpLinphoneHostApi {
     return pigeonVar_replyValue! as bool;
   }
 
+  /// The last call ended with its screen showing. If that call rang while
+  /// another app or the lock screen was in front and was opened from its
+  /// notification (Answer, a tap or the full-screen intent), the app's task
+  /// goes to the back so that app or the lock screen shows again (B989).
+  /// True if it did.
+  Future<bool> moveToBackAfterCall() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.vp_linphone.VpLinphoneHostApi.moveToBackAfterCall$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
   /// True when the background registration put a new FCM token in the SIP
   /// contact that the API has not been sent yet (`PUT /devices/me/push-token`).
   Future<bool> pushTokenUnsent() async {
