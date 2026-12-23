@@ -3,7 +3,7 @@ description: "VoicePlatform phone and desktop app"
 publish_to: 'none'
 
 # versionName+versionCode on Android. Sent as `X-VP-App: android/<version>`.
-version: 1.0.7+8
+version: 1.0.8+9
 
 environment:
   sdk: ^3.14.4
@@ -17,9 +17,9 @@ dependencies:
   vp_linphone:
     path: packages/vp_linphone
   dio: ^5.11.1
-  flutter_riverpod: ^3.4.3
+  flutter_riverpod: ^3.5.0
   flutter_svg: ^2.3.0
-  go_router: ^18.1.1
+  go_router: ^18.2.1
   json_annotation: ^4.12.0
   package_info_plus: ^10.2.2
   retrofit: ^4.10.0
@@ -30,7 +30,7 @@ dependencies:
   android_intent_plus: ^6.1.0
   flutter_zxing: ^3.1.0
   device_info_plus: ^13.3.0
-  sentry_flutter: 10.2.0
+  sentry_flutter: 10.9.0
   # 13.x compiles against Android SDK 37 (android/app compileSdk 37, and CI
   # installs platform 37.0).
   permission_handler: ^13.1.1

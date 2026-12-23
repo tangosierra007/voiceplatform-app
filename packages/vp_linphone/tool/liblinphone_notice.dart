@@ -6,7 +6,7 @@
 //
 // Run from packages/vp_linphone on an upgrade:
 //
-//   dart run tool/liblinphone_notice.dart --version 5.5.39 --write ../../NOTICE
+//   dart run tool/liblinphone_notice.dart --version 5.5.49 --write ../../NOTICE
 //
 // Without --write it prints the section. --cache DIR keeps the downloads
 // (default: a temporary directory, deleted afterwards). Each download is
@@ -68,7 +68,7 @@ Future<void> main(List<String> args) async {
     return i >= 0 && i + 1 < args.length ? args[i + 1] : fallback;
   }
 
-  final version = opt('--version', '5.5.39');
+  final version = opt('--version', '5.5.49');
   final write = opt('--write', '');
   final cacheArg = opt('--cache', '');
   final cache = cacheArg.isEmpty ? await Directory.systemTemp.createTemp('liblinphone') : Directory(cacheArg);
