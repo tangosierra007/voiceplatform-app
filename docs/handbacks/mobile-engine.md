@@ -480,6 +480,7 @@ Not verified: a real SIP INVITE or FCM message, Bluetooth or car routes (none pa
 2. **`call_cancelled` during start-up.** `EngineLifecycle` (pure) holds a stop that arrives while the service is starting. The service is stopped as soon as it is in the foreground, and the start callbacks get `StartCancelled`. `wakeForPush` also re-checks that a wake is still wanted before registering. A start from the app meanwhile wins over the pending stop.
    - JVM tests with a fake clock: `CancelDuringStartTest`.
 3. **`signed_out`** clears `CredentialStore`, forgets the account and stops the engine natively (no Flutter needed), then delivers the push to Dart. Tested in `PushHandlerTest`.
+   - Task 3433 (late `signed_out`, 3423 item 4): the native wipe happens only when the push's `deviceId` equals the stored account's device id (the id in its `+sip.instance`). A push for another device, or with no `deviceId` (a platform before the contract carried it), is never acted on natively: it only goes to Dart, whose `onSignedOutPush` asks the server, so a stale push changes nothing. `PushReceiver` passes `deviceId` through.
 4. **Route fallback:** asking for Bluetooth when the only Bluetooth endpoint is a car kit uses the car endpoint.
 
 ## 3.4 `feat/engine-diagnostics`

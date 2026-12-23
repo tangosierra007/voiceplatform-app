@@ -82,6 +82,8 @@ class PushHandlerTest {
     private var liveCall = false
     private val delivered = mutableListOf<PushHandler.PushData>()
     private val lateTimes = mutableListOf<Long>()
+    private var ownDevice: String? = null
+    private val notes = mutableListOf<String>()
 
     private val wakeLog = WakeLog(object : WakeLog.Store {
         override fun load() = lateTimes.toList()
@@ -114,6 +116,10 @@ class PushHandlerTest {
                 calls += "deliver ${push.type}"
                 delivered += push
             }
+            override fun ownDeviceId() = ownDevice
+            override fun note(message: String) {
+                notes += message
+            }
         },
         wakeLog = wakeLog,
     )
@@ -126,8 +132,8 @@ class PushHandlerTest {
         due.forEach { it.second() }
     }
 
-    private fun msg(type: String, id: String, sentAt: String? = null) =
-        mapOf("type" to type, "pushId" to id, "sentAt" to sentAt)
+    private fun msg(type: String, id: String, sentAt: String? = null, deviceId: String? = null) =
+        mapOf("type" to type, "pushId" to id, "sentAt" to sentAt, "deviceId" to deviceId)
 
     @Test
     fun incomingCallWakesAndRegistersOnce() {
@@ -213,7 +219,8 @@ class PushHandlerTest {
         )
         assertFalse(handler.onMessage(msg("something_else", "y")))
         assertFalse(handler.onMessage(mapOf("type" to "voicemail")))
-        assertEquals(listOf("signOut"), calls.filter { !it.startsWith("deliver") })
+        // That signed_out had no deviceId: nothing is wiped natively.
+        assertEquals(emptyList<String>(), calls.filter { !it.startsWith("deliver") })
     }
 
     @Test
@@ -231,13 +238,80 @@ class PushHandlerTest {
     }
 
     @Test
-    fun signedOutForgetsTheAccountNativelyThenTellsTheApp() {
+    fun signedOutForThisDeviceForgetsTheAccountNativelyThenTellsTheApp() {
+        ownDevice = D2
         handler.onMessage(msg("incoming_call", "p1"))
-        handler.onMessage(msg("signed_out", "p2"))
+        handler.onMessage(msg("signed_out", "p2", deviceId = D2))
         assertEquals(listOf("wake", "signOut", "deliver SIGNED_OUT"), calls)
         assertFalse(handler.wakeInProgress)
         advance(PushHandler.IDLE_WAKE_MS) // no stray sleep after
         assertEquals(listOf("wake", "signOut", "deliver SIGNED_OUT"), calls)
+    }
+
+    @Test
+    fun theDeviceIdIsComparedWithoutRegardToCase() {
+        ownDevice = D2
+        handler.onMessage(msg("signed_out", "p1", deviceId = D2.uppercase()))
+        assertEquals(listOf("signOut", "deliver SIGNED_OUT"), calls)
+    }
+
+    /** 3423 item 4: signed out as D1, signed in again as D2, then D1's push arrives. */
+    @Test
+    fun aLateSignedOutForAnEarlierSignInLeavesTheNewSessionRunning() {
+        ownDevice = D2
+        handler.onMessage(msg("incoming_call", "p1"))
+        handler.onMessage(msg("signed_out", "p2", deviceId = D1))
+        assertEquals(listOf("wake", "deliver SIGNED_OUT"), calls) // no signOut
+        assertTrue(handler.wakeInProgress) // the wake for the new session goes on
+        assertEquals(listOf("signed_out for another device: kept the account"), notes)
+    }
+
+    @Test
+    fun aSignedOutWithNoDeviceIdIsNeverActedOnNatively() {
+        // Today's platform: the push has no deviceId. The app's server check decides.
+        ownDevice = D2
+        handler.onMessage(msg("signed_out", "p1"))
+        handler.onMessage(msg("signed_out", "p2", deviceId = "  "))
+        assertEquals(listOf("deliver SIGNED_OUT", "deliver SIGNED_OUT"), calls)
+        assertEquals(2, notes.count { it.startsWith("signed_out without a device id") })
+    }
+
+    @Test
+    fun aSignedOutWithNoStoredAccountIsLeftToTheApp() {
+        ownDevice = null
+        handler.onMessage(msg("signed_out", "p1", deviceId = D1))
+        assertEquals(listOf("deliver SIGNED_OUT"), calls)
+    }
+
+    @Test
+    fun theVerdictTable() {
+        assertEquals(PushHandler.SignedOutFor.THIS_DEVICE, PushHandler.signedOutFor(D1, D1))
+        assertEquals(PushHandler.SignedOutFor.ANOTHER_DEVICE, PushHandler.signedOutFor(D1, D2))
+        assertEquals(PushHandler.SignedOutFor.UNKNOWN, PushHandler.signedOutFor(null, D1))
+        assertEquals(PushHandler.SignedOutFor.UNKNOWN, PushHandler.signedOutFor("", D1))
+        assertEquals(PushHandler.SignedOutFor.UNKNOWN, PushHandler.signedOutFor(D1, null))
+        assertEquals(PushHandler.SignedOutFor.UNKNOWN, PushHandler.signedOutFor(D1, " "))
+    }
+
+    @Test
+    fun theOwnDeviceIdComesFromTheSipInstance() {
+        assertEquals(D1, PushHandler.deviceIdOfInstance("urn:uuid:$D1"))
+        assertEquals(D1, PushHandler.deviceIdOfInstance("URN:UUID:$D1"))
+        assertNull(PushHandler.deviceIdOfInstance(D1))
+        assertNull(PushHandler.deviceIdOfInstance("urn:uuid:"))
+        assertNull(PushHandler.deviceIdOfInstance(null))
+    }
+
+    @Test
+    fun theReceiverPassesTheDeviceIdThrough() {
+        val src = java.io.File("src/main/kotlin/au/com/voiceplatform/vp_linphone/VpPush.kt").readText()
+        assertTrue(src.contains("\"deviceId\" to extras.getString(\"deviceId\")"))
+        assertTrue(src.contains("PushHandler.deviceIdOfInstance(CredentialStore(app).load()?.instanceId)"))
+    }
+
+    private companion object {
+        const val D1 = "6f1c1a3e-0b7d-4e55-9a51-2f3d4c5b6a71"
+        const val D2 = "0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d"
     }
 }
 

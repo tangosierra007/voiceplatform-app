@@ -22,8 +22,13 @@ fun interface Scheduler {
  * - `call_cancelled`: end the wake at once (well inside the 2 s budget)
  *   unless a call is up.
  * - No INVITE within [IDLE_WAKE_MS] of the wake: back to sleep.
- * - `signed_out`: forget the stored account and stop the engine natively,
- *   then hand it to the app like the others.
+ * - `signed_out`: only when its `deviceId` is this phone's own (the stored
+ *   account's `+sip.instance`), forget the stored account and stop the engine
+ *   natively. A push for another device, or one with no `deviceId` (a
+ *   platform before the contract carried it), is never acted on here: a late
+ *   push may belong to an earlier sign-in on this phone. Either way it is then
+ *   handed to the app, whose `onSignedOutPush` asks the server, so a stale
+ *   push changes nothing.
  * - `voicemail`, `message`, `signed_out`, `config`: handed to the app.
  * - Duplicates (same pushId) are dropped.
  */
@@ -42,9 +47,18 @@ class PushHandler(
         fun sleep()
         fun hasLiveCall(): Boolean
 
-        /** `signed_out`: forget the stored account and stop the engine. */
+        /** `signed_out` for this device: forget the stored account and stop the engine. */
         fun signOut()
         fun deliver(push: PushData)
+
+        /**
+         * The device id of the stored account (the id in its `+sip.instance`,
+         * `urn:uuid:<id>`), or null when nothing is stored.
+         */
+        fun ownDeviceId(): String? = null
+
+        /** One line for the engine's call log. */
+        fun note(message: String) {}
     }
 
     data class PushData(val type: PushTypeMsg, val pushId: String, val sentAt: String?)
@@ -70,10 +84,19 @@ class PushHandler(
             PushTypeMsg.INCOMING_CALL -> onIncomingCall(id, data["sentAt"])
             PushTypeMsg.CALL_CANCELLED -> onCallCancelled()
             PushTypeMsg.SIGNED_OUT -> {
-                // Natively first, so a revoked device stops even with no Flutter running.
-                wake?.idle?.cancel()
-                wake = null
-                actions.signOut()
+                when (signedOutFor(data["deviceId"], actions.ownDeviceId())) {
+                    SignedOutFor.THIS_DEVICE -> {
+                        // Natively first, so a revoked device stops even with no Flutter running.
+                        wake?.idle?.cancel()
+                        wake = null
+                        actions.signOut()
+                    }
+                    // A late push for an earlier sign-in on this phone: the current
+                    // session and its registration stay.
+                    SignedOutFor.ANOTHER_DEVICE -> actions.note("signed_out for another device: kept the account")
+                    // Nothing to compare: never wiped here. The app asks the server.
+                    SignedOutFor.UNKNOWN -> actions.note("signed_out without a device id to compare: left to the app")
+                }
                 actions.deliver(PushData(type, id, data["sentAt"]))
             }
             else -> actions.deliver(PushData(type, id, data["sentAt"]))
@@ -118,6 +141,9 @@ class PushHandler(
         wake = null
     }
 
+    /** Whose `signed_out` push this is, as far as the phone can tell. */
+    enum class SignedOutFor { THIS_DEVICE, ANOTHER_DEVICE, UNKNOWN }
+
     companion object {
         const val REGISTER_BUDGET_MS = 8_000L
         const val IDLE_WAKE_MS = 30_000L
@@ -132,6 +158,26 @@ class PushHandler(
             "config" -> PushTypeMsg.CONFIG
             else -> null
         }
+
+        /**
+         * The push's `deviceId` against the stored account's. Either one
+         * missing is [SignedOutFor.UNKNOWN]: the native side then leaves the
+         * account alone.
+         */
+        fun signedOutFor(pushDeviceId: String?, ownDeviceId: String?): SignedOutFor {
+            val pushed = pushDeviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return SignedOutFor.UNKNOWN
+            val own = ownDeviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return SignedOutFor.UNKNOWN
+            return if (pushed.equals(own, ignoreCase = true)) SignedOutFor.THIS_DEVICE else SignedOutFor.ANOTHER_DEVICE
+        }
+
+        /** The device id in a `+sip.instance` (`urn:uuid:<id>`), or null if it isn't one. */
+        fun deviceIdOfInstance(instanceId: String?): String? {
+            val s = instanceId?.trim() ?: return null
+            if (!s.startsWith(INSTANCE_PREFIX, ignoreCase = true)) return null
+            return s.substring(INSTANCE_PREFIX.length).takeIf { it.isNotEmpty() }
+        }
+
+        private const val INSTANCE_PREFIX = "urn:uuid:"
 
         fun parseInstant(s: String?): Long? =
             if (s.isNullOrBlank()) null else runCatching { Instant.parse(s).toEpochMilli() }.getOrNull()
