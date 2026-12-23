@@ -61,6 +61,15 @@ class _QrScreenState extends ConsumerState<QrScreen> {
               showGallery: false,
               showToggleCamera: false,
               tryHarder: true,
+              // The scanner's own icons, with the name they lack.
+              flashOffIcon: const Icon(
+                Icons.flash_off,
+                semanticLabel: 'Turn the torch on',
+              ),
+              flashOnIcon: const Icon(
+                Icons.flash_on,
+                semanticLabel: 'Turn the torch off',
+              ),
             ),
             Positioned(
               left: 16,
