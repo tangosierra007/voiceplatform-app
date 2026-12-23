@@ -10,6 +10,7 @@ import 'package:vp_linphone/vp_linphone.dart';
 import 'app.dart';
 import 'diagnostics/diagnostics.dart';
 import 'net/api.dart';
+import 'net/retry.dart';
 import 'shell/orientation_lock.dart';
 import 'theme/theme_preference.dart';
 
@@ -27,6 +28,7 @@ Future<void> main() async {
   await Diagnostics.init(versionName: info.version, versionCode: info.buildNumber);
   runApp(
     ProviderScope(
+      retry: retryRequest,
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         apiConfigProvider.overrideWithValue(

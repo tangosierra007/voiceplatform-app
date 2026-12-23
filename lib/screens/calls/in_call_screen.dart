@@ -416,6 +416,22 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     ];
   }
 
+  /// A refused key is said. With the call connected there is nothing to say:
+  /// that is Android's engine, which refuses a key pressed within 200 ms of the
+  /// last (LinphoneEngine.kt, "DTMF failed"), and the user can only press on.
+  Future<void> _sendKey(String callId, String key) async {
+    try {
+      await _engine.sendDtmf(callId, key);
+    } on CallEngineError catch (e) {
+      if (!mounted) return;
+      final up = _engine.activeCalls.any(
+        (c) => c.id == callId && c.state == CallState.connected,
+      );
+      if (e is InvalidState && up) return;
+      ref.read(callNoticeProvider.notifier).say(_keyRefused);
+    }
+  }
+
   /// The in-call keypad: digits go out as DTMF (RFC 4733) as they are
   /// pressed.
   List<Widget> _dtmfPad(String callId) => [
@@ -441,7 +457,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           digit: k,
           onPressed: () {
             setState(() => _dtmf += k);
-            _engine.sendDtmf(callId, k);
+            _sendKey(callId, k);
           },
         ),
     ]),
@@ -460,7 +476,10 @@ const resumeRefused = "Couldn't take the call off hold.";
 const mergeRefused = "Couldn't merge the calls. Try again.";
 const transferRefused =
     "The transfer didn't go through. The caller is still on hold.";
+const transferNotYet =
+    "The transfer hasn't gone through yet. The caller is still on hold.";
 const _routeRefused = "Couldn't change where the call plays.";
+const _keyRefused = "Couldn't send that key.";
 
 /// Where the call plays, in words.
 String audioRouteName(AudioRoute r) => switch (r) {
