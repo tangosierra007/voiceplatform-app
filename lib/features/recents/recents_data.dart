@@ -57,10 +57,79 @@ final historyProvider = FutureProvider.autoDispose
 /// last one that came (FU473).
 const recentsStaleHint = "Couldn't refresh. Showing your last list.";
 
-/// True when the newest `GET /history` for a filter failed but an earlier
-/// answer is still shown: the list is stale, not empty.
-bool historyIsStale(AsyncValue<HistoryPage> page) =>
-    page.hasError && page.hasValue;
+/// How long a refresh the app made by itself (after a call, on coming back,
+/// after a push: `AutoRefresh`) may go on failing before Recents says
+/// [recentsStaleHint].
+///
+/// 10 seconds: Riverpod tries again 0.2, 0.6, 1.4, 3.0 and 6.2 seconds after
+/// the first failure (waits doubling from 200 ms,
+/// [ProviderContainer.defaultRetry], which `retryRequest` uses for a lost
+/// connection), so a few seconds without
+/// signal, in a lift or between Wi-Fi and mobile data, get through on a retry
+/// with nothing said. The next try is at 12.6 seconds, so the line is up
+/// before it if the list is still out of date. A pull down says it at once:
+/// the person asked.
+const recentsStaleAfter = Duration(seconds: 10);
+
+/// When Recents says [recentsStaleHint] above one filter's list (FU473; iOS
+/// and planning, 24 Dec): the list is out of date, either since a pull down
+/// ([pulled]) or for [after] since a refresh failed. One answer that came
+/// clears it. Fed every state of the filter's `historyProvider` ([see]).
+///
+/// A failed request stays failed until an answer comes: Riverpod keeps the
+/// error while it tries again, so that never starts the time again.
+class RecentsStaleHint {
+  RecentsStaleHint({required this.onChange, this.after = recentsStaleAfter});
+
+  /// Called when [out] changes by itself ([after] has passed).
+  final void Function() onChange;
+  final Duration after;
+
+  Timer? _timer;
+
+  /// A request failed and no answer has come since.
+  bool _failing = false;
+
+  /// The person pulled down since the last answer.
+  bool _pulled = false;
+
+  /// [_failing] for [after] or longer.
+  bool _long = false;
+
+  /// The list is out of date and the person should hear it (the screen
+  /// still leaves the line out under the "Can't reach VoicePlatform" banner).
+  bool get out => _failing && (_pulled || _long);
+
+  /// The person pulled the list down: a failure says so at once.
+  void pulled() => _pulled = true;
+
+  /// The filter's history now. Safe to call on every build.
+  void see(AsyncValue<Object?> page) {
+    if (page.hasValue && !page.hasError && !page.isLoading) {
+      reset();
+    } else if (page.hasError && !_failing) {
+      _failing = true;
+      _timer = Timer(after, () {
+        _timer = null;
+        _long = true;
+        onChange();
+      });
+    }
+  }
+
+  /// Forgets it all, as after an answer (also for another filter).
+  void reset() {
+    dispose();
+    _failing = false;
+    _pulled = false;
+    _long = false;
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+  }
+}
 
 /// "Calls with this number" for a call's detail (`GET /history?number=`),
 /// newest first. The app keeps only the entries with this number itself

@@ -1,4 +1,5 @@
 // AppRecents and AppVoicemail on the canvas sample data.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:call_engine/call_engine.dart';
@@ -6,10 +7,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:voiceplatform_app/features/auto_refresh.dart';
 import 'package:voiceplatform_app/features/recents/greetings.dart';
 import 'package:voiceplatform_app/features/recents/recents_data.dart';
 import 'package:voiceplatform_app/screens/recents/recents_screen.dart';
 import 'package:voiceplatform_app/net/api.dart';
+import 'package:voiceplatform_app/net/retry.dart';
+import 'package:voiceplatform_app/shell/me_failed_banner.dart';
+import 'package:voiceplatform_app/shell/shell_status.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/screens/recents/greeting_screen.dart';
@@ -411,36 +416,145 @@ void main() {
     expect(api.requests.last.headers['content-type'], 'audio/mp4');
   });
 
-  // FU473: a failed refresh keeps the last list and says so; a good one
-  // takes the line away again.
-  testWidgets("a failed refresh keeps the list and says it's the last one", (
-    tester,
-  ) async {
-    usePhone(tester);
-    var fail = false;
-    await tester.pumpWidget(await appUnderTest(historyFails: () => fail));
-    await _settle(tester);
-    await openRecents(tester);
-    expect(find.text('Jordan Price'), findsOneWidget);
-    expect(find.text(recentsStaleHint), findsNothing);
-    final c = ProviderScope.containerOf(
-      tester.element(find.byType(RecentsScreen)),
-    );
+  // FU473: a failed refresh keeps the last list and says so; an answer takes
+  // the line away again. After a pull down at once; after a refresh by itself
+  // (after a call, on coming back, after a push) only when the list has been
+  // out of date for recentsStaleAfter; never under the "Can't reach
+  // VoicePlatform" banner (iOS and planning, 24 Dec).
+  group('"Showing your last list"', () {
+    const didntLoad = "Recents didn't load. Pull down to try again.";
 
-    fail = true;
-    c.invalidate(historyProvider(RecentsFilter.all));
-    await _settle(tester);
-    expect(find.text(recentsStaleHint), findsOneWidget);
-    expect(find.text('Jordan Price'), findsOneWidget);
-    expect(
-      find.text("Recents didn't load. Pull down to try again."),
-      findsNothing,
-    );
+    ProviderContainer container(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(RecentsScreen)));
 
-    fail = false;
-    c.invalidate(historyProvider(RecentsFilter.all));
-    await _settle(tester);
-    expect(find.text(recentsStaleHint), findsNothing);
-    expect(find.text('Jordan Price'), findsOneWidget);
+    AsyncValue<HistoryPage> all(WidgetTester tester) =>
+        container(tester).read(historyProvider(RecentsFilter.all));
+
+    Future<void> pullDown(WidgetTester tester) async {
+      unawaited(
+        tester
+            .state<RefreshIndicatorState>(
+              find.descendant(
+                of: find.byType(RecentsScreen),
+                matching: find.byType(RefreshIndicator),
+              ),
+            )
+            .show(),
+      );
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    /// What AutoRefresh does after a call, on coming back and after a push.
+    Future<void> refreshByItself(WidgetTester tester) async {
+      container(tester).read(autoRefreshProvider).ask({RefreshPart.recents});
+      await tester.pump(AutoRefresh.settle);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('a refresh by itself that fails and works on the first retry '
+        'says nothing', (tester) async {
+      usePhone(tester);
+      var fail = false;
+      await tester.pumpWidget(
+        await appUnderTest(historyFails: () => fail, retry: retryRequest),
+      );
+      await _settle(tester);
+      await openRecents(tester);
+      expect(find.text('Jordan Price'), findsOneWidget);
+
+      fail = true;
+      await refreshByItself(tester);
+      expect(all(tester).hasError, isTrue, reason: 'the refresh failed');
+      expect(all(tester).retrying, isTrue, reason: 'Riverpod tries again');
+      expect(find.text(recentsStaleHint), findsNothing);
+      expect(find.text('Jordan Price'), findsOneWidget);
+
+      // Signal back before the first retry, 0.2 s later.
+      fail = false;
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(all(tester).hasError, isFalse, reason: 'the retry worked');
+      expect(find.text(recentsStaleHint), findsNothing);
+      await tester.pump(recentsStaleAfter * 2);
+      expect(find.text(recentsStaleHint), findsNothing);
+      expect(find.text('Jordan Price'), findsOneWidget);
+    });
+
+    testWidgets('a refresh by itself says it once the list is out of date for '
+        'recentsStaleAfter', (tester) async {
+      usePhone(tester);
+      var fail = false;
+      await tester.pumpWidget(await appUnderTest(historyFails: () => fail));
+      await _settle(tester);
+      await openRecents(tester);
+
+      fail = true;
+      await refreshByItself(tester);
+      expect(all(tester).hasError, isTrue);
+      await tester.pump(recentsStaleAfter - const Duration(seconds: 1));
+      expect(find.text(recentsStaleHint), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(recentsStaleHint), findsOneWidget);
+      expect(find.text('Jordan Price'), findsOneWidget);
+      expect(find.text(didntLoad), findsNothing);
+
+      fail = false;
+      await refreshByItself(tester);
+      expect(find.text(recentsStaleHint), findsNothing);
+      expect(find.text('Jordan Price'), findsOneWidget);
+    });
+
+    testWidgets('a pull down that fails says it at once', (tester) async {
+      usePhone(tester);
+      var fail = false;
+      await tester.pumpWidget(await appUnderTest(historyFails: () => fail));
+      await _settle(tester);
+      await openRecents(tester);
+      expect(find.text(recentsStaleHint), findsNothing);
+
+      fail = true;
+      await pullDown(tester);
+      expect(all(tester).hasError, isTrue);
+      expect(find.text(recentsStaleHint), findsOneWidget);
+      expect(find.text('Jordan Price'), findsOneWidget);
+      expect(find.text(didntLoad), findsNothing);
+
+      fail = false;
+      await pullDown(tester);
+      expect(find.text(recentsStaleHint), findsNothing);
+      expect(find.text('Jordan Price'), findsOneWidget);
+    });
+
+    testWidgets('never under the "Can\'t reach VoicePlatform" banner', (
+      tester,
+    ) async {
+      usePhone(tester);
+      var fail = false;
+      await tester.pumpWidget(
+        await appUnderTest(
+          status: const ShellStatus(
+            recentsBadge: 2,
+            messagesBadge: 1,
+            hasSmsLine: true,
+            meFailed: true,
+          ),
+          historyFails: () => fail,
+        ),
+      );
+      await _settle(tester);
+      await openRecents(tester);
+      expect(find.byType(MeFailedBanner), findsOneWidget);
+
+      fail = true;
+      await pullDown(tester);
+      expect(all(tester).hasError, isTrue);
+      expect(find.text(recentsStaleHint), findsNothing);
+      await refreshByItself(tester);
+      await tester.pump(recentsStaleAfter * 2);
+      expect(find.text(recentsStaleHint), findsNothing);
+      expect(find.text('Jordan Price'), findsOneWidget);
+    });
   });
 }
