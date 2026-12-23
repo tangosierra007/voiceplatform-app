@@ -2,14 +2,14 @@ group = "au.com.voiceplatform.vp_linphone"
 version = "0.1.0"
 
 buildscript {
-    val kotlinVersion = "2.4.0"
+    val kotlinVersion = "2.5.0"
     repositories {
         google()
         mavenCentral()
     }
 
     dependencies {
-        classpath("com.android.tools.build:gradle:9.1.0")
+        classpath("com.android.tools.build:gradle:9.5.3")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
     }
 }
@@ -78,7 +78,7 @@ kotlin {
 
 dependencies {
     // Pinned (spec 22, decision 135). Licence as found in the release's files: see NOTICE.
-    implementation("org.linphone:linphone-sdk-android:5.5.39")
+    implementation("org.linphone:linphone-sdk-android:5.5.49")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // The re-registration after a phone restart or an app update (ReregisterWorker).
