@@ -35,7 +35,7 @@ Branch `feat/linphone-plugin` from `main` at `0524434`. One PR, not merged.
   - `call()` sends `X-VP-Caller-Id` when a caller ID is given.
   - `decline` = 486 Busy Here. `toVoicemail` = 302 to `sip:<voicemailUser>@<domain>`; `voicemailUser` is a `VpLinphoneEngine` constructor option, default `*97`. The platform should supply the target later (for example in `sip-credentials`).
   - `hold` and `resume` pause and resume the call. `setMuted` disables the mic engine-wide.
-  - `sendDtmf` sends RFC 4733 digits.
+  - `sendDtmf` sends RFC 4733 digits, one key at a time (`EngineTones`, see "Keypad tones" below).
   - `transferBlind` = REFER (`transferTo`). `transferAttended` = REFER with Replaces (`transferToAnother`); the held call shows `transferring` until it ends.
   - `merge` creates a local audio conference (it adds to one if a call is already in a conference).
   - `setAudioRoute` picks from liblinphone's audio devices (earpiece, speaker, Bluetooth, wired/USB). `car` is refused until Telecom arrives (3.2).
@@ -482,6 +482,15 @@ Not verified: a real SIP INVITE or FCM message, Bluetooth or car routes (none pa
 3. **`signed_out`** clears `CredentialStore`, forgets the account and stops the engine natively (no Flutter needed), then delivers the push to Dart. Tested in `PushHandlerTest`.
    - Task 3433 (late `signed_out`, 3423 item 4): the native wipe happens only when the push's `deviceId` equals the stored account's device id (the id in its `+sip.instance`). A push for another device, or with no `deviceId` (a platform before the contract carried it), is never acted on natively: it only goes to Dart, whose `onSignedOutPush` asks the server, so a stale push changes nothing. `PushReceiver` passes `deviceId` through.
 4. **Route fallback:** asking for Bluetooth when the only Bluetooth endpoint is a car kit uses the car endpoint.
+
+## Keypad tones `fix/android-keypad-tones` (task 3481, 1.0.10)
+
+- **The fault (as found on the iPhone app, 23 Dec):** `sendDtmf` called liblinphone's `Call.sendDtmfs` for each key. It waits 200 ms before each tone and refuses (-2) a second sequence while one waits, so a key pressed within 200 ms of another came back as `invalid_state` "DTMF failed". Its timer makes up for lost time, the RTP sender drops a tone that comes while one is going out, and any state but StreamsRunning cancels the rest. Those losses gave no error.
+- **The fix:** `EngineTones.kt`. Each call has a queue, and each key goes out with `Call.sendDtmf(char)`, which has no timer. The RTP packets-sent counter is read just after a key is sent (so packets piled up behind a late main thread don't count as its tone); once 7 more have gone (looked at after 160 ms, then every 40 ms) the next key goes 60 ms later. A counter that stands still for 2 s: go on and log that the tone wasn't confirmed. A counter that went back is a new stream: go on. While an offer is on its way (Connected, Updating, UpdatedByRemote, Resuming) the queue waits. On hold (either side), in a transfer or at the end the rest is dropped and the count logged. The digits are never logged. At most 64 keys wait.
+- **System keys** (`EngineCommand.Dtmf`, Telecom) take the same path.
+- **App screen:** the 200 ms refusal is gone, so the keypad no longer gets `invalid_state` for a key pressed quickly.
+- **Tests:** JVM tests in `EngineTonesTest` with a fake clock and call, plus source checks that the engine never uses the timed sequence and tells the queue of every call state.
+- **Device proof:** call an IVR, press 4 4 7 # as fast as you can, several times. Not in CI.
 
 ## 3.4 `feat/engine-diagnostics`
 
