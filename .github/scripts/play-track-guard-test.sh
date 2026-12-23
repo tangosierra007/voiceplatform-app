@@ -171,6 +171,19 @@ steps:
   - uses: actions/setup-java@v6
 EOF
 
+# actions/cache only pinned to its full commit SHA (lead, app #130).
+expect bad-uses-cache-tag 'action not on the allow-list'
+fixture bad-uses-cache-tag .github/workflows/android.yml <<'EOF'
+steps:
+  - uses: actions/cache@v6.1.0
+EOF
+
+expect bad-uses-cache-short-sha 'action not on the allow-list'
+fixture bad-uses-cache-short-sha .github/workflows/android.yml <<'EOF'
+steps:
+  - uses: actions/cache@55cc834
+EOF
+
 expect bad-uses-reusable-workflow 'action not on the allow-list'
 fixture bad-uses-reusable-workflow .github/workflows/ci.yml <<'EOF'
 jobs:
@@ -220,6 +233,7 @@ EOF
 fixture good .github/workflows/android.yml <<'EOF'
 steps:
   - uses: @CO@
+  - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
   - uses: ./.github/actions/local
   - uses: "@UGP@"
     with:
