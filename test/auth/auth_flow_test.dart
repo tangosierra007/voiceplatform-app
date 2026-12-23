@@ -22,6 +22,7 @@ import 'package:voiceplatform_app/theme/theme_preference.dart';
 
 import '../../tool/mock_server/fixtures.dart';
 import '../../tool/mock_server/server.dart';
+import '../support/fake_api.dart';
 import '../support/fakes.dart';
 
 void main() {
@@ -282,7 +283,7 @@ void main() {
         final s = c.read(authProvider) as NotSignedIn;
         expect(
           s.notice,
-          'This link only signs in the phone that asked for it.',
+          'This sign-in link has expired or was opened after the app closed. Ask for a new one.',
         );
       },
     );
@@ -433,6 +434,24 @@ void main() {
       final before = store.session!.refreshToken;
       expect(await auth().refresh(), isTrue);
       expect(store.session!.refreshToken, isNot(before));
+    });
+
+    test('account closed at refresh: signed out with the platform\'s words, '
+        'not AppBasic', () async {
+      final api = FakeApi({
+        'POST /auth/refresh': (_) => (
+          403,
+          {'error': 'account_disabled', 'message': 'Your account is closed.'},
+        ),
+      });
+      c.read(dioProvider).httpClientAdapter = api;
+      await store.write(
+        const StoredSession(deviceId: 'd1', refreshToken: 'r1'),
+      );
+      expect(await auth().refresh(), isFalse);
+      final s = c.read(authProvider) as NotSignedIn;
+      expect(s.notice, 'Your account is closed.');
+      expect(store.session, isNull);
     });
 
     test('a 401 on an API call refreshes once and retries', () async {

@@ -51,6 +51,12 @@ class _Engine extends FakeCallEngine {
   Future<void> resume(String id) => _do('resume', () => super.resume(id));
   @override
   Future<void> setMuted(bool m) => _do('mute', () => super.setMuted(m));
+  bool noCall = false;
+  @override
+  Future<void> sendDtmf(String id, String digits) => _do('key', () {
+    if (noCall) throw NoSuchCall(id);
+    return super.sendDtmf(id, digits);
+  });
   @override
   Future<void> setAudioRoute(AudioRoute r) =>
       _do('route', () => super.setAudioRoute(r));
@@ -212,6 +218,54 @@ void main() {
     expect(find.byType(InCallScreen), findsNothing);
     expect(find.text("The call didn't start. Try again."), findsOneWidget);
     expect(find.text('0491 570 737'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _end(tester, e);
+  });
+
+  testWidgets('a key that is refused is said once', (tester) async {
+    final e = await _ringing(tester);
+    await tester.tap(find.bySemanticsLabel('Answer'));
+    await _settle(tester);
+    await tester.tap(find.bySemanticsLabel('Keypad'));
+    await _settle(tester);
+    final id = e.activeCalls.single.id;
+    const text = "Couldn't send that key.";
+    Future<void> press(String label) async {
+      await tester.tap(find.bySemanticsLabel(label));
+      await _settle(tester);
+    }
+
+    await press('1');
+    expect(e.dtmfSent[id], '1');
+    expect(find.text(text), findsNothing);
+
+    // Android's engine refuses a key pressed within 200 ms of the last. The call
+    // is up and the user can do nothing about it.
+    e.refuse.add('key');
+    await press('2');
+    expect(find.text(text), findsNothing);
+    e.refuse.clear();
+
+    // On hold from the system's own screen, with the keypad still open.
+    await tester.runAsync(() => e.hold(id));
+    await _settle(tester);
+    final hangUp = tester.getRect(find.bySemanticsLabel('Hang up'));
+    for (final key in ['3', '4', 'Hash']) {
+      await press(key);
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(tester.getRect(find.bySemanticsLabel('Hang up')), hangUp);
+    expect(e.dtmfSent[id], '1');
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text(text), findsNothing);
+
+    // The engine has lost the call, and the screen hasn't heard yet.
+    await tester.runAsync(() => e.resume(id));
+    await _settle(tester);
+    e.noCall = true;
+    await press('5');
+    expect(find.text(text), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
     expect(tester.takeException(), isNull);
     await _end(tester, e);
   });

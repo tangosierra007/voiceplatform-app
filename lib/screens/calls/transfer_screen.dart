@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:call_engine/call_engine.dart';
@@ -17,7 +18,8 @@ import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import 'call_widgets.dart';
-import 'in_call_screen.dart' show holdRefused, resumeRefused, transferRefused;
+import 'in_call_screen.dart'
+    show holdRefused, resumeRefused, transferNotYet, transferRefused;
 
 /// AppTransfer: the caller waits on hold; pick a colleague (team and live
 /// presence), then "Talk to `<name>` first" (attended) or "Send now" (blind).
@@ -36,6 +38,18 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   /// A typed extension or number picked instead of a colleague
   /// ([typedTransferTarget]).
   String? _typed;
+
+  /// Send now was tapped, and the call is still here: the button shows it, so a
+  /// tap that landed can be told from one that didn't.
+  bool _sending = false;
+
+  /// Why the call is still here, until something else is picked or tried. The
+  /// notice over the page has gone after a few seconds.
+  String? _problem;
+  Timer? _giveUp;
+
+  /// Android's engine says nothing when the far end refuses a transfer.
+  static const _sendLimit = Duration(seconds: 12);
 
   /// Where the call goes: the colleague's extension, or what was typed.
   String? get _target => _picked?.extensionValue ?? _typed;
@@ -61,6 +75,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   @override
   void dispose() {
     _live.presenceVisible = false;
+    _giveUp?.cancel();
     _query.dispose();
     super.dispose();
   }
@@ -85,24 +100,43 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
     if (mounted) context.pop();
   }
 
+  void _notSent(String? problem) {
+    _giveUp?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _sending = false;
+      _problem = problem;
+    });
+  }
+
   Future<void> _sendNow() async {
     final target = _target;
-    if (target == null) return;
+    if (target == null || _sending) return;
     // Emergency numbers, however written, go to the phone's dialler, never
     // through a transfer (isEmergencyNumber, the one rule).
     if (isEmergencyNumber(target)) {
       await showEmergencySheet(context, target);
       return;
     }
+    final notice = ref.read(callNoticeProvider.notifier);
+    setState(() {
+      _sending = true;
+      _problem = null;
+    });
+    // The page closes with the call. Still here by then, nothing came of it.
+    _giveUp = Timer(_sendLimit, () {
+      _notSent(transferNotYet);
+      notice.say(transferNotYet);
+    });
     try {
       await ref.read(callEngineProvider).transferBlind(widget.callId, target);
     } on EmergencyNumberUseDialler {
+      _notSent(null);
       if (mounted) await showEmergencySheet(context, target);
     } on CallEngineError {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)
-            ?.showSnackBar(const SnackBar(content: Text(transferRefused)));
-      }
+      if (!mounted) return;
+      _notSent(transferRefused);
+      notice.say(transferRefused);
     }
   }
 
@@ -217,10 +251,11 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
       kind: VpButtonKind.outline,
       large: false,
       height: VpSize.controlHeight,
-      onPressed: _target == null ? null : _talkFirst,
+      onPressed: _target == null || _sending ? null : _talkFirst,
     );
     final send = VpButton(
-      label: 'Send now',
+      label: _sending ? 'Sending' : 'Send now',
+      busy: _sending,
       large: false,
       height: VpSize.controlHeight,
       onPressed: _target == null ? null : _sendNow,
@@ -339,6 +374,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
                   onTap: () => setState(() {
                     _picked = null;
                     _typed = typed;
+                    _problem = null;
                   }),
                 ),
               for (final col in shown)
@@ -351,6 +387,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
                   onTap: () => setState(() {
                     _typed = null;
                     _picked = col;
+                    _problem = null;
                   }),
                 ),
             ],
@@ -386,9 +423,15 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
               ],
               const SizedBox(height: 10),
               Text(
-                'Talk first lets you introduce the call before handing over.',
+                _problem ?? 'Talk first lets you introduce the call before handing over.',
                 textAlign: TextAlign.center,
-                style: vpMuted(context, size: 12, line: 18),
+                style: _problem == null
+                    ? vpMuted(context, size: 12, line: 18)
+                    : VpType.small.copyWith(
+                        color: c.statusBad,
+                        fontWeight: FontWeight.w700,
+                        fontVariations: const [FontVariation('wght', 700)],
+                      ),
               ),
             ],
           ),

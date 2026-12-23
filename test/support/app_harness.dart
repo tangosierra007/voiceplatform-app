@@ -107,6 +107,15 @@ Future<Widget> appUnderTest({
   /// In place of the fixture's `GET /directory/colleagues` reply (desks).
   Colleagues? directory,
 
+  /// In place of the device's greeting recorder.
+  GreetingRecorder Function()? recorder,
+
+  /// Calls an iPhone shows before the engine has them.
+  Stream<void>? comings,
+
+  /// In place of the search for leftover greeting recordings at start.
+  Future<void> Function()? greetingLeftovers,
+
   /// In place of the fixture's texts (refresh tests).
   ThreadPage Function(String? line)? threads,
   List<Message> Function(String id)? threadMessages,
@@ -167,6 +176,7 @@ Future<Widget> appUnderTest({
         accessTokenProvider.overrideWith(() => _PresetToken(accessToken)),
       micPermissionProvider.overrideWithValue(mic ?? FakeMic()),
       if (ui != null) engineUiProvider.overrideWithValue(ui),
+      if (comings != null) callsComingProvider.overrideWithValue(comings),
       deskPhoneCallProvider.overrideWithValue(
         deskPhone ?? (n, id) async => 'Desk phone 202',
       ),
@@ -226,6 +236,15 @@ Future<Widget> appUnderTest({
       officeHoursProvider.overrideWith((ref) async => fixtureOfficeHours()),
       devicesProvider.overrideWith((ref) async => fixtureDevices()),
       recordingsProvider.overrideWith((ref) async => fixtureRecordings()),
+      greetingLeftoversProvider.overrideWithValue(
+        greetingLeftovers ?? () async {},
+      ),
+      if (recorder != null)
+        greetingRecorderProvider.overrideWith((ref) {
+          final r = recorder();
+          ref.onDispose(r.dispose);
+          return r;
+        }),
       phoneExtrasProvider.overrideWithValue(extras ?? FakeExtras()),
       if (sendCallLogs != null)
         sendCallLogsProvider.overrideWithValue(sendCallLogs),
