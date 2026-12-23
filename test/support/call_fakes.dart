@@ -71,7 +71,7 @@ class FixedPhoneContacts implements PhoneContactsSource {
 
 class PresetStatus extends MyStatusNotifier {
   PresetStatus(this.initial);
-  final StatusStatus initial;
+  final StatusStatus? initial;
   final sent = <StatusInputStatus>[];
   final sentUntil = <DateTime?>[];
 
@@ -296,6 +296,17 @@ class FakeExtras implements PhoneExtras {
   Future<bool> isLocked() async {
     lockChecks++;
     return locked;
+  }
+
+  /// Times the app asked to go back to the app or lock screen in front
+  /// when the call rang (B989); the engine's answer is [movesToBack].
+  int moveToBackAsks = 0;
+  bool movesToBack = false;
+
+  @override
+  Future<bool> moveToBackAfterCall() async {
+    moveToBackAsks++;
+    return movesToBack;
   }
 }
 
