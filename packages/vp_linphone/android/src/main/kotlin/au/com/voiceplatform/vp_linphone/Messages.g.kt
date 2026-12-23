@@ -893,6 +893,14 @@ interface VpLinphoneHostApi {
    */
   fun isKeyguardLocked(): Boolean
   /**
+   * The last call ended with its screen showing. If that call rang while
+   * another app or the lock screen was in front and was opened from its
+   * notification (Answer, a tap or the full-screen intent), the app's task
+   * goes to the back so that app or the lock screen shows again (B989).
+   * True if it did.
+   */
+  fun moveToBackAfterCall(): Boolean
+  /**
    * True when the background registration put a new FCM token in the SIP
    * contact that the API has not been sent yet (`PUT /devices/me/push-token`).
    */
@@ -1380,6 +1388,21 @@ interface VpLinphoneHostApi {
           channel.setMessageHandler { _, reply ->
             val wrapped: List<Any?> = try {
               listOf(api.isKeyguardLocked())
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.vp_linphone.VpLinphoneHostApi.moveToBackAfterCall$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            val wrapped: List<Any?> = try {
+              listOf(api.moveToBackAfterCall())
             } catch (exception: Throwable) {
               MessagesPigeonUtils.wrapError(exception)
             }
