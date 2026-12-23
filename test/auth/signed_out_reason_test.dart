@@ -1,12 +1,14 @@
 // A 401 from refresh: only `device_revoked` is a revocation and shows
 // AppSignedOut (saying who only when the API names someone). Everything
-// else (`refresh_invalid`, the clock message, a 401 with no usable body)
-// blames no one: AppSignIn with "Please sign in again."
+// else the platform says (`refresh_invalid`, the clock message) blames no one:
+// AppSignIn with "Please sign in again." A 401 that isn't the platform's is no
+// answer.
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
+import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/platform/device_keys.dart';
@@ -33,6 +35,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(store),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         clockProvider.overrideWithValue(() => _now),
         dioProvider.overrideWithValue(
@@ -242,21 +247,43 @@ void main() {
     expectCleared(c);
   });
 
-  for (final (name, body) in [
+  test('a 401 with an error code this build does not know: AppSignIn, "Please '
+      'sign in again."', () async {
+    final c = await make(
+      (_) => (401, {'error': 'something_new', 'message': 'Sign in again'}),
+    );
+    final s = c.read(authProvider);
+    expect(s, isA<NotSignedIn>());
+    expect((s as NotSignedIn).notice, 'Please sign in again.');
+    expectCleared(c);
+  });
+
+  for (final (name, body) in <(String, Object?)>[
     ('no body', null),
-    ('a body that is not SignedOut', {'error': 'unauthorized'}),
+    ('a proxy\'s page', '<html>Log in to the network</html>'),
+    ('a code and no message', {'error': 'unauthorized'}),
     (
-      'an error code this build does not know',
-      {'error': 'something_new', 'message': 'Sign in again'},
+      'a web server\'s own JSON',
+      {'statusCode': 401, 'error': 'Unauthorized', 'message': 'x'},
     ),
   ]) {
-    test('a 401 with $name: AppSignIn, "Please sign in again."', () async {
-      final c = await make((_) => (401, body));
-      final s = c.read(authProvider);
-      expect(s, isA<NotSignedIn>());
-      expect((s as NotSignedIn).notice, 'Please sign in again.');
-      expectCleared(c);
-    });
+    test(
+      'a 401 with $name is no answer: still signed in, and asked again',
+      () async {
+        Object? answer = (401, body);
+        final c = await make((_) => answer);
+        expect(c.read(authProvider), isA<SignedIn>());
+        expect(store.session!.refreshToken, 'r1');
+        answer = {
+          'accessToken': 'a',
+          'accessExpiresAt': '2099-01-01T00:00:00.000Z',
+          'refreshExpiresAt': '2099-01-01T00:00:00.000Z',
+          'refreshToken': 'r2',
+        };
+        expect(await c.read(authProvider.notifier).refresh(), isTrue);
+        expect(store.session!.refreshToken, 'r2');
+      },
+    );
   }
 
   test('the notice: the generic message adds nothing', () {

@@ -62,11 +62,16 @@ object LinphoneEngine {
     private var logFile: CallLogFile? = null
     private var core: Core? = null
     private var account: Account? = null
+    /** What [account] was registered with; read only while [account] is set. */
+    private var accountBinding: AccountSetup.Binding? = null
     private var authInfo: AuthInfo? = null
     private var domain: String? = null
     private var service: EngineService? = null
 
     private var pendingUnregister: (() -> Unit)? = null
+
+    /** The edge refused the account's password: no re-REGISTER until new credentials. */
+    private val hold = RegisterHold(::pauseHeldAccount)
 
     /** Outgoing call states whose reply may carry X-VP-Caller-Applied (180/183, 200). */
     private val APPLIED_STATES = setOf(
@@ -247,6 +252,8 @@ object LinphoneEngine {
         // after placeCall. Left at its default, liblinphone reads that as a loss
         // and pauses a call already answered, for good: *97 on a fresh start.
         config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
+        // A REFER from the far end never makes this device call anyone (default 1: liblinphone dials the Refer-To itself).
+        config.setInt("sip", "auto_accept_refer", 0)
         val c = factory.createCoreWithConfig(config, context)
         coreInstance = lastInstance
         try {
@@ -260,6 +267,7 @@ object LinphoneEngine {
         }
         core = c
         log("core started ${c.version}")
+        log("auto_accept_refer ${c.config.getInt("sip", "auto_accept_refer", 1)}")
         emitAudio()
     }
 
@@ -433,25 +441,61 @@ object LinphoneEngine {
         pushProvider: String?,
         pushPrid: String?,
         pushParam: String?,
-    ) = AccountSetup.keepThenRegister(
+    ) = registerAndKeep(
+        // The app calls this only with a password the API has just issued:
+        // the 7 days (Q356-1) start now.
+        AccountRecord(
+            authUsername, password, sipDomain, outboundProxy, displayName, expiresSeconds, instanceId,
+            pushProvider, pushPrid, pushParam, issuedAtMillis = System.currentTimeMillis(),
+        ),
+    )
+
+    /**
+     * The stored account again (a push wake, the background registration):
+     * kept as it was, issue time included, so a wake never restarts the
+     * 7-day count and the password still renews on time (Q356-1; iOS's #79
+     * finding, 23 Dec). New push params in [r] are kept too.
+     */
+    private fun registerStored(r: AccountRecord) = registerAndKeep(r)
+
+    private fun registerAndKeep(r: AccountRecord) = AccountSetup.keepThenRegister(
         keep = {
             // After a sign-out the log stays shut until an account registers.
             logFile?.open()
-            appContext?.let {
-                CredentialStore(it).save(
-                    AccountRecord(
-                        authUsername, password, sipDomain, outboundProxy, displayName, expiresSeconds, instanceId,
-                        pushProvider, pushPrid, pushParam,
-                    ),
-                )
-            }
+            appContext?.let { CredentialStore(it).save(r) }
         },
         onKeepFailed = { e -> log("account not kept for push wakes: ${e.javaClass.simpleName}") },
     ) {
         registerNow(
-            authUsername, password, sipDomain, outboundProxy, displayName, expiresSeconds, instanceId,
-            pushProvider, pushPrid, pushParam,
+            r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName, r.expiresSeconds, r.instanceId,
+            r.pushProvider, r.pushPrid, r.pushParam,
         )
+    }
+
+    /**
+     * A normal app start registers with the account [CredentialStore] keeps
+     * instead of a new POST, while the app judges it under 7 days old
+     * (Q356-1). The password stays on this side; the issue time is kept as
+     * it was, so the 7 days run from the POST. New push params replace the
+     * kept ones when given. False when no account is kept (or it can't be
+     * read): the app asks the API then.
+     */
+    fun registerKept(pushProvider: String?, pushPrid: String?, pushParam: String?): Boolean {
+        val ctx = appContext ?: return false
+        val store = CredentialStore(ctx)
+        val kept = runCatching { store.load() }.getOrNull() ?: return false
+        val next = AccountSetup.withPush(kept, pushProvider, pushPrid, pushParam)
+        if (next != kept) {
+            runCatching { store.save(next) }.onFailure { e -> log("push params not kept: ${e.javaClass.simpleName}") }
+        }
+        // After a sign-out the log stays shut until an account registers.
+        logFile?.open()
+        registerNow(
+            next.authUsername, next.password, next.domain, next.outboundProxy, next.displayName,
+            next.expiresSeconds, next.instanceId, next.pushProvider, next.pushPrid, next.pushParam,
+        )
+        log("registered with the kept account")
+        return true
     }
 
     private fun registerNow(
@@ -484,6 +528,12 @@ object LinphoneEngine {
             log("core restarted for a new instance id")
         }
         val c = requireCore()
+        val binding = AccountSetup.Binding(plan, displayName)
+        val old = account
+        if (old != null && AccountSetup.updateInPlace(accountBinding, sentToRegistrar(old), binding)) {
+            updateAccountInPlace(c, old, authUsername, password, sipDomain, expiresSeconds, pushProvider, pushPrid, pushParam)
+            return
+        }
         dropAccount(c)
         scrubber.clearSecrets()
         scrubber.addSecret(password)
@@ -508,9 +558,60 @@ object LinphoneEngine {
         check(c.addAccount(acc) == 0) { "addAccount failed" }
         c.defaultAccount = acc
         account = acc
+        accountBinding = binding
         authInfo = auth
         domain = sipDomain
         log("register ${if (pushPrid != null) "with" else "without"} push params, expires $expiresSeconds")
+    }
+
+    /** The account has gone to the registrar, so removing it would send an un-REGISTER. */
+    private fun sentToRegistrar(acc: Account): Boolean = when (acc.state) {
+        RegistrationState.None, RegistrationState.Cleared -> false
+        else -> true
+    }
+
+    /**
+     * Same instance and identity (3423 item 6a, [AccountSetup.updateInPlace]):
+     * no removeAccount, so no un-REGISTER can land after the new REGISTER and
+     * take the binding away. The order matters:
+     * 1. The new AuthInfo replaces the old, so every challenge from here on
+     *    is answered with the new password, and only for this account.
+     * 2. The params the API can change on the same identity: expiry and push.
+     * 3. One refresh: a REGISTER with the same Contact replaces the binding.
+     * It starts by releasing [RegisterHold], as new credentials always do.
+     */
+    private fun updateAccountInPlace(
+        c: Core,
+        acc: Account,
+        authUsername: String,
+        password: String,
+        sipDomain: String,
+        expiresSeconds: Int,
+        pushProvider: String?,
+        pushPrid: String?,
+        pushParam: String?,
+    ) {
+        // New credentials: a hold on the old password's refusal (#112's
+        // RegisterHold) no longer applies. A replaced account is released
+        // when it is dropped; this path keeps the account (3481).
+        hold.onNewAccount()
+        // The old password stays scrubbed too, until the account is dropped.
+        scrubber.addSecret(password)
+        scrubber.addSecret(pushPrid)
+        authInfo?.let { c.removeAuthInfo(it) }
+        c.clearAllAuthInfo()
+        val auth = Factory.instance().createAuthInfo(authUsername, null, password, null, null, sipDomain)
+        c.addAuthInfo(auth)
+        authInfo = auth
+        val params = acc.params.clone()
+        params.isRegisterEnabled = true
+        params.expires = expiresSeconds
+        applyPush(params, pushProvider, pushPrid, pushParam)
+        acc.setParams(params)
+        acc.refreshRegister()
+        c.defaultAccount = acc
+        domain = sipDomain
+        log("account updated in place, no un-REGISTER: ${if (pushPrid != null) "with" else "without"} push params, expires $expiresSeconds")
     }
 
     private fun applyPush(params: org.linphone.core.AccountParams, provider: String?, prid: String?, param: String?) {
@@ -527,15 +628,19 @@ object LinphoneEngine {
     fun updatePush(provider: String, prid: String, param: String) {
         val acc = account ?: throw VpFlutterError("not_registered", "No account")
         scrubber.addSecret(prid)
-        val params = acc.params.clone()
-        applyPush(params, provider, prid, param)
-        acc.setParams(params)
-        acc.refreshRegister()
+        // A held account isn't touched: new Contact params would send its
+        // refused password again. The store keeps the new token either way.
+        val refreshed = hold.refreshUnlessHeld {
+            val params = acc.params.clone()
+            applyPush(params, provider, prid, param)
+            acc.setParams(params)
+            acc.refreshRegister()
+        }
         appContext?.let { ctx ->
             val store = CredentialStore(ctx)
             store.load()?.let { store.save(it.copy(pushProvider = provider, pushPrid = prid, pushParam = param)) }
         }
-        log("push params updated")
+        log(if (refreshed) "push params updated" else "push params stored; the account is held (refused), not refreshed")
     }
 
     fun unregister(done: () -> Unit) {
@@ -596,7 +701,23 @@ object LinphoneEngine {
         c.clearAllAuthInfo()
         account = null
         authInfo = null
+        hold.onNewAccount()
         scrubber.clearSecrets()
+    }
+
+    /**
+     * [RegisterHold]'s pause: stops liblinphone's own re-REGISTERs of the
+     * refused account (its refresher). Posted, so not from inside
+     * liblinphone's registration callback; skipped if the account changed.
+     */
+    private fun pauseHeldAccount() {
+        val acc = account ?: return
+        main.post {
+            if (acc == account && !hold.mayRefresh()) {
+                acc.pauseRegister()
+                log("registration paused until new credentials")
+            }
+        }
     }
 
     private fun emitRegistration(event: RegistrationMsg) = listeners.forEach { it.onRegistration(event) }
@@ -608,17 +729,24 @@ object LinphoneEngine {
             RegistrationState.Progress -> RegistrationMsg(RegStateMsg.PROGRESS)
             RegistrationState.Ok -> {
                 appContext?.let { VpPush.get(it).onRegistered() }
+                if (acc == account) hold.onRegistered()
                 RegistrationMsg(RegStateMsg.OK, sipCode = 200)
             }
             RegistrationState.Cleared -> RegistrationMsg(RegStateMsg.CLEARED)
             RegistrationState.Failed -> {
                 val ei = acc.errorInfo
                 val code = ei.protocolCode
-                RegistrationMsg(
-                    RegStateMsg.FAILED,
-                    Mapping.registrationFailure(code, acc.error, ei.phrase),
-                    if (code > 0) code.toLong() else null,
-                )
+                val failure = Mapping.registrationFailure(code, acc.error, ei.phrase)
+                val sipCode = if (code > 0) code.toLong() else null
+                // 401, 407 or 403: liblinphone would send the same password
+                // again every minute, and the edge bans the address (an
+                // office's, shared) after 5 failures in 10 minutes. Held until
+                // new credentials. Network, timeout and TLS failures are
+                // retried as before.
+                if (acc == account && pendingUnregister == null && hold.onFailed(failure, sipCode)) {
+                    log("registration refused ($code): held until new credentials")
+                }
+                RegistrationMsg(RegStateMsg.FAILED, failure, sipCode)
             }
             RegistrationState.Refreshing -> null // still registered
         }
@@ -706,6 +834,8 @@ object LinphoneEngine {
             ?: throw VpFlutterError("invalid_state", "Call could not be placed")
         val t = track(call)
         log("call ${t.id} outgoing")
+        // B989: a call the user placed from the app never hands the phone back.
+        AppFront.app.dialled()
         service?.let { TelecomBridge.placeOutgoing(it, TelecomBridge.CallInfo(t.id, false, Rules.dialString(number), null)) }
         emitCall(t)
         return t.id
@@ -880,8 +1010,12 @@ object LinphoneEngine {
             params.isLocalParticipantEnabled = true
             val conference = c.createConferenceWithParams(params)
                 ?: throw VpFlutterError("invalid_state", "Merge failed")
-            if (conference.addParticipants(arrayOf(a.call, b.call)) != 0) {
-                throw VpFlutterError("invalid_state", "Merge failed")
+            // One call at a time, each 0 on success, as above. The plural
+            // addParticipants passes liblinphone's bool straight through (1 on
+            // success), so `!= 0` threw on every merge that worked (3423 item 1).
+            // liblinphone's plural adds the calls one by one too.
+            for (call in arrayOf(a.call, b.call)) {
+                if (conference.addParticipant(call) != 0) throw VpFlutterError("invalid_state", "Merge failed")
             }
         }
         log("merge ${a.id} ${b.id}")
@@ -956,6 +1090,9 @@ object LinphoneEngine {
     /** A tracked call's state, or null if it isn't tracked (main thread). */
     fun callState(callId: String): CallStateMsg? = calls[callId]?.state
 
+    /** Another call is ringing, being dialled or up (not ended). */
+    fun hasOtherLiveCall(callId: String): Boolean = calls.values.any { it.id != callId && it.state != CallStateMsg.ENDED }
+
     /** Another call is connected, held or being transferred: [callId] would be a waiting call. */
     fun hasOtherCallUp(callId: String): Boolean = calls.values.any {
         it.id != callId && (it.state == CallStateMsg.CONNECTED || it.state == CallStateMsg.HELD_BY_ME ||
@@ -1024,8 +1161,11 @@ object LinphoneEngine {
             }
             val acc = account
             if (acc != null) {
-                acc.refreshRegister()
-                log("push wake: registration refreshed")
+                if (hold.refreshUnlessHeld { acc.refreshRegister() }) {
+                    log("push wake: registration refreshed")
+                } else {
+                    log("push wake: not refreshed, the edge refused this account's password (held until new credentials)")
+                }
                 return@requestStart
             }
             val record = CredentialStore(context).load()
@@ -1034,10 +1174,7 @@ object LinphoneEngine {
                 return@requestStart
             }
             try {
-                register(
-                    record.authUsername, record.password, record.domain, record.outboundProxy, record.displayName,
-                    record.expiresSeconds, record.instanceId, record.pushProvider, record.pushPrid, record.pushParam,
-                )
+                registerStored(record)
                 log("push wake: registering")
             } catch (e: VpFlutterError) {
                 log("push wake: register refused ${e.code}")
@@ -1125,10 +1262,7 @@ object LinphoneEngine {
                 backgroundPassword = r.password
                 backgroundRetried = false
                 try {
-                    register(
-                        r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName,
-                        r.expiresSeconds, r.instanceId, r.pushProvider, r.pushPrid, r.pushParam,
-                    )
+                    registerStored(r)
                     if (r.pushPrid != record?.pushPrid) PushTokenFlag.setUnsent(app)
                     log("background registration: registering on the running engine")
                 } catch (e: VpFlutterError) {
@@ -1146,7 +1280,10 @@ object LinphoneEngine {
                     updatePush(r.pushProvider, prid, r.pushParam)
                     PushTokenFlag.setUnsent(app)
                 } else {
-                    account?.refreshRegister()
+                    val acc = account
+                    if (acc != null && !hold.refreshUnlessHeld { acc.refreshRegister() }) {
+                        log("background registration: not refreshed, the account is held (refused)")
+                    }
                 }
                 log("background registration: engine running, refreshed${if (prid != null) " with a new push token" else ""}")
                 done(BackgroundRegistration.Outcome.ENGINE_RUNNING)
@@ -1161,10 +1298,7 @@ object LinphoneEngine {
                     lastInstance = Rules.instanceUuid(r.instanceId)
                     startCore(app)
                     headless.onCoreCreated()
-                    register(
-                        r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName,
-                        r.expiresSeconds, r.instanceId, r.pushProvider, r.pushPrid, r.pushParam,
-                    )
+                    registerStored(r)
                     if (r.pushPrid != record?.pushPrid) PushTokenFlag.setUnsent(app)
                     log("background registration: registering without the service")
                 } catch (e: VpFlutterError) {
@@ -1182,10 +1316,7 @@ object LinphoneEngine {
     private fun registerForJob(r: AccountRecord) {
         if (backgroundDone == null) return
         try {
-            register(
-                r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName,
-                r.expiresSeconds, r.instanceId, r.pushProvider, r.pushPrid, r.pushParam,
-            )
+            registerStored(r)
         } catch (e: VpFlutterError) {
             log("background registration: register refused ${e.code}")
             endBackgroundRefresh(BackgroundRegistration.Outcome.REFUSED)
@@ -1242,6 +1373,9 @@ object LinphoneEngine {
         reachable: Boolean = core?.isNetworkReachable ?: true,
     ): RegistrationMsg = if (account != null && !reachable) {
         RegistrationMsg(RegStateMsg.FAILED, RegFailureMsg.NETWORK)
+    } else if (account != null && hold.held) {
+        // Held after a refusal: still refused, whatever liblinphone's state.
+        RegistrationMsg(RegStateMsg.FAILED, hold.refusal, hold.refusedCode)
     } else when (account?.state) {
         RegistrationState.Ok, RegistrationState.Refreshing -> RegistrationMsg(RegStateMsg.OK, sipCode = 200)
         RegistrationState.Progress -> RegistrationMsg(RegStateMsg.PROGRESS)
@@ -1401,6 +1535,8 @@ object LinphoneEngine {
             judge = { s -> endIfInsecure(t, s) },
         )
         if (endingNow) return
+        // A far end's REFER (auto_accept_refer 0: nothing dialled) is an event, not a state: the call stays as it was.
+        if (state == Call.State.Referred && !t.transferring) return
         var mapped = Mapping.callState(state) ?: return
         if (mapped == CallStateMsg.CONNECTED && t.connectedAt == null) t.connectedAt = System.currentTimeMillis()
         if (t.transferring && mapped != CallStateMsg.ENDED) mapped = CallStateMsg.TRANSFERRING

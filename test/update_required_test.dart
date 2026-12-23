@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
+import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/auth/version.dart';
 import 'package:voiceplatform_app/net/api.dart';
@@ -45,6 +46,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         clockProvider.overrideWithValue(clock),
         apiConfigProvider.overrideWithValue(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:call_engine/call_engine.dart';
@@ -56,6 +57,46 @@ class EmergencySheet extends ConsumerStatefulWidget {
 
 class _EmergencySheetState extends ConsumerState<EmergencySheet> {
   late final Future<bool> _canDial = ref.read(phoneLauncherProvider).canDial();
+
+  /// The phone didn't open its dialler, whatever it gave as the reason.
+  bool _notOpened = false;
+  final _notice = GlobalKey();
+
+  /// While the phone is opening its dialler, more taps do nothing. Only for
+  /// [_tapsIgnoredFor]: a phone that never answers must not leave the button
+  /// dead.
+  Timer? _dialling;
+  static const _tapsIgnoredFor = Duration(seconds: 3);
+
+  Future<void> _dial(String number) async {
+    if (_dialling?.isActive ?? false) return;
+    final mine = _dialling = Timer(_tapsIgnoredFor, () {});
+    try {
+      await ref.read(phoneLauncherProvider).openDialler(number);
+    } catch (_) {
+      mine.cancel();
+      if (!mounted) return;
+      setState(() => _notOpened = true);
+      // At large text the words above the button may be scrolled out of view.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final notice = _notice.currentContext;
+        if (notice != null) Scrollable.ensureVisible(notice);
+      });
+      return;
+    }
+    mine.cancel();
+    // Only this sheet: closed meanwhile (Cancel, or an earlier tap's answer),
+    // a pop would take the page underneath.
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _dialling?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -122,12 +163,23 @@ class _EmergencySheetState extends ConsumerState<EmergencySheet> {
                   return const SizedBox(height: 58);
                 }
                 if (snap.data != true) return const _NoDialler();
-                return _CallNowButton(
-                  number: number,
-                  onPressed: () async {
-                    await ref.read(phoneLauncherProvider).openDialler(number);
-                    if (context.mounted) Navigator.of(context).pop();
-                  },
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_notOpened) ...[
+                      _Notice(
+                        key: _notice,
+                        // The keypad's own words (offline).
+                        "For $number, use your phone's own dialler.\n"
+                        'It works without the app.',
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    _CallNowButton(
+                      number: number,
+                      onPressed: () => _dial(number),
+                    ),
+                  ],
                 );
               },
             ),
@@ -207,6 +259,17 @@ class _NoDialler extends StatelessWidget {
   const _NoDialler();
 
   @override
+  Widget build(BuildContext context) => const _Notice(
+    "This device can't make emergency calls. Use a mobile phone or a desk "
+    'phone to call 000.',
+  );
+}
+
+class _Notice extends StatelessWidget {
+  const _Notice(this.text, {super.key});
+  final String text;
+
+  @override
   Widget build(BuildContext context) {
     final c = context.vp;
     return Container(
@@ -215,11 +278,7 @@ class _NoDialler extends StatelessWidget {
         color: c.danger100,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Text(
-        "This device can't make emergency calls. Use a mobile phone or a desk "
-        'phone to call 000.',
-        style: VpType.bodyStrong.copyWith(color: c.text),
-      ),
+      child: Text(text, style: VpType.bodyStrong.copyWith(color: c.text)),
     );
   }
 }
