@@ -25,6 +25,13 @@ class _Host extends VpLinphoneHostApi {
   bool locked = false;
   @override
   Future<bool> isKeyguardLocked() async => locked;
+  bool movedToBack = false;
+  @override
+  Future<bool> moveToBackAfterCall() async {
+    calls.add('moveToBack');
+    return movedToBack;
+  }
+
   @override
   Future<void> openBatteryOptimizationSettings() async => calls.add('battery');
   @override
@@ -133,6 +140,13 @@ void main() {
     expect(await engine.isKeyguardLocked(), isFalse);
     host.locked = true;
     expect(await engine.isKeyguardLocked(), isTrue);
+  });
+
+  test('back to the app in front when the call rang: the platform side decides (B989)', () async {
+    expect(await engine.moveToBackAfterCall(), isFalse);
+    host.movedToBack = true;
+    expect(await engine.moveToBackAfterCall(), isTrue);
+    expect(host.calls.where((c) => c == 'moveToBack'), hasLength(2));
   });
 
   test('battery status for the Me card, and the settings link', () async {
