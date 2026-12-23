@@ -56,8 +56,9 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
         child: LiveEventsLifecycle(
           child: CallFlow(
             child: AppLock(
+              moves: router.routerDelegate,
               location: () =>
-                  router.routerDelegate.currentConfiguration.uri.path,
+                  topLocation(router.routerDelegate.currentConfiguration),
               child: child ?? const SizedBox.shrink(),
             ),
           ),

@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
+import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/engine/engine_provider.dart';
@@ -58,6 +59,9 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(sp),
           sessionStoreProvider.overrideWithValue(store),
+          pendingSignOutStoreProvider.overrideWithValue(
+            MemoryPendingSignOutStore(),
+          ),
           deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
           callEngineProvider.overrideWithValue(engine),
           pushTokensProvider.overrideWithValue(push),
@@ -121,6 +125,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(store),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(null),
@@ -170,6 +177,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(push),
@@ -240,6 +250,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(null),
@@ -302,6 +315,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(null),
@@ -351,6 +367,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sp),
         sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        pendingSignOutStoreProvider.overrideWithValue(
+          MemoryPendingSignOutStore(),
+        ),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
         callEngineProvider.overrideWithValue(engine),
         pushTokensProvider.overrideWithValue(push),

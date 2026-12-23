@@ -92,8 +92,14 @@ String? gateRedirect({
   if (location == Routes.signedOut && auth is! SignedOutRemotely) {
     return auth is SignedIn ? Routes.keypad : Routes.signIn;
   }
-  // Below the minimum version nothing else opens (APP7), not even sign-in.
-  if (updateRequired) return location == Routes.update ? null : Routes.update;
+  // Below the minimum version nothing else opens (APP7), not even sign-in. But
+  // a call that is up finishes first, and needs its Hang up.
+  if (updateRequired) {
+    if (liveCallRoute != null && (auth is SignedIn || auth is AuthStarting)) {
+      return isCallRoute(location) ? null : liveCallRoute;
+    }
+    return location == Routes.update ? null : Routes.update;
+  }
   if (location == Routes.update) return Routes.starting;
   switch (auth) {
     case AuthStarting():
@@ -129,6 +135,14 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.listen(authProvider, (_, _) => gate.ping());
   ref.listen(updateRequiredProvider, (_, _) => gate.ping());
   ref.listen(pendingSignInProvider, (_, _) => gate.ping());
+  // An update waits for the last call to end: then AppUpdate.
+  final calls = ref.read(callEngineProvider).calls.listen((c) {
+    if (c.state == CallState.ended &&
+        ref.read(updateRequiredProvider) != null) {
+      gate.ping();
+    }
+  });
+  ref.onDispose(calls.cancel);
 
   final router = GoRouter(
     initialLocation: Routes.starting,
@@ -268,6 +282,31 @@ class _Starting extends StatelessWidget {
 /// True for the full-screen call routes.
 bool isCallRoute(String location) =>
     location.startsWith('/incoming/') || location.startsWith('/in-call/');
+
+/// Where the app is, for the app lock. A page that was pushed counts:
+/// [RouteMatchList.uri] leaves it out, so Transfer would pass for the call
+/// screen under it.
+String topLocation(RouteMatchList now) =>
+    now.isEmpty ? now.uri.path : now.last.matchedLocation;
+
+/// The screens the app lock never covers: the incoming screen
+/// (`/incoming/<id>`) and the call screen (`/in-call/<id>`), so a call can
+/// always be answered and handled. Transfer (`/in-call/<id>/transfer`) is
+/// covered like any other screen: it shows the colleague directory and a
+/// free number field.
+bool isUncoveredCallRoute(String location) {
+  final s = location.split('/');
+  return s.length == 3 &&
+      s[0].isEmpty &&
+      (s[1] == 'incoming' || s[1] == 'in-call') &&
+      s[2].isNotEmpty;
+}
+
+/// The call that Transfer is open for, or null on any other screen.
+String? transferringCall(String location) {
+  final s = location.split('/');
+  return s.length == 4 && location == Routes.transfer(s[2]) ? s[2] : null;
+}
 
 /// Where a live call wants the app: the incoming screen of the first call
 /// ringing, else the call screen of the first call up; null with no call.
