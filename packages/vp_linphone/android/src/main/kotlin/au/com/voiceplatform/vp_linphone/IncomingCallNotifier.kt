@@ -105,6 +105,8 @@ object IncomingCallNotifier {
     }
 
     fun show(context: Context, info: TelecomBridge.CallInfo, silent: Boolean = false) {
+        // B989: was the app in front when this call started ringing?
+        AppFront.app.ringing(info.callId, othersLive = LinphoneEngine.hasOtherLiveCall(info.callId))
         channels(context)
         val title = info.name ?: info.number
         val person = Person.Builder().setName(title).setImportant(true).build()

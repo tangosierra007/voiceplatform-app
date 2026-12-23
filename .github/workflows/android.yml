@@ -26,12 +26,12 @@ on:
 permissions: {}
 
 env:
-  FLUTTER_VERSION: "3.47.8"
+  FLUTTER_VERSION: "3.50.4"
   JAVA_VERSION: "17"
   # Must match android/app (compileSdk) and Flutter's flutter.ndkVersion.
   # compileSdk 37 is SDK platform 37.0 (permission_handler 13).
   ANDROID_PLATFORM: "platforms;android-37.0"
-  # Plugins that compile with flutter.compileSdkVersion (36 on Flutter 3.47)
+  # Plugins that compile with flutter.compileSdkVersion (36 on Flutter 3.50)
   # and packages/vp_linphone (compileSdk 36).
   ANDROID_PLATFORM_PLUGINS: "platforms;android-36"
   ANDROID_BUILD_TOOLS: "build-tools;36.0.0"
@@ -67,6 +67,30 @@ jobs:
           done
       - name: flutter analyze (whole tree, packages included)
         run: flutter analyze
+      - name: Only the Material library deprecation is silenced (TODO 3021)
+        # analysis_options.yaml (root, and packages/vp_linphone/example) sets
+        # deprecated_member_use to ignore for Flutter 3.50's deprecated
+        # package:flutter/material.dart. Analyze again with it back on, and
+        # fail on any other deprecation. Drop with the material_ui migration.
+        run: |
+          files="analysis_options.yaml packages/vp_linphone/example/analysis_options.yaml"
+          python3 -I -c '
+          import sys
+          for p in sys.argv[1:]:
+              t = open(p).read()
+              assert "deprecated_member_use: ignore" in t, p
+              open(p, "w").write(t.replace("deprecated_member_use: ignore", "deprecated_member_use: info"))
+          ' $files
+          flutter analyze --no-fatal-infos --no-fatal-warnings > "$RUNNER_TEMP/analyze-deprecations.txt" || true
+          git checkout -- $files
+          hits=$(grep -c ' deprecated_member_use$' "$RUNNER_TEMP/analyze-deprecations.txt" || true)
+          echo "deprecated_member_use with the ignore off: $hits"
+          if grep ' deprecated_member_use$' "$RUNNER_TEMP/analyze-deprecations.txt" \
+              | grep -v -F "'package:flutter/material.dart' is deprecated"; then
+            echo "::error::a deprecation other than package:flutter/material.dart (see above)"
+            exit 1
+          fi
+          test "$hits" -gt 0 || { echo "::error::no Material deprecation seen: is the ignore still needed?"; exit 1; }
       - name: Test the app (goldens excluded)
         # Golden tests are rendered and checked on Windows, where the golden
         # files were made; they run locally there, not on this Linux runner.
@@ -115,6 +139,22 @@ jobs:
       - run: flutter pub get
       - name: Debug APK
         run: flutter build apk --debug --build-number=${{ github.run_number }}
+      - name: Cache Robolectric's Android jars
+        # Robolectric downloads android-all-instrumented from Maven Central when
+        # the tests start, into ~/.m2 (not Gradle's cache, so setup-java's cache
+        # misses it). Maven Central answers runners 429 at times, and the three
+        # Robolectric classes then fail with initializationError (task 3543: 6
+        # runs in 14 days, each green again on the same commit).
+        # The key is the files that name the jars: Robolectric's version
+        # (build.gradle.kts) and the SDKs the tests ask for (@Config, src/test).
+        # A run restores only its own branch's (or PR's), its base's or main's
+        # caches, and no Gradle file here has mavenLocal(): only these tests
+        # read ~/.m2, never a build.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('packages/vp_linphone/android/build.gradle.kts', 'packages/vp_linphone/android/src/test/**') }}
+          restore-keys: robolectric-${{ runner.os }}-
       - name: Kotlin unit tests (vp_linphone, the emergency backstop included)
         # TJ approved this step (3 Nov). RulesTest checks the native emergency
         # rule against the table the Dart rule is tested on. Here, after the

@@ -183,9 +183,45 @@ final class DiagnosticsScrubber {
   static const _keepInException = {'type', 'module', 'mechanism', 'stacktrace', 'thread_id'};
   static const _keepInBreadcrumb = {'timestamp', 'level', 'type'};
 
-  // Standard contexts filled by the SDK from the device; kept except for the
-  // device's own name, which a user may have set to their name.
+  // Standard contexts filled by the SDK from the device; kept except for what
+  // stands for one installation ([_installationKey]), the device's id, and its
+  // own name, which a user may have set to their name.
   static const _sdkContexts = {'os', 'device', 'app', 'runtime', 'runtimes', 'culture', 'trace', 'flutter_context', 'dart_context'};
+
+  // What stands for one phone or one copy of the app, wherever the SDKs put it:
+  // Apple's part hashes the phone's vendor id into device_app_hash
+  // (SentryScopeContextEnricher.swift, 9.31.0) and gives its own installation
+  // id. The start times and the exact storage tell one phone from the next
+  // between reports.
+  static final _installationKey = RegExp(
+    r'^(?:device_app_hash|installation_?id|vendor_?id|identifier_?for_?vendor|distinct_?id|did|'
+    r'app_start_time|boot_time|storage_size|free_storage|external_storage_size|external_free_storage)$',
+    caseSensitive: false,
+  );
+
+  // A file's path names the folder the phone made up for this copy of the app:
+  // a UUID on iPhone, two random names on Android. The file's own name stays.
+  static final _uuidFolder = RegExp(
+    r'(?<=/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=/)',
+    caseSensitive: false,
+  );
+  static final _androidFolder = RegExp(r'(?<=/data/app/)(?:~~[^/]+/)?[^/]+(?=/)');
+
+  /// [value] without anything that stands for one installation, also in the
+  /// SDK's fields that are otherwise kept as they are.
+  static Object? _withoutInstallation(Object? value) {
+    if (value is String) {
+      return value.replaceAll(_uuidFolder, redacted).replaceAll(_androidFolder, redacted);
+    }
+    if (value is List) return [for (final v in value) _withoutInstallation(v)];
+    if (value is Map) {
+      return <String, Object?>{
+        for (final MapEntry(:key, value: v) in value.entries)
+          if (!_installationKey.hasMatch('$key')) '$key': _withoutInstallation(v),
+      };
+    }
+    return value;
+  }
 
   /// Scrubs a JSON-like value (maps, lists, strings). Keys in [keep] at this
   /// level only are copied as they are.
@@ -239,7 +275,7 @@ final class DiagnosticsScrubber {
         final key = '$k';
         if (addressBookKey.hasMatch(key)) return;
         if (_sdkContexts.contains(key) && v is Map) {
-          c[key] = key == 'device' ? (Map<String, dynamic>.from(v)..remove('name')) : v;
+          c[key] = key == 'device' ? (Map<String, dynamic>.from(v)..remove('name')..remove('id')) : v;
         } else {
           c[key] = scrubJson(v);
         }
@@ -258,7 +294,7 @@ final class DiagnosticsScrubber {
     } else if (breadcrumbs is Map && breadcrumbs['values'] is List) {
       out['breadcrumbs'] = {'values': crumbs(breadcrumbs['values'] as List)};
     }
-    return out;
+    return (_withoutInstallation(out) as Map).cast<String, dynamic>();
   }
 
   /// A breadcrumb about the address book is dropped whole (APP12).

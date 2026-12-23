@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../auth/auth.dart' show wrongClockProvider;
 import '../auth/version.dart';
 import '../calls/directory.dart';
 import '../calls/me_state.dart';
 import '../engine/full_screen_access.dart';
+import '../features/recents/greetings.dart';
 import '../net/api.dart';
 import '../net/live_events.dart';
 import '../screens/signin/update_screen.dart';
@@ -50,6 +53,32 @@ class _AppShellState extends ConsumerState<AppShell> {
         WidgetsBinding.instance.addPostFrameCallback((_) => _fullScreen());
       }
     }, fireImmediately: true);
+    // A greeting lost to a call: said here once the call screens have gone.
+    ref.listenManual(greetingCutProvider, (_, cut) {
+      if (cut != null) {
+        WidgetsBinding.instance
+          ..addPostFrameCallback((_) => _greetingCut())
+          ..ensureVisualUpdate();
+      }
+    }, fireImmediately: true);
+  }
+
+  void _greetingCut() {
+    if (!mounted) return;
+    final cut = ref.read(greetingCutProvider);
+    if (cut == null) return;
+    ref.read(greetingCutProvider.notifier).set(null);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(switch (cut) {
+          GreetingCut.recording =>
+            "A call stopped your recording, so the greeting wasn't saved. "
+                'Record it again.',
+          GreetingCut.unsaved =>
+            'A call came in before you saved your greeting. Record it again.',
+        }),
+      ),
+    );
   }
 
   Future<void> _fullScreen() async {
@@ -95,8 +124,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
     // On Keypad while offline, AppOffline's own banner already says it.
     final meBanner =
-        status.meFailed &&
-        !(current == AppTab.keypad && ref.watch(offlineProvider));
+        ref.watch(wrongClockProvider) ||
+        (status.meFailed &&
+            !(current == AppTab.keypad && ref.watch(offlineProvider)));
     final updateBanner = ref.watch(updateBannerProvider);
     final badges = {
       AppTab.recents: status.recentsBadge,
@@ -108,28 +138,39 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
 
     final wide = isWideLayout(context);
-    Widget screens = Column(
-      children: [
-        if (updateBanner || meBanner)
-          SafeArea(
-            bottom: false,
-            left: !wide,
-            child: Column(
-              children: [
-                // Between minimum and recommended versions, once a day.
-                if (updateBanner) const UpdateBanner(),
-                if (meBanner) MeFailedBanner(status: status),
-              ],
+    // In a low window (a phone on its side, large text) the banners scroll in
+    // half of it, or in what leaves the tab 160: they never take all of it.
+    Widget screens = LayoutBuilder(
+      builder: (context, box) => Column(
+        children: [
+          if (updateBanner || meBanner)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: math.max(box.maxHeight / 2, box.maxHeight - 160),
+              ),
+              child: SafeArea(
+                bottom: false,
+                left: !wide,
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      // Between minimum and recommended versions, once a day.
+                      if (updateBanner) const UpdateBanner(),
+                      if (meBanner) MeFailedBanner(status: status),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: updateBanner || meBanner,
+              child: shell,
             ),
           ),
-        Expanded(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: updateBanner || meBanner,
-            child: shell,
-          ),
-        ),
-      ],
+        ],
+      ),
     );
     if (!wide) {
       return Scaffold(

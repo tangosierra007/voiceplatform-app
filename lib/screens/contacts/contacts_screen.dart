@@ -407,7 +407,9 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const VpPageTitle('Contacts'),
+                // As tall as Recents' and Messages' title rows, so the title
+                // doesn't jump between tabs.
+                const VpPageTitle('Contacts', trailing: SizedBox(height: 48)),
                 const SizedBox(height: 12),
                 _search(context, me?.tenantName),
                 const SizedBox(height: 12),

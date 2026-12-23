@@ -4,6 +4,8 @@
 
 import 'package:json_annotation/json_annotation.dart';
 
+import '../../net/read_each.dart';
+
 import 'message.dart';
 
 part 'message_page.g.dart';

@@ -3,10 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../calls/numbers.dart';
 import '../../net/api.dart';
+import '../../net/retry.dart';
 
-final callSettingsProvider = FutureProvider<CallSettings?>((ref) async {
+final callSettingsProvider = FutureProvider.autoDispose<CallSettings?>((
+  ref,
+) async {
   if (ref.watch(accessTokenProvider) == null) return null;
-  return ref.watch(appApiProvider).me.getMeCallSettings();
+  return ref.keepOnceAnswered(ref.watch(appApiProvider).me.getMeCallSettings());
 });
 
 /// `PATCH /me/call-settings` with a hand-built body: the contract clears a
@@ -77,22 +80,33 @@ final callSettingsSaveProvider = Provider<CallSettingsSave>((ref) {
 
 /// The office-hours schedule this user may change (the first one).
 /// Only fetched with `permissions.officeHours`.
-final officeHoursProvider = FutureProvider<OfficeHours?>((ref) async {
+final officeHoursProvider = FutureProvider.autoDispose<OfficeHours?>((
+  ref,
+) async {
   if (ref.watch(accessTokenProvider) == null) return null;
   final me = await ref.watch(meProvider.future);
   if (me == null || !me.permissions.officeHours) return null;
-  final list = await ref.watch(appApiProvider).me.getMeOfficeHours();
+  final list = await ref.keepOnceAnswered(
+    ref.watch(appApiProvider).me.getMeOfficeHours(),
+  );
   return list.firstOrNull;
 });
 
-final devicesProvider = FutureProvider<List<DeviceSummary>>((ref) async {
+final devicesProvider = FutureProvider.autoDispose<List<DeviceSummary>>((
+  ref,
+) async {
   if (ref.watch(accessTokenProvider) == null) return const [];
-  return ref.watch(appApiProvider).device.getMeDevices();
+  return ref.keepOnceAnswered(ref.watch(appApiProvider).device.getMeDevices());
 });
 
-final recordingsProvider = FutureProvider<List<Recording>>((ref) async {
+final recordingsProvider = FutureProvider.autoDispose<List<Recording>>((
+  ref,
+) async {
   if (ref.watch(accessTokenProvider) == null) return const [];
-  return (await ref.watch(appApiProvider).recordings.getRecordings()).items;
+  final page = await ref.keepOnceAnswered(
+    ref.watch(appApiProvider).recordings.getRecordings(),
+  );
+  return page.items;
 });
 
 /// When Do not disturb ends, if it was set with an end.
@@ -102,7 +116,14 @@ final dndUntilProvider = NotifierProvider<DndUntilNotifier, DateTime?>(
 
 class DndUntilNotifier extends Notifier<DateTime?> {
   @override
-  DateTime? build() => ref.watch(meProvider).value?.status.dndUntil;
+  DateTime? build() {
+    // Answers only, as `myStatusProvider`: not the old end while `/me` loads.
+    ref.listen(meProvider, (_, me) {
+      if (!me.isLoading && !me.hasError) state = me.value?.status.dndUntil;
+    });
+    return ref.read(meProvider).value?.status.dndUntil;
+  }
+
   void set(DateTime? until) => state = until;
 }
 

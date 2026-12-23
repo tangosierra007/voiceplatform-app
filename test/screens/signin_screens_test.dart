@@ -105,7 +105,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.text('This link only signs in the phone that asked for it.'),
+        find.text('This sign-in link has expired or was opened after the app closed. Ask for a new one.'),
         findsOneWidget,
       );
     });
@@ -380,7 +380,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.text('This link only signs in the phone that asked for it.'),
+        find.text('This sign-in link has expired or was opened after the app closed. Ask for a new one.'),
         findsOneWidget,
       );
     });
@@ -461,7 +461,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(SignInScreen), findsOneWidget);
         expect(
-          find.text('This link only signs in the phone that asked for it.'),
+          find.text('This sign-in link has expired or was opened after the app closed. Ask for a new one.'),
           findsOneWidget,
         );
       },

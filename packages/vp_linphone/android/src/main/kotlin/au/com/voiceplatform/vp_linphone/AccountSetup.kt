@@ -80,8 +80,40 @@ object AccountSetup {
         return register()
     }
 
+    /**
+     * The kept account with the app's current push params, when it gives a
+     * full set; otherwise as kept. The password and the issue time never
+     * change here (Q356-1: the 7 days run from the API's POST).
+     */
+    fun withPush(kept: AccountRecord, provider: String?, prid: String?, param: String?): AccountRecord =
+        if (provider != null && prid != null && param != null) {
+            kept.copy(pushProvider = provider, pushPrid = prid, pushParam = param)
+        } else {
+            kept
+        }
+
     const val MIN_EXPIRES_S = 60
     const val MAX_EXPIRES_S = 604_800
+
+    /** What an account was registered with, compared before the next register on the same Core. */
+    data class Binding(val plan: Plan, val displayName: String)
+
+    /**
+     * Same-instance re-register (3423 item 6a). On the same Core (so the
+     * same `+sip.instance`), with the same identity, proxy and display name,
+     * and an old account that has gone to the registrar, the engine updates
+     * that account in place: the new AuthInfo first, then its params, then a
+     * refresh. Removing it instead would send an un-REGISTER. liblinphone
+     * would answer that un-REGISTER's 401 with the new AuthInfo (same user
+     * and domain), it could reach the registrar after the new account's
+     * REGISTER, and with the same Contact it would remove the new binding.
+     *
+     * Anything else replaces the account as before: an account never sent
+     * (None, Cleared) sends no un-REGISTER when removed, and an un-REGISTER
+     * for another identity can't take the new password.
+     */
+    fun updateInPlace(old: Binding?, oldSentToRegistrar: Boolean, new: Binding): Boolean =
+        old != null && oldSentToRegistrar && old == new
 
     /** Server address before outbound proxy: liblinphone makes the server address the route. */
     fun apply(plan: Plan, displayName: String, params: Params) {

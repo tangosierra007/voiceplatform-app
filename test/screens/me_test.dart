@@ -14,6 +14,7 @@ import 'package:voiceplatform_app/auth/local_wipe.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/features/recents/media_player.dart';
 import 'package:voiceplatform_app/features/recents/voicemail_actions.dart';
+import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
 import 'package:voiceplatform_app/features/me/me_data.dart';
@@ -636,6 +637,9 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(sp),
           sessionStoreProvider.overrideWithValue(store),
+          pendingSignOutStoreProvider.overrideWithValue(
+            MemoryPendingSignOutStore(),
+          ),
           deviceKeysProvider.overrideWithValue(keys),
           phoneContactsSourceProvider.overrideWithValue(contacts),
           addressBookScrubberProvider.overrideWithValue(

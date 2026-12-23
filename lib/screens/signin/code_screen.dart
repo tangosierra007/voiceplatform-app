@@ -120,9 +120,10 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
               constraints: BoxConstraints(minHeight: box.maxHeight),
               child: IntrinsicHeight(
                 child: Padding(
+                  // The artboard's 28 and 12, less what Back takes to touch.
                   padding: EdgeInsets.fromLTRB(
-                    28,
-                    12,
+                    28 - 12,
+                    12 - 10.5,
                     28,
                     20 + vpBottomInset(context),
                   ),
@@ -137,138 +138,151 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
                         child: InkResponse(
                           onTap: _back,
                           radius: 24,
-                          // The artboard's inline icon sits in a 27 px line box.
+                          // The artboard's 24 px icon in its 27 px line box,
+                          // with 48 px to touch around it.
                           child: SizedBox(
-                            width: 24,
-                            height: 27,
-                            child: VpSvgIcon(
-                              VpIcon.back,
-                              size: 24,
-                              colour: c.text,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18 + 20),
-                      VpIconTile(
-                        icon: VpIcon.mail,
-                        size: 64,
-                        radius: 18,
-                        iconSize: 30,
-                        background: c.brandTint,
-                        colour: c.brandText,
-                      ),
-                      const SizedBox(height: 18),
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          'Check your email',
-                          style: vpTitle(context),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            const TextSpan(text: 'We sent a link to '),
-                            TextSpan(
-                              text: pending.email,
-                              style: TextStyle(
-                                color: c.text,
-                                fontWeight: FontWeight.w700,
-                                fontVariations: const [
-                                  FontVariation('wght', 700),
-                                ],
+                            width: 48,
+                            height: 48,
+                            child: Center(
+                              child: VpSvgIcon(
+                                VpIcon.back,
+                                size: 24,
+                                colour: c.text,
                               ),
                             ),
-                            const TextSpan(
-                              text: '. Tap it on this phone, or type the 6-digit code.',
-                            ),
-                          ],
-                        ),
-                        style: vpMuted(context),
-                      ),
-                      const SizedBox(height: 18),
-                      _CodeBoxes(
-                        controller: _code,
-                        focus: _focus,
-                        enabled: !_busy,
-                        error: _error != null,
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 10),
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            _error!,
-                            style: VpType.small.copyWith(
-                              color: c.statusBad,
-                              fontWeight: FontWeight.w700,
-                              fontVariations: const [
-                                FontVariation('wght', 700),
-                              ],
-                            ),
                           ),
                         ),
-                      ],
-                      const SizedBox(height: 18),
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            const TextSpan(
-                              text: 'The code works once and expires in 10 minutes.\n',
-                            ),
-                            const TextSpan(text: "Didn't get it? "),
-                            if (secs > 0)
-                              TextSpan(
-                                text:
-                                    'Send again in ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
-                                style: linkStyle,
-                                semanticsLabel: 'Send again in $secs seconds',
-                              )
-                            else
-                              WidgetSpan(
-                                alignment: PlaceholderAlignment.baseline,
-                                baseline: TextBaseline.alphabetic,
-                                child: Semantics(
-                                  button: true,
-                                  child: GestureDetector(
-                                    onTap: _resend,
-                                    child: Text('Send again', style: linkStyle),
+                      ),
+                      const SizedBox(height: 18 + 20 - 10.5),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              VpIconTile(
+                                icon: VpIcon.mail,
+                                size: 64,
+                                radius: 18,
+                                iconSize: 30,
+                                background: c.brandTint,
+                                colour: c.brandText,
+                              ),
+                              const SizedBox(height: 18),
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  'Check your email',
+                                  style: vpTitle(context),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text.rich(
+                                TextSpan(
+                                  children: [
+                                    const TextSpan(text: 'We sent a link to '),
+                                    TextSpan(
+                                      text: pending.email,
+                                      style: TextStyle(
+                                        color: c.text,
+                                        fontWeight: FontWeight.w700,
+                                        fontVariations: const [
+                                          FontVariation('wght', 700),
+                                        ],
+                                      ),
+                                    ),
+                                    const TextSpan(
+                                      text: '. Tap it on this phone, or type the 6-digit code.',
+                                    ),
+                                  ],
+                                ),
+                                style: vpMuted(context),
+                              ),
+                              const SizedBox(height: 18),
+                              _CodeBoxes(
+                                controller: _code,
+                                focus: _focus,
+                                enabled: !_busy,
+                                error: _error != null,
+                              ),
+                              if (_error != null) ...[
+                                const SizedBox(height: 10),
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    _error!,
+                                    style: VpType.small.copyWith(
+                                      color: c.statusBad,
+                                      fontWeight: FontWeight.w700,
+                                      fontVariations: const [
+                                        FontVariation('wght', 700),
+                                      ],
+                                    ),
                                   ),
                                 ),
+                              ],
+                              const SizedBox(height: 18),
+                              Text.rich(
+                                TextSpan(
+                                  children: [
+                                    const TextSpan(
+                                      text: 'The code works once and expires in 10 minutes.\n',
+                                    ),
+                                    const TextSpan(text: "Didn't get it?"),
+                                    if (secs > 0) ...[
+                                      const TextSpan(text: ' '),
+                                      TextSpan(
+                                        text:
+                                            'Send again in ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
+                                        style: linkStyle,
+                                        semanticsLabel:
+                                            'Send again in $secs seconds',
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                style: vpMuted(context, size: 13, line: 20),
                               ),
-                          ],
-                        ),
-                        style: vpMuted(context, size: 13, line: 20),
-                      ),
-                      const Spacer(),
-                      const SizedBox(height: 18),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          border: Border.all(color: c.border),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            VpSvgIcon(VpIcon.lock, size: 18, colour: c.text),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                "The link only signs in the phone that asked for it. A forwarded link won't work.",
-                                style: VpType.small.copyWith(
-                                  color: c.text,
-                                  height: 18 / 13,
+                              if (secs > 0)
+                                const SizedBox(height: 18)
+                              else ...[
+                                _SendAgain(style: linkStyle, onTap: _resend),
+                                const SizedBox(height: 6),
+                              ],
+                              const Spacer(),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.surface,
+                                  border: Border.all(color: c.border),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    VpSvgIcon(
+                                      VpIcon.lock,
+                                      size: 18,
+                                      colour: c.text,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        "The link only signs in the phone that asked for it. A forwarded link won't work.",
+                                        style: VpType.small.copyWith(
+                                          color: c.text,
+                                          height: 18 / 13,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -289,6 +303,36 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
       context.go(Routes.signIn);
     }
   }
+}
+
+/// On a line of its own, 48 px high: TalkBack outlines what can be touched, and one
+/// line of text is too low to find with a finger.
+class _SendAgain extends StatelessWidget {
+  const _SendAgain({required this.style, required this.onTap});
+
+  final TextStyle style;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    onTap: onTap,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Text('Send again', style: style),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Six 44 x 56 boxes drawn from one hidden field. The next empty box has the

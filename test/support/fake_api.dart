@@ -58,6 +58,16 @@ class FakeApi implements HttpClientAdapter {
     // A handler may answer later (a Future), to test what happens meanwhile.
     if (out is Future) out = await out;
     if (out == null) return ResponseBody.fromString('', 204);
+    if (out is (int, Object?, Map<String, String>)) {
+      return ResponseBody.fromString(
+        jsonEncode(out.$2),
+        out.$1,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+          for (final h in out.$3.entries) h.key: [h.value],
+        },
+      );
+    }
     if (out is (int, Object?)) {
       return ResponseBody.fromString(
         jsonEncode(out.$2),

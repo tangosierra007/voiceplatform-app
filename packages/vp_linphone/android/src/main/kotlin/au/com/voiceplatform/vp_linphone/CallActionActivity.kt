@@ -39,6 +39,9 @@ class CallActionActivity : Activity() {
             return
         }
         callId!!
+        // B989: opened from the notification; the end of the call hands the
+        // phone back if it rang with another app or the lock screen in front.
+        AppFront.app.openedFromNotification(callId)
         val request = if (action == CallActionGate.Action.ANSWER) {
             TelecomBridge.answerFromNotification(this, callId)
             UiRequestMsg(UiRequestKindMsg.SHOW_CALL, callId)

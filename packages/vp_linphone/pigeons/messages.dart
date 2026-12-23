@@ -193,12 +193,33 @@ abstract class VpLinphoneHostApi {
   /// prompt) can't show over it, so the app holds those until unlocked.
   bool isKeyguardLocked();
 
+  /// The last call ended with its screen showing. If that call rang while
+  /// another app or the lock screen was in front and was opened from its
+  /// notification (Answer, a tap or the full-screen intent), the app's task
+  /// goes to the back so that app or the lock screen shows again (B989).
+  /// True if it did.
+  bool moveToBackAfterCall();
+
   /// True when the background registration put a new FCM token in the SIP
   /// contact that the API has not been sent yet (`PUT /devices/me/push-token`).
   bool pushTokenUnsent();
 
   /// The app sent the token to the API.
   void markPushTokenSent();
+
+  /// When the kept account's password was issued, in milliseconds since the
+  /// epoch; null when none is kept, it can't be read, or it was kept before
+  /// the time was stored. Never the password itself (APP4, Q356-1).
+  int? keptAccountIssuedAt();
+
+  /// Registers with the kept account, with these push params when all three
+  /// are given. The password never crosses the channel. False when none is
+  /// kept.
+  bool registerKept(String? pushProvider, String? pushPrid, String? pushParam);
+
+  /// Deletes the kept account from the phone (sign-out, before the sign-out
+  /// call returns; Q356-1).
+  void forgetKeptAccount();
 }
 
 /// Kotlin to Dart events.
