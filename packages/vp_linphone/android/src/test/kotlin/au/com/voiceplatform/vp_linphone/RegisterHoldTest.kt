@@ -204,9 +204,15 @@ class RegisterHoldTest {
     @Test
     fun everyRefreshTheEngineMakesGoesThroughTheHold() {
         val lines = engine.readLines()
+        // New credentials updated in place (#107) are the app's register, not
+        // one of the engine's own refreshes: that path releases the hold
+        // first (newCredentialsUpdatedInPlaceReleaseTheHold).
+        val inPlace = lines.indexOfFirst { "private fun updateAccountInPlace(" in it }
+        assertTrue(inPlace >= 0, "updateAccountInPlace is in the engine")
+        val inPlaceEnd = (inPlace until lines.size).first { lines[it] == "    }" }
         val refreshes = lines.indices.filter { i ->
             val s = lines[i].trim()
-            "refreshRegister()" in s && !s.startsWith("*") && !s.startsWith("//")
+            "refreshRegister()" in s && !s.startsWith("*") && !s.startsWith("//") && i !in inPlace..inPlaceEnd
         }
         // updatePush, the push wake, the re-registration job's refresh.
         assertEquals(3, refreshes.size, "refreshRegister() calls: ${refreshes.map { it + 1 }}")
@@ -230,6 +236,20 @@ class RegisterHoldTest {
             src.contains("RegistrationMsg(RegStateMsg.FAILED, hold.refusal, hold.refusedCode)"),
             "a late Flutter engine or a network change still sees the refusal",
         )
+    }
+
+    @Test
+    fun newCredentialsUpdatedInPlaceReleaseTheHold() {
+        // #107's same-instance path never reaches dropAccount, so it releases
+        // the hold itself, before the new password and its REGISTER (3481).
+        val src = engine.readText()
+        val inPlace = src.substringAfter("    private fun updateAccountInPlace(").substringBefore("\n    }\n")
+        val release = inPlace.indexOf("hold.onNewAccount()")
+        val auth = inPlace.indexOf("c.addAuthInfo(auth)")
+        val refresh = inPlace.indexOf("acc.refreshRegister()")
+        assertTrue(release >= 0, "updateAccountInPlace releases the hold")
+        assertTrue(release < auth, "released before the new AuthInfo")
+        assertTrue(auth < refresh, "the REGISTER comes last")
     }
 
     private companion object {

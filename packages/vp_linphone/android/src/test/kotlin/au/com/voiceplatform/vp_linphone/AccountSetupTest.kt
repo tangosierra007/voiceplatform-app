@@ -179,6 +179,58 @@ class AccountSetupTest {
         assertFalse("CredentialStore" in now, "registerNow must not save after the register steps")
     }
 
+    // 3423 item 6a: same-instance re-register.
+    private val plan = AccountSetup.plan(user, domain, proxy)!!
+    private val same = AccountSetup.Binding(plan, "Desk")
+
+    @Test
+    fun theSameIdentityOnTheSameCoreIsUpdatedInPlace() {
+        assertTrue(AccountSetup.updateInPlace(same, oldSentToRegistrar = true, new = AccountSetup.Binding(plan, "Desk")))
+    }
+
+    @Test
+    fun anythingElseReplacesTheAccount() {
+        // No account yet.
+        assertFalse(AccountSetup.updateInPlace(null, oldSentToRegistrar = true, new = same))
+        // The old account never went to the registrar (None, Cleared): its removal sends nothing.
+        assertFalse(AccountSetup.updateInPlace(same, oldSentToRegistrar = false, new = same))
+        // Another user, domain or proxy, or another display name.
+        val otherUser = AccountSetup.Binding(AccountSetup.plan("app-zzzzz99999", domain, proxy)!!, "Desk")
+        val otherProxy = AccountSetup.Binding(AccountSetup.plan(user, domain, "sip:edge2.example.com:5061")!!, "Desk")
+        val otherName = AccountSetup.Binding(plan, "Reception")
+        for (n in listOf(otherUser, otherProxy, otherName)) {
+            assertFalse(AccountSetup.updateInPlace(same, oldSentToRegistrar = true, new = n), n.toString())
+        }
+    }
+
+    @Test
+    fun theEngineNeverRemovesAnAccountItUpdatesInPlace() {
+        val now = engine.substringAfter("    private fun registerNow(").substringBefore("    /** The account has gone to the registrar")
+        // The in-place check comes before anything is torn down.
+        assertTrue(now.indexOf("AccountSetup.updateInPlace(accountBinding, sentToRegistrar(old), binding)") in 0 until now.indexOf("dropAccount(c)"))
+        assertTrue(now.indexOf("updateAccountInPlace(") < now.indexOf("dropAccount(c)"))
+        // The binding is recorded with the account it describes.
+        assertTrue(now.indexOf("account = acc") < now.indexOf("accountBinding = binding"))
+        val inPlace = engine.substringAfter("    private fun updateAccountInPlace(").substringBefore("log(\"account updated in place")
+        assertFalse("removeAccount" in inPlace)
+        assertFalse("dropAccount" in inPlace)
+        assertFalse("isRegisterEnabled = false" in inPlace)
+        // The new password first, then the params, then one refresh.
+        val add = inPlace.indexOf("c.addAuthInfo(auth)")
+        val set = inPlace.indexOf("acc.setParams(params)")
+        val refresh = inPlace.indexOf("acc.refreshRegister()")
+        assertTrue(add in 0 until set, "AuthInfo before the params")
+        assertTrue(set < refresh, "params before the refresh")
+        assertTrue(inPlace.indexOf("c.clearAllAuthInfo()") in 0 until add, "the old AuthInfo goes first")
+    }
+
+    @Test
+    fun onlyAnAccountThatWentToTheRegistrarCounts() {
+        val sent = engine.substringAfter("    private fun sentToRegistrar(").substringBefore("    /**")
+        assertTrue("RegistrationState.None, RegistrationState.Cleared -> false" in sent)
+        assertTrue("else -> true" in sent)
+    }
+
     @Test
     fun aServiceStoppedWithAnAccountTellsTheAppCleared() {
         // So the app's next resume starts and registers again (WS6 on PR 52).
