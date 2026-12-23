@@ -6,19 +6,23 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import android.util.Base64
+import android.util.Log
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.security.ProviderException
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
 /**
  * The device key that binds this phone's refresh token (spec 22, Sign-in
  * item 6): a P-256 signing key in Android Keystore, in StrongBox when the
- * phone has one. The private key never leaves the Keystore; nothing here logs.
+ * phone has one. The private key never leaves the Keystore. The only log is
+ * one fixed line on the phone when the key is software-only
+ * ([KeySecurity.SOFTWARE_ONLY_NOTE]): no key material, alias or public key.
  */
 class DeviceKeyStore(private val context: Context) : DeviceKeysApi {
     companion object {
@@ -32,9 +36,13 @@ class DeviceKeyStore(private val context: Context) : DeviceKeysApi {
     override fun ensureKey(): DeviceKeyInfo {
         if (!keyStore.containsAlias(ALIAS)) generate()
         val cert = keyStore.getCertificate(ALIAS)
+        // 3887 FX2: a software-only key is logged here only. Sign-in goes on and
+        // nothing about the level is sent to the server (no contract field yet).
+        val level = keyLevel()
+        KeySecurity.noteFor(level)?.let { Log.w(KeySecurity.TAG, it) }
         return DeviceKeyInfo(
             publicKeySpki = Base64.encodeToString(cert.publicKey.encoded, B64),
-            strongBox = isStrongBox(),
+            strongBox = KeySecurity.reportsStrongBox(Build.VERSION.SDK_INT, level, generatedInStrongBox),
         )
     }
 
@@ -53,30 +61,38 @@ class DeviceKeyStore(private val context: Context) : DeviceKeysApi {
 
     private var generatedInStrongBox: Boolean? = null
 
-    /** From the key itself on Android 12+; otherwise as generated this run. */
-    private fun isStrongBox(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    /**
+     * The key's security level from its KeyInfo: securityLevel on Android 12+
+     * (API 31), isInsideSecureHardware on Android 10-11 (API 29-30). A failed
+     * read is UNKNOWN and never stops the sign-in.
+     */
+    private fun keyLevel(): KeyLevel =
+        try {
             val key = keyStore.getKey(ALIAS, null) as PrivateKey
             val info = KeyFactory.getInstance(key.algorithm, PROVIDER).getKeySpec(key, KeyInfo::class.java)
-            return info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                KeyLevel.fromSecurityLevel(info.securityLevel)
+            } else {
+                @Suppress("DEPRECATION")
+                val inside = info.isInsideSecureHardware
+                KeyLevel.fromInsideSecureHardware(inside)
+            }
+        } catch (e: GeneralSecurityException) {
+            KeyLevel.UNKNOWN
+        } catch (e: ProviderException) {
+            KeyLevel.UNKNOWN
         }
-        return generatedInStrongBox ?: false
-    }
 
     private fun generate() {
         val hasStrongBox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-        if (hasStrongBox) {
-            try {
-                generate(strongBox = true)
-                generatedInStrongBox = true
-                return
-            } catch (e: StrongBoxUnavailableException) {
-                // Fall back to the TEE-backed Keystore below.
-            }
-        }
-        generate(strongBox = false)
-        generatedInStrongBox = false
+        // 3887 FX3: any ProviderException from StrongBox (StrongBoxUnavailableException
+        // is one) clears a half-made alias and falls back to the TEE Keystore.
+        generatedInStrongBox = KeySecurity.generateWithFallback(
+            hasStrongBox = hasStrongBox,
+            make = { strongBox -> generate(strongBox) },
+            clear = { if (keyStore.containsAlias(ALIAS)) keyStore.deleteEntry(ALIAS) },
+        )
     }
 
     private fun generate(strongBox: Boolean) {

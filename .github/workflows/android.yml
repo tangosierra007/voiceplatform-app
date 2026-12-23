@@ -162,6 +162,11 @@ jobs:
         # build has written the Gradle wrapper (gitignored).
         working-directory: android
         run: ./gradlew :vp_linphone:testDebugUnitTest --console=plain
+      - name: Kotlin unit tests (app, the device key's level and StrongBox fallback)
+        # Plain JUnit 4, no Robolectric (3887 FX2, FX3). After the debug build,
+        # as the step above.
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --console=plain
       - name: Release App Bundle (unsigned in CI)
         # No upload key is given to this job, so the bundle is unsigned. Only
         # the play-internal job below signs, with the key from secrets.

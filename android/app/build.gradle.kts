@@ -244,6 +244,19 @@ kotlin {
     }
 }
 
+// Kotlin unit tests (src/test/kotlin, plain JUnit 4, no Robolectric): the
+// device key's level and StrongBox fallback (3887 FX2, FX3). CI runs
+// :app:testDebugUnitTest after the debug build.
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
+}
+
 flutter {
     source = "../.."
 }
