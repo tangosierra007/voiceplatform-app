@@ -6,6 +6,18 @@ For TJ and mobile-lead together. Internal testing only; nothing else in Play Con
 
 - **1.0.1 (376):** first internal release, 4 Nov 2026, uploaded by hand.
 - **1.0.2:** tag `v1.0.2` on `49d00c6`, 10 Nov 2026. The app asks for full-screen access when it's off (task 2, #62; A53 tests passed 10 Nov). Run #390; the first upload attempt failed because the Google Play Android Developer API was off in the Cloud project (TJ enabled it 10 Nov). First release item: the full-screen intent declaration (`declarations.md`), which goes to Google's review only once the whole app dashboard is complete.
+- **1.0.8 (484):** in closed testing (Alpha) for Google's first review (TJ, 23 Dec 2026: the first review uses v1.0.8, not v1.0.9).
+
+**Play review status**
+
+- **Submitted for review 23 Dec 2026 11:24 (TJ).** TJ pressed "Submit 16 changes for review" in Play Console. The submission covers:
+  - v1.0.8 (release 484) in closed testing (Alpha);
+  - the store listing (`listing.md`);
+  - the declarations (`declarations.md`, `data-safety.md`);
+  - trader status.
+- **Reviewer account:** it must stay open from the submission until Google's review result (TJ, 23 Dec 06:45), and is turned off after the result. Its details are never written in this repo (`reviewer-notes.md`).
+- **Play Console changes stay TJ's job,** including any wording or declaration Google asks to change. Claude only writes up what Google asks for.
+- **Review result:** pending.
 
 1. **Before the run**
    - [ ] `main` is green; `pubspec.yaml` `version:` is the versionName wanted (for example `1.0.0`). The versionCode is the run number of `android.yml` (it only goes up).
