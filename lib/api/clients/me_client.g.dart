@@ -151,9 +151,7 @@ class _MeClient implements MeClient {
     final _result = await _dio.fetch<List<dynamic>>(_options);
     late List<OfficeHours> _value;
     try {
-      _value = _result.data!
-          .map((dynamic i) => OfficeHours.fromJson(i as Map<String, dynamic>))
-          .toList();
+      _value = readEach(_result.data!, OfficeHours.fromJson);
     } on Object catch (e, s) {
       errorLogger?.logError(e, s, _options, response: _result);
       rethrow;

@@ -312,37 +312,67 @@ void main() {
     });
   });
 
-  group('Refused registration', () {
-    testWidgets('the chip says Not connected; a tap asks for new credentials',
-        (tester) async {
+  // Android's tests for FU464: signed in but not registered never says
+  // "Available". A lost network is "Offline"; every other way is "Not
+  // connected".
+  group('Not registered', () {
+    Finder available() => find.bySemanticsLabel('Status: Available');
+    Finder notConnected() =>
+        find.bySemanticsLabel('Not connected. Status: Available');
+
+    Future<SpyEngine> open(WidgetTester tester) async {
       usePhone(tester);
       final e = await _engine();
       await tester.pumpWidget(await appUnderTest(engine: e));
       await _settle(tester);
-      expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+      expect(available(), findsOneWidget);
+      return e;
+    }
 
-      e.failNextRegistration(RegistrationFailure.badCredentials, sipCode: 401);
+    testWidgets('registration cleared (the engine stopped)', (tester) async {
+      final e = await open(tester);
+      await e.stop();
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 5));
+      expect(notConnected(), findsOneWidget);
+      expect(available(), findsNothing);
+      // Registered again: the status is back.
+      await e.start();
       await e.register(_account);
       await _settle(tester);
-      expect(find.text('Not connected'), findsOneWidget);
+      expect(available(), findsOneWidget);
+      await _end(tester);
+    });
 
-      final retries = ProviderScope.containerOf(
-        tester.element(find.byType(KeypadScreen)),
-      ).read(registrationRetriesProvider);
-      var asked = 0;
-      final sub = retries.requests.listen((_) => asked++);
-      addTearDown(sub.cancel);
-      await tester.tap(
-        find.bySemanticsLabel('Status: Not connected. Try again'),
-      );
-      await _settle(tester);
-      expect(asked, 1);
+    for (final failure in RegistrationFailure.values) {
+      final network = failure == RegistrationFailure.network;
+      testWidgets('a ${failure.name} failure', (tester) async {
+        final e = await open(tester);
+        e.failNextRegistration(failure);
+        await e.register(_account);
+        await _settle(tester);
+        await tester.pump(const Duration(seconds: 5));
+        expect(notConnected(), network ? findsNothing : findsOneWidget);
+        expect(find.text('Offline'), network ? findsOneWidget : findsNothing);
+        expect(available(), findsNothing);
+        await _end(tester);
+      });
+    }
 
-      // New credentials, taken.
+    testWidgets('still connecting after 10 s, then registered', (tester) async {
+      final e = await open(tester);
+      e.registerAfter = const Duration(minutes: 1);
       await e.register(_account);
       await _settle(tester);
-      expect(find.text('Not connected'), findsNothing);
-      expect(find.bySemanticsLabel('Status: Available'), findsOneWidget);
+      // A start or a refresh has its moment first.
+      await tester.pump(const Duration(seconds: 5));
+      expect(available(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(notConnected(), findsOneWidget);
+      await tester.pump(const Duration(minutes: 1));
+      await _settle(tester);
+      expect(available(), findsOneWidget);
+      await _end(tester);
     });
   });
 
@@ -695,6 +725,38 @@ void main() {
         await _end(tester);
       },
     );
+
+    testWidgets('Back takes the caller off hold, as Cancel does', (
+      tester,
+    ) async {
+      final (e, id) = await toTransfer(tester);
+      expect(e.activeCalls.single.state, CallState.heldByMe);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(TransferScreen), findsNothing);
+      expect(
+        _router(tester).routerDelegate.currentConfiguration.uri.path,
+        Routes.inCall(id),
+      );
+      expect(e.activeCalls.single.state, CallState.connected);
+      await _end(tester);
+    });
+
+    testWidgets('another call ringing over it leaves the caller on hold', (
+      tester,
+    ) async {
+      final (e, id) = await toTransfer(tester);
+      await tester.runAsync(() async {
+        e.simulateIncoming(remoteNumber: '+61491579455');
+      });
+      await _settle(tester);
+      expect(find.byType(IncomingScreen), findsOneWidget);
+      expect(
+        e.activeCalls.firstWhere((c) => c.id == id).state,
+        CallState.heldByMe,
+      );
+      await _end(tester);
+    });
 
     testWidgets('Send now: blind transfer to the picked colleague', (
       tester,
@@ -1061,6 +1123,209 @@ void main() {
         await _end(tester);
       },
     );
+
+    group('two calls that ring together', () {
+      // A screen that takes another's place counts no touch at first.
+      const touchable = Duration(milliseconds: 600);
+
+      Future<(SpyEngine, String, String)> two(
+        WidgetTester tester, {
+        _Ui? ui,
+      }) async {
+        usePhone(tester);
+        final e = await _engine();
+        await tester.pumpWidget(await appUnderTest(engine: e, ui: ui));
+        await _settle(tester);
+        late String first, second;
+        await tester.runAsync(() async {
+          first = e.simulateIncoming(remoteNumber: '+61491570737');
+          second = e.simulateIncoming(remoteNumber: '+61491579455');
+        });
+        await _settle(tester);
+        await tester.pump(touchable);
+        return (e, first, second);
+      }
+
+      String here(WidgetTester tester) =>
+          _router(tester).routerDelegate.currentConfiguration.uri.path;
+
+      testWidgets('one answered, the other can still be answered', (
+        tester,
+      ) async {
+        final (e, first, second) = await two(tester);
+        expect(here(tester), Routes.incoming(second));
+        await tester.tap(find.bySemanticsLabel('Answer'));
+        await _settle(tester);
+        await tester.pump(touchable);
+        expect(here(tester), Routes.incoming(first));
+        await tester.tap(find.bySemanticsLabel('Answer'));
+        await _settle(tester);
+        expect(here(tester), Routes.inCall(first));
+        expect(
+          e.activeCalls.map((c) => c.state),
+          isNot(contains(CallState.incoming)),
+        );
+        await _end(tester);
+      });
+
+      testWidgets('either one answered, declining the other goes back to it', (
+        tester,
+      ) async {
+        final (e, first, second) = await two(tester);
+        // As the notification answers: the one the app isn't showing.
+        await tester.runAsync(() async => e.answer(first));
+        await _settle(tester);
+        await tester.pump(touchable);
+        expect(here(tester), Routes.incoming(second));
+        await tester.tap(find.bySemanticsLabel('Decline'));
+        await _settle(tester);
+        expect(here(tester), Routes.inCall(first));
+        await _end(tester);
+      });
+
+      testWidgets("answered on the notification: its request doesn't hide it", (
+        tester,
+      ) async {
+        final ui = _Ui();
+        final (e, first, second) = await two(tester, ui: ui);
+        await tester.runAsync(() async => e.answer(second));
+        ui.add(VpUiRequest(VpUiRequestKind.showCall, second));
+        await _settle(tester);
+        await tester.pump(touchable);
+        expect(here(tester), Routes.incoming(first));
+        await _end(tester);
+      });
+
+      testWidgets('a double tap on Answer answers only one', (tester) async {
+        final (e, first, second) = await two(tester);
+        final at = tester.getCenter(find.bySemanticsLabel('Answer'));
+        await tester.tapAt(at);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(here(tester), Routes.incoming(first));
+        await tester.tapAt(at);
+        await _settle(tester);
+        final states = {for (final c in e.activeCalls) c.id: c.state};
+        expect(states, {
+          first: CallState.incoming,
+          second: CallState.connected,
+        });
+        await _end(tester);
+      });
+
+      // Refusing one leaves a single call, so "another call is up" isn't true.
+      for (final button in ['Decline', 'To voicemail']) {
+        testWidgets('a double tap on $button refuses only one', (tester) async {
+          final (e, first, _) = await two(tester);
+          final at = tester.getCenter(find.bySemanticsLabel(button));
+          await tester.tapAt(at);
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(here(tester), Routes.incoming(first));
+          await tester.tapAt(at);
+          await _settle(tester);
+          expect(e.activeCalls.map((c) => (c.id, c.state)), [
+            (first, CallState.incoming),
+          ]);
+          await tester.pump(touchable);
+          await tester.tap(find.bySemanticsLabel('Answer'));
+          await _settle(tester);
+          expect(here(tester), Routes.inCall(first));
+          await _end(tester);
+        });
+      }
+
+      // The call screen's own buttons come up under the finger then.
+      for (final button in ['Decline', 'To voicemail']) {
+        testWidgets('a double tap on $button leaves the call that is up alone', (
+          tester,
+        ) async {
+          final (e, first, second) = await two(tester);
+          await tester.runAsync(() async => e.answer(first));
+          await _settle(tester);
+          await tester.pump(touchable);
+          expect(here(tester), Routes.incoming(second));
+          final before = e.activeCalls.firstWhere((c) => c.id == first);
+          final at = tester.getCenter(find.bySemanticsLabel(button));
+          await tester.tapAt(at);
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(here(tester), Routes.inCall(first));
+          await tester.tapAt(at);
+          await _settle(tester);
+          expect(e.activeCalls.map((c) => (c.id, c.state, c.muted)), [
+            (first, before.state, before.muted),
+          ]);
+          await tester.pump(touchable);
+          await tester.tap(find.bySemanticsLabel('Hang up'));
+          await _settle(tester);
+          expect(e.activeCalls, isEmpty);
+        });
+      }
+
+      Future<(SpyEngine, String, String)> bothUp(WidgetTester tester) async {
+        final (e, first, second) = await two(tester);
+        await tester.runAsync(() async => e.answer(first));
+        await _settle(tester);
+        await tester.runAsync(() async => e.answer(second));
+        await _settle(tester);
+        expect(here(tester), Routes.inCall(second));
+        return (e, first, second);
+      }
+
+      testWidgets('both up: a double tap on Hang up ends only one', (
+        tester,
+      ) async {
+        final (e, first, _) = await bothUp(tester);
+        final at = tester.getCenter(find.bySemanticsLabel('Hang up'));
+        await tester.tapAt(at);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(here(tester), Routes.inCall(first));
+        await tester.tapAt(at);
+        await _settle(tester);
+        expect(e.activeCalls.map((c) => c.id), [first]);
+        await tester.pump(touchable);
+        await _end(tester);
+      });
+
+      testWidgets("both up: one call's keypad and digits don't stay for the "
+          'other', (tester) async {
+        final (e, first, second) = await bothUp(tester);
+        await tester.tap(find.bySemanticsLabel('Keypad'));
+        await _settle(tester);
+        await tester.tap(find.bySemanticsLabel('7'));
+        await tester.pump();
+        expect(e.dtmfSent[second], '7');
+        await tester.runAsync(() async => e.remoteHangup(second));
+        await _settle(tester);
+        expect(here(tester), Routes.inCall(first));
+        expect(find.text('Hide keypad'), findsNothing);
+        await tester.pump(touchable);
+        await _end(tester);
+      });
+
+      testWidgets('with a call up, one ending leaves the other on screen', (
+        tester,
+      ) async {
+        final (e, first, second) = await two(tester);
+        await tester.runAsync(() async => e.answer(first));
+        await _settle(tester);
+        late String third;
+        await tester.runAsync(() async {
+          third = e.simulateIncoming(remoteNumber: '+61491570156');
+        });
+        await _settle(tester);
+        await tester.runAsync(() async => e.decline(third));
+        await _settle(tester);
+        expect(here(tester), Routes.incoming(second));
+        await _end(tester);
+      });
+    });
 
     testWidgets("the engine's screen requests open Incoming and In call", (
       tester,

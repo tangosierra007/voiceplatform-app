@@ -141,11 +141,10 @@ class OpenVoicemailNotifier extends Notifier<String?> {
   void set(String? id) => state = id;
 }
 
-/// Refreshes Recents and Voicemail after a change.
-void refreshRecents(WidgetRef ref) {
-  for (final f in RecentsFilter.values) {
-    ref.invalidate(historyProvider(f));
-  }
+/// Marks Recents and Voicemail out of date: what is on screen is fetched
+/// again now, the rest when it is next opened.
+void refreshRecents(Ref ref) {
+  ref.invalidate(historyProvider);
   ref.invalidate(callsWithProvider);
   ref.invalidate(voicemailBoxesProvider);
   ref.invalidate(voicemailMessagesProvider);

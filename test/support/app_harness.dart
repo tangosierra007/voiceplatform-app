@@ -81,6 +81,10 @@ Future<Widget> appUnderTest({
   /// In place of the fixture's shared phonebook.
   List<SharedContact>? sharedContacts,
   bool offline = false,
+
+  /// Internet, but no registration.
+  bool notConnected = false,
+  RegisterNow? registerNow,
   DeskPhoneCall? deskPhone,
   EngineUi? ui,
   StatusStatus? myStatus = StatusStatus.available,
@@ -102,6 +106,10 @@ Future<Widget> appUnderTest({
 
   /// In place of the fixture's `GET /directory/colleagues` reply (desks).
   Colleagues? directory,
+
+  /// In place of the fixture's texts (refresh tests).
+  ThreadPage Function(String? line)? threads,
+  List<Message> Function(String id)? threadMessages,
 }) async {
   SharedPreferences.setMockInitialValues({
     if (theme != ThemePreference.system)
@@ -207,10 +215,12 @@ Future<Widget> appUnderTest({
       greetingsProvider.overrideWith((ref) async => fixtureGreetings()),
       smsLinesProvider.overrideWith((ref) async => fixtureLines()),
       threadsProvider.overrideWith(
-        (ref, line) async => fixtureThreads(lineId: line),
+        (ref, line) async =>
+            threads?.call(line) ?? fixtureThreads(lineId: line),
       ),
       threadMessagesProvider.overrideWith(
-        (ref, id) async => fixtureThreadMessages(id),
+        (ref, id) async =>
+            threadMessages?.call(id) ?? fixtureThreadMessages(id),
       ),
       callSettingsProvider.overrideWith((ref) async => fixtureCallSettings()),
       officeHoursProvider.overrideWith((ref) async => fixtureOfficeHours()),
@@ -228,6 +238,12 @@ Future<Widget> appUnderTest({
         () => statusController ?? PresetStatus(myStatus),
       ),
       if (offline) offlineProvider.overrideWith(PresetOffline.new),
+      if (!realAuth && accessToken == null)
+        credentialsMissingProvider.overrideWith(CredentialsNotAsked.new),
+      if (notConnected)
+        notConnectedProvider.overrideWith(PresetNotConnected.new),
+      if (registerNow != null)
+        registerNowProvider.overrideWithValue(registerNow),
       if (pending != null)
         pendingSignInProvider.overrideWith(() => PresetPending(pending)),
     ],

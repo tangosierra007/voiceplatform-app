@@ -33,6 +33,59 @@ Future<void> main() async {
   await _run(['run', 'swagger_parser', '-f', configPath]);
   await _run(['run', 'build_runner', 'build', '--delete-conflicting-outputs']);
   _silenceGeneratorWarnings(api);
+  await _readEachEntry(api);
+}
+
+/// Lists of entries are read with `readEach` (lib/net/read_each.dart): one entry
+/// the app can't read is left out and the rest stay. The generators read a list
+/// in one go and have no option for this. Lists of plain values (a waveform, the
+/// devices that ring) stay whole: with one left out they would be wrong.
+Future<void> _readEachEntry(Directory api) async {
+  final inModel = RegExp(
+    r"\((json\['\w+'\] as List<dynamic>)(\??)\)\s*\??\.map\(\s*"
+    r'\((\w+)\) =>\s*(\w+)\.fromJson\(\s*\3 as Map<String, dynamic>,?\s*\),?\s*'
+    r'\)\s*\.toList\(\)',
+  );
+  final inClient = RegExp(
+    r'(_result\.data!)\s*\.map\(\s*'
+    r'\(dynamic (\w+)\) =>\s*(\w+)\.fromJson\(\s*\2 as Map<String, dynamic>,?\s*\),?\s*'
+    r'\)\s*\.toList\(\)',
+  );
+  final changed = <String>[];
+  for (final f in api.listSync(recursive: true).whereType<File>()) {
+    if (!f.path.endsWith('.g.dart')) continue;
+    final src = f.readAsStringSync();
+    final out = src
+        .replaceAllMapped(
+          inModel,
+          (m) => m[2]!.isEmpty
+              ? 'readEach(${m[1]}, ${m[4]}.fromJson)'
+              : 'readEachIfSent(${m[1]}?, ${m[4]}.fromJson)',
+        )
+        .replaceAllMapped(
+          inClient,
+          (m) => 'readEach(${m[1]}, ${m[3]}.fromJson)',
+        );
+    if (out == src) continue;
+    f.writeAsStringSync(out);
+    changed.add(f.path);
+    // The .g.dart is a part of this one, whose imports it shares.
+    final library = File(f.path.replaceFirst('.g.dart', '.dart'));
+    final lines = library.readAsStringSync();
+    final last = RegExp(r"import 'package:[^\n]*\n").allMatches(lines).last;
+    library.writeAsStringSync(
+      lines.replaceRange(
+        last.end,
+        last.end,
+        "\nimport '../../net/read_each.dart';\n",
+      ),
+    );
+  }
+  if (changed.isEmpty) {
+    stderr.writeln('no list found to read entry by entry: _readEachEntry');
+    exit(1);
+  }
+  await _run(['format', ...changed]);
 }
 
 /// swagger_parser names an inline enum parameter after the parameter alone,
