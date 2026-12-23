@@ -12,7 +12,8 @@ import org.linphone.core.Call
  * tone that comes while one is going out. Any state but StreamsRunning
  * cancels what is left. Here each call has its own queue and each key goes
  * out with `Call.sendDtmf(char)`, which has no timer:
- * 1. [Line.packetsSent] is read just before a key is sent. A tone is
+ * 1. [Line.packetsSent] is read just after a key is sent, so packets that
+ *    piled up behind a late main thread don't count as its tone. A tone is
  *    [TONE_PACKETS] RTP packets, and no sound goes out meanwhile.
  * 2. It is read again after [FIRST_CHECK_MS], then every [POLL_MS]. Once
  *    [TONE_PACKETS] more have gone, the next key goes [GAP_MS] later.
@@ -96,13 +97,15 @@ class EngineTones(
             queues.remove(q.callId)
             return
         }
-        val before = runCatching { q.line.packetsSent() }.getOrNull()
         val rc = runCatching { q.line.send(key) }.getOrElse { -1 }
         if (rc != 0) {
             log("call ${q.callId}: a key was refused ($rc)")
             q.timer = scheduler.schedule(GAP_MS) { pump(q) }
             return
         }
+        // Read after the send (iOS review): packets that piled up behind a late
+        // main thread go out as the key is sent, and must not count as its tone.
+        val before = runCatching { q.line.packetsSent() }.getOrNull()
         q.busy = true
         q.counted = before != null
         q.before = before ?: 0L

@@ -138,6 +138,49 @@ class EngineTonesTest {
         assertTrue(logs.isEmpty())
     }
 
+    /**
+     * A call whose main thread is late (iOS review): the packets that piled up
+     * meanwhile ([pile]) go out at once as a key is sent, its tone starts
+     * [delayMs] later and takes 7 packets at 20 ms, and nothing else goes out
+     * until it starts. A key sent while a tone is still going out is dropped,
+     * as liblinphone's RTP sender does (a log line only).
+     */
+    private inner class PilingLine(val pile: Long, val delayMs: Long) : EngineTones.Line {
+        val sent = mutableListOf<Char>()
+        val dropped = mutableListOf<Char>()
+        private var flushed = 0L
+        private val stalls = mutableListOf<Pair<Long, Long>>()
+        private var toneEnd = Long.MIN_VALUE
+
+        private fun stalled(): Long = stalls.sumOf { (from, to) -> maxOf(0L, minOf(now, to) - from) }
+
+        override fun state() = EngineTones.LineState.READY
+        override fun packetsSent(): Long = 1_000L + flushed + (now - stalled()) / 20
+        override fun send(digit: Char): Int {
+            if (now < toneEnd) {
+                dropped += digit
+                return 0
+            }
+            flushed += pile
+            stalls += now to now + delayMs
+            toneEnd = now + delayMs + EngineTones.TONE_PACKETS * 20
+            sent += digit
+            return 0
+        }
+    }
+
+    @Test
+    fun aToneDelayed100msWithSevenPacketsPiledUpStillSendsEveryKey() {
+        // iOS review: read before the send, the 7 piled-up packets looked like
+        // the tone, and the next key went while it was still going out.
+        val line = PilingLine(pile = 7, delayMs = 100)
+        tones.add("c1", "447#", line)
+        advance(10_000)
+        assertEquals("447#", line.sent.joinToString(""))
+        assertTrue(line.dropped.isEmpty(), "dropped: ${line.dropped}")
+        assertTrue(logs.isEmpty(), "nothing to report: $logs")
+    }
+
     @Test
     fun whileAnOfferIsOnItsWayNothingIsSent() {
         val line = FakeLine()
