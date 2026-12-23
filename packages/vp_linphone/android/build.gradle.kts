@@ -34,7 +34,8 @@ plugins {
 android {
     namespace = "au.com.voiceplatform.vp_linphone"
 
-    compileSdk = 36
+    // 37: androidx core / core-ktx 1.20.0 require it (AAR metadata). Compile only; the app sets targetSdk.
+    compileSdk = 37
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -79,13 +80,13 @@ kotlin {
 dependencies {
     // Pinned (spec 22, decision 135). Licence as found in the release's files: see NOTICE.
     implementation("org.linphone:linphone-sdk-android:5.5.49")
-    implementation("androidx.core:core-ktx:1.16.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // The re-registration after a phone restart or an app update (ReregisterWorker).
-    implementation("androidx.work:work-runtime-ktx:2.10.1")
-    // The FCM token check in that job. The same BoM as firebase_core 5.1.0's
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    // The FCM token check in that job. The same BoM as firebase_core 5.3.0's
     // FirebaseSDKVersion, so the app resolves one firebase-messaging.
-    implementation(platform("com.google.firebase:firebase-bom:35.1.0"))
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")
 
     testImplementation("org.jetbrains.kotlin:kotlin-test")
@@ -97,5 +98,5 @@ dependencies {
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.12.2")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.test:core:1.6.1")
-    testImplementation("androidx.work:work-testing:2.10.1")
+    testImplementation("androidx.work:work-testing:2.12.0")
 }
