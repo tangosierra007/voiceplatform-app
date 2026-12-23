@@ -5,6 +5,7 @@ import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../auth/account_cache.dart';
 import '../diagnostics/scrubber.dart';
 import '../net/api.dart';
 import '../net/events.dart';
@@ -12,28 +13,40 @@ import '../net/live_events.dart';
 import 'numbers.dart';
 
 /// `GET /directory/colleagues`: the colleagues with team and presence, and
-/// the tenant's total.
-final colleagueDirectoryProvider = FutureProvider<Colleagues>((ref) async {
+/// the tenant's total. This list, the teams, the shared phonebook and the
+/// presence built on them are kept for the signed-in account only
+/// ([AccountCache]).
+final colleagueDirectoryProvider = FutureProvider.autoDispose<Colleagues>((
+  ref,
+) async {
   if (ref.watch(accessTokenProvider) == null) {
     return const Colleagues(total: 0, freeNow: 0, items: []);
   }
+  ref.keepForAccount();
   return ref.watch(appApiProvider).directory.getDirectoryColleagues();
 });
 
 /// Colleagues with team, from `GET /directory/colleagues`.
-final colleaguesProvider = FutureProvider<List<Colleague>>(
-  (ref) async => (await ref.watch(colleagueDirectoryProvider.future)).items,
-);
+final colleaguesProvider = FutureProvider.autoDispose<List<Colleague>>((
+  ref,
+) async {
+  ref.keepForAccount();
+  return (await ref.watch(colleagueDirectoryProvider.future)).items;
+});
 
 /// Teams (hunt groups) with their members' user ids.
-final teamsProvider = FutureProvider<List<Team>>((ref) async {
+final teamsProvider = FutureProvider.autoDispose<List<Team>>((ref) async {
   if (ref.watch(accessTokenProvider) == null) return const [];
+  ref.keepForAccount();
   return ref.watch(appApiProvider).directory.getDirectoryTeams();
 });
 
 /// The tenant phonebook's "in the apps" entries.
-final sharedContactsProvider = FutureProvider<List<SharedContact>>((ref) async {
+final sharedContactsProvider = FutureProvider.autoDispose<List<SharedContact>>((
+  ref,
+) async {
   if (ref.watch(accessTokenProvider) == null) return const [];
+  ref.keepForAccount();
   return ref.watch(appApiProvider).directory.getDirectorySharedContacts();
 });
 
@@ -41,13 +54,14 @@ final sharedContactsProvider = FutureProvider<List<SharedContact>>((ref) async {
 /// `presence.snapshot` and `presence` event from the stream (or its polling
 /// fallback).
 final presenceProvider =
-    NotifierProvider<PresenceNotifier, Map<String, PresenceEntry>>(
+    NotifierProvider.autoDispose<PresenceNotifier, Map<String, PresenceEntry>>(
       PresenceNotifier.new,
     );
 
 class PresenceNotifier extends Notifier<Map<String, PresenceEntry>> {
   @override
   Map<String, PresenceEntry> build() {
+    ref.keepForAccount();
     final live = ref.watch(liveEventsProvider);
     final sub = live.events.listen(_onEvent);
     ref.onDispose(sub.cancel);
@@ -318,7 +332,9 @@ class ContactMatcher {
   }
 }
 
-final contactMatcherProvider = Provider<ContactMatcher>(
+/// Built from the per-account lists, so it goes with them: nothing holds
+/// them past a sign-out.
+final contactMatcherProvider = Provider.autoDispose<ContactMatcher>(
   (ref) => ContactMatcher(
     colleagues: ref.watch(colleaguesProvider).value ?? const [],
     shared: ref.watch(sharedContactsProvider).value ?? const [],

@@ -220,8 +220,9 @@ paths:
         `signed_out`). Accepted up to 30 days after the timestamp. 204 also when the device was
         already revoked; 401 `refresh_invalid` for a wrong signature, token or age. Limited per
         source address: 30 posts in 10 minutes, then 503 `rate_limited` with Retry-After (FU347).
-        On 204 or any 4xx the app drops the record; on no answer or a 5xx it keeps it for the next
-        connection.
+        On 204, or on a platform 4xx (JSON with an `error` code) other than 404, 408, 426 and 429,
+        the app drops the record. On those four, on no answer, on a 5xx or on an answer that isn't
+        the platform's, it keeps it for the next connection.
       security: []
       requestBody:
         required: true

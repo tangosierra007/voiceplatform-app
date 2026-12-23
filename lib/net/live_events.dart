@@ -18,7 +18,10 @@ typedef PresencePoll = ({List<Map<String, Object?>>? items, String? etag});
 /// - [resume] opens `GET /events`; [pause] closes it and stops every timer.
 ///   Nothing runs in the background.
 /// - A `reauth` event: [refreshToken] runs, then the stream reopens at once.
+///   With no new token it counts as a failure: the old one may only bring the
+///   next `reauth`.
 /// - The stream failing or closing: reopen after 1, 2, then 4 s.
+/// - Not even a heartbeat for [eventsSilence]: reopen at once.
 /// - Three failures in a row: fall back. Poll `GET /presence` (with its ETag)
 ///   every 30 s while Contacts or Transfer is open ([presenceVisible]), and
 ///   try the stream again every 2 minutes. The first event on a reopened
@@ -31,10 +34,10 @@ class LiveEvents {
   LiveEvents({
     required this.connect,
     required this.poll,
-    Future<void> Function()? refreshToken,
+    Future<bool> Function()? refreshToken,
   }) : refreshToken = refreshToken ?? _noRefresh;
 
-  static Future<void> _noRefresh() async {}
+  static Future<bool> _noRefresh() async => true;
 
   /// Opens the event stream. Cancelling the subscription closes it.
   final Stream<ServerEvent> Function() connect;
@@ -42,8 +45,9 @@ class LiveEvents {
   /// `GET /presence` with `If-None-Match: <etag>`.
   final Future<PresencePoll> Function(String? etag) poll;
 
-  /// Gets a new access token before the stream reopens after `reauth`.
-  final Future<void> Function() refreshToken;
+  /// Gets a new access token before the stream reopens after `reauth`; false
+  /// when there is none.
+  final Future<bool> Function() refreshToken;
 
   static const failuresBeforeFallback = 3;
   static const pollEvery = Duration(seconds: 30);
@@ -85,6 +89,9 @@ class LiveEvents {
   void resume() {
     if (_running) return;
     _running = true;
+    // What failed before the app was away says nothing about now, and in
+    // fallback one more failure would wait two minutes.
+    _failures = 0;
     _open();
     _updatePolling();
   }
@@ -113,7 +120,7 @@ class LiveEvents {
     final gen = ++_generation;
     _sub = connect().listen(
       (e) => _onEvent(gen, e),
-      onError: (Object _) => _onFailure(gen),
+      onError: (Object e) => _onError(gen, e),
       onDone: () => _onFailure(gen),
       cancelOnError: true,
     );
@@ -127,14 +134,27 @@ class LiveEvents {
       _stopPolling();
     }
     if (e.type == 'reauth') {
-      _generation++;
+      final mine = ++_generation;
       _closeStream();
-      refreshToken().whenComplete(() {
-        if (_running) _open();
-      });
+      unawaited(
+        refreshToken().catchError((Object _) => false).then((renewed) {
+          if (mine != _generation) return;
+          renewed ? _open() : _onFailure(mine);
+        }),
+      );
       return;
     }
     _out.add(e);
+  }
+
+  /// A stream that worked and then went silent lost its connection, most
+  /// often to a change of network: the server is probably fine, so reopen
+  /// at once.
+  void _onError(int gen, Object e) {
+    final silent =
+        e is DioException && e.type == DioExceptionType.receiveTimeout;
+    if (silent && _gotEvent && gen == _generation) return _open();
+    _onFailure(gen);
   }
 
   void _onFailure(int gen) {
@@ -202,7 +222,7 @@ Future<PresencePoll> pollPresence(Dio dio, String? etag) async {
 }
 
 /// The event stream through Dio, closed (request cancelled) on cancel.
-Stream<ServerEvent> connectEvents(Dio dio) {
+Stream<ServerEvent> connectEvents(Dio dio, {Duration silence = eventsSilence}) {
   final cancel = CancelToken();
   late final StreamController<ServerEvent> c;
   StreamSubscription<ServerEvent>? sub;
@@ -211,14 +231,20 @@ Stream<ServerEvent> connectEvents(Dio dio) {
       sub = openEvents(
         dio,
         cancelToken: cancel,
+        silence: silence,
       ).listen(c.add, onError: c.addError, onDone: c.close);
     },
     onCancel: () async {
-      // Stop listening first, so the cancellation error has no one to reach.
       final s = sub;
       sub = null;
-      await s?.cancel();
+      // The request first: the subscription alone only ends at the next
+      // event, which can be minutes away.
       cancel.cancel();
+      try {
+        await s?.cancel();
+      } catch (_) {
+        // The cancelled request, or a connection lost as it closed.
+      }
     },
   );
   return c.stream;

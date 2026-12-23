@@ -44,6 +44,37 @@ void main() {
     },
   );
 
+  group('below the minimum version with a call up', () {
+    String? at(String where, String? call, [AuthState auth = signedIn]) =>
+        gateRedirect(
+          location: where,
+          auth: auth,
+          updateRequired: true,
+          hasPendingEmail: false,
+          liveCallRoute: call,
+        );
+
+    test('its screens stay, transfer too; everywhere else goes to it', () {
+      expect(at('/in-call/x', '/in-call/x'), isNull);
+      expect(at('/in-call/x/transfer', '/in-call/x'), isNull);
+      expect(at('/incoming/x', '/incoming/x'), isNull);
+      for (final where in [Routes.keypad, Routes.me, Routes.update]) {
+        expect(at(where, '/in-call/x'), '/in-call/x', reason: where);
+      }
+      // A push opened the app: the session is still loading.
+      expect(at('/in-call/x', '/in-call/x', const AuthStarting()), isNull);
+    });
+
+    test('ended: AppUpdate', () {
+      expect(at('/in-call/x', null), Routes.update);
+    });
+
+    test('nobody signed in: AppUpdate, whatever the engine still holds', () {
+      expect(at(Routes.signIn, '/in-call/x', signedOut), Routes.update);
+      expect(at('/in-call/x', '/in-call/x', signedOut), Routes.update);
+    });
+  });
+
   test('starting waits on the blank canvas', () {
     expect(go(Routes.keypad, const AuthStarting()), Routes.starting);
     expect(go(Routes.starting, const AuthStarting()), isNull);
