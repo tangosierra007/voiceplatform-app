@@ -5,8 +5,8 @@ package au.com.voiceplatform.vp_linphone
  *
  * After a 401, 407 or 403 on REGISTER, liblinphone's refresher sends the
  * same credentials again about once a minute (up to twice each time) for as
- * long as the Core runs. The edge bans an address after 5 failures in 10
- * minutes, and an office shares one public address, so one phone with a
+ * long as the Core runs. The edge bans an address after repeated failed
+ * sign-ins, and an office shares one public address, so one phone with a
  * stale password could get every phone in that office banned.
  *
  * So a refusal ([isRefusal]) pauses the account ([pause]: the engine's
