@@ -1,10 +1,12 @@
 package au.com.voiceplatform.vp_linphone
 
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -81,5 +83,52 @@ class KeptAccountTest {
     fun noPushParamsLeaveTheKeptOnes() {
         assertSame(record, AccountSetup.withPush(record, null, null, null))
         assertSame(record, AccountSetup.withPush(record, "fcm", null, "voiceplatform-app"))
+    }
+
+    // ------------------------------------------------------------ a wake keeps the issue time
+
+    private val engine = File("src/main/kotlin/au/com/voiceplatform/vp_linphone/LinphoneEngine.kt").readText()
+
+    /** The function from [signature] to its closing brace at the object's indent. */
+    private fun body(signature: String): String {
+        val start = engine.indexOf(signature)
+        assertTrue(start >= 0, "no $signature")
+        return engine.substring(start, engine.indexOf("\n    }\n", start))
+    }
+
+    /** A call to the app's register(), which stamps a new issue time. */
+    private val stampingRegister = Regex("""(?<![A-Za-z_.])register\(""")
+
+    @Test
+    fun onlyTheAppsRegisterAfterAPostStampsANewIssueTime() {
+        assertEquals(1, Regex("""issuedAtMillis = System\.currentTimeMillis\(\)""").findAll(engine).count())
+        assertTrue("issuedAtMillis = System.currentTimeMillis()" in body("    fun register("))
+        assertTrue("CredentialStore(it).save(r)" in body("    private fun registerAndKeep("))
+    }
+
+    @Test
+    fun aPushWakeRegistersWithTheStoredAccountAsItIs() {
+        // iOS's #79 finding (23 Dec): register() on every wake restarted the 7 days.
+        val wake = body("    fun wakeForPush(")
+        assertTrue("registerStored(record)" in wake)
+        assertTrue(stampingRegister.find(wake) == null, "a push wake must not stamp a new issue time")
+    }
+
+    @Test
+    fun theBackgroundRegistrationKeepsTheIssueTimeToo() {
+        val job = body("    fun refreshInBackground(")
+        assertEquals(2, Regex("""registerStored\(r\)""").findAll(job).count())
+        assertTrue(stampingRegister.find(job) == null)
+        val retry = body("    private fun registerForJob(")
+        assertTrue("registerStored(r)" in retry)
+        assertTrue(stampingRegister.find(retry) == null)
+    }
+
+    @Test
+    fun newPushParamsFromTheJobKeepTheIssueTime() {
+        // The job's plan copies the stored record with the new token; the copy keeps the time.
+        val withToken = record.copy(pushPrid = "fcm-token-3")
+        assertEquals(issuedAt, withToken.issuedAtMillis)
+        assertEquals(withToken, AccountRecord.decode(withToken.encode()))
     }
 }

@@ -422,24 +422,34 @@ object LinphoneEngine {
         pushProvider: String?,
         pushPrid: String?,
         pushParam: String?,
-    ) = AccountSetup.keepThenRegister(
+    ) = registerAndKeep(
+        // The app calls this only with a password the API has just issued:
+        // the 7 days (Q356-1) start now.
+        AccountRecord(
+            authUsername, password, sipDomain, outboundProxy, displayName, expiresSeconds, instanceId,
+            pushProvider, pushPrid, pushParam, issuedAtMillis = System.currentTimeMillis(),
+        ),
+    )
+
+    /**
+     * The stored account again (a push wake, the background registration):
+     * kept as it was, issue time included, so a wake never restarts the
+     * 7-day count and the password still renews on time (Q356-1; iOS's #79
+     * finding, 23 Dec). New push params in [r] are kept too.
+     */
+    private fun registerStored(r: AccountRecord) = registerAndKeep(r)
+
+    private fun registerAndKeep(r: AccountRecord) = AccountSetup.keepThenRegister(
         keep = {
             // After a sign-out the log stays shut until an account registers.
             logFile?.open()
-            appContext?.let {
-                CredentialStore(it).save(
-                    AccountRecord(
-                        authUsername, password, sipDomain, outboundProxy, displayName, expiresSeconds, instanceId,
-                        pushProvider, pushPrid, pushParam, issuedAtMillis = System.currentTimeMillis(),
-                    ),
-                )
-            }
+            appContext?.let { CredentialStore(it).save(r) }
         },
         onKeepFailed = { e -> log("account not kept for push wakes: ${e.javaClass.simpleName}") },
     ) {
         registerNow(
-            authUsername, password, sipDomain, outboundProxy, displayName, expiresSeconds, instanceId,
-            pushProvider, pushPrid, pushParam,
+            r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName, r.expiresSeconds, r.instanceId,
+            r.pushProvider, r.pushPrid, r.pushParam,
         )
     }
 
@@ -1032,10 +1042,7 @@ object LinphoneEngine {
                 return@requestStart
             }
             try {
-                register(
-                    record.authUsername, record.password, record.domain, record.outboundProxy, record.displayName,
-                    record.expiresSeconds, record.instanceId, record.pushProvider, record.pushPrid, record.pushParam,
-                )
+                registerStored(record)
                 log("push wake: registering")
             } catch (e: VpFlutterError) {
                 log("push wake: register refused ${e.code}")
@@ -1123,10 +1130,7 @@ object LinphoneEngine {
                 backgroundPassword = r.password
                 backgroundRetried = false
                 try {
-                    register(
-                        r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName,
-                        r.expiresSeconds, r.instanceId, r.pushProvider, r.pushPrid, r.pushParam,
-                    )
+                    registerStored(r)
                     if (r.pushPrid != record?.pushPrid) PushTokenFlag.setUnsent(app)
                     log("background registration: registering on the running engine")
                 } catch (e: VpFlutterError) {
@@ -1159,10 +1163,7 @@ object LinphoneEngine {
                     lastInstance = Rules.instanceUuid(r.instanceId)
                     startCore(app)
                     headless.onCoreCreated()
-                    register(
-                        r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName,
-                        r.expiresSeconds, r.instanceId, r.pushProvider, r.pushPrid, r.pushParam,
-                    )
+                    registerStored(r)
                     if (r.pushPrid != record?.pushPrid) PushTokenFlag.setUnsent(app)
                     log("background registration: registering without the service")
                 } catch (e: VpFlutterError) {
@@ -1180,10 +1181,7 @@ object LinphoneEngine {
     private fun registerForJob(r: AccountRecord) {
         if (backgroundDone == null) return
         try {
-            register(
-                r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName,
-                r.expiresSeconds, r.instanceId, r.pushProvider, r.pushPrid, r.pushParam,
-            )
+            registerStored(r)
         } catch (e: VpFlutterError) {
             log("background registration: register refused ${e.code}")
             endBackgroundRefresh(BackgroundRegistration.Outcome.REFUSED)
