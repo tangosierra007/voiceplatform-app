@@ -35,7 +35,7 @@ Branch `feat/linphone-plugin` from `main` at `0524434`. One PR, not merged.
   - `call()` sends `X-VP-Caller-Id` when a caller ID is given.
   - `decline` = 486 Busy Here. `toVoicemail` = 302 to `sip:<voicemailUser>@<domain>`; `voicemailUser` is a `VpLinphoneEngine` constructor option, default `*97`. The platform should supply the target later (for example in `sip-credentials`).
   - `hold` and `resume` pause and resume the call. `setMuted` disables the mic engine-wide.
-  - `sendDtmf` sends RFC 4733 digits.
+  - `sendDtmf` sends RFC 4733 digits, one key at a time (`EngineTones`, see "Keypad tones" below).
   - `transferBlind` = REFER (`transferTo`). `transferAttended` = REFER with Replaces (`transferToAnother`); the held call shows `transferring` until it ends.
   - `merge` creates a local audio conference (it adds to one if a call is already in a conference).
   - `setAudioRoute` picks from liblinphone's audio devices (earpiece, speaker, Bluetooth, wired/USB). `car` is refused until Telecom arrives (3.2).
@@ -93,7 +93,7 @@ So the release says GPL-3.0 in its metadata and AGPL-3.0-or-later / GPL-2.0-or-l
 - **Belledonne components:** texts are exact, from linphone-sdk tag 5.5.39 on GitHub. liblinphone, mediastreamer2 and oRTP ship AGPL-3.0 texts; bctoolbox, belle-sip, belr, bzrtp, lime, postquantumcryptoengine, msaaudio and msandroidcamera2 ship GPL-3.0 texts; mswebrtc ships a GPL-2.0 COPYING, but its own source headers say GPL-2.0-or-later (`mswebrtc.c`, `vad.cc`) and AGPL-3.0-or-later (`aec3.cc`, `mswebrtc_aec3.cc`), so it combines with AGPL-3.0.
 - **CodeSynthesis XSD runtime** (libxsd, linked into `liblinphone.so`): exact texts from `liblinphone/libxsd` at 5.5.39. It stays GPL-2.0; the FLOSS Exception permits distributing it and XSD-generated code together with this AGPL-3.0 app. NOTICE gives the reasoning.
 - **libyuv:** confirmed bundled. `libmediastreamer2.so` exports `I420Scale`, `ARGBToI420`, `NV12ToI420` and `ScalePlane`, and 5.5.39 pins `external/libyuv`. BSD-3-Clause plus PATENTS, from the lemenkov/libyuv mirror (version not established).
-- **Third-party code:** it is built from Belledonne's forks on gitlab.linphone.org, pinned in `external/` at 5.5.39. That server could not be reached from this PC or dev-1, so the texts come from the upstream GitHub projects:
+- **Third-party code:** it is built from Belledonne's forks on gitlab.linphone.org, pinned in `external/` at 5.5.39. That server could not be reached from this PC or the test host, so the texts come from the upstream GitHub projects:
   - at the version the binary reports: opus 1.3.1, libvpx 1.9.0 base, libsrtp 2.7.0, zlib 1.2.8, SQLite 3.46.0, libjpeg-turbo 3.0.3;
   - at a stated nearby version or the default branch where the binary names none: speex, Mbed TLS 3.6.2, dav1d, jsoncpp, ZXing-C++, xerces-c, SOCI, libxml2, OpenLDAP, liboqs.
 - **libc++:** the text is from the local NDK r28c NOTICE.
@@ -275,7 +275,7 @@ Cause: `register()` set the account's server address to `sip:<domain>;transport=
 ### Open
 
 1. **"No internet on this phone"** for a 503 `IOError` from the SIP side is misleading when the phone is online. Proposed follow-up: report it as `unknown` (or a new SIP-unreachable reason) once the network monitor says the phone is online. That needs a contract change, which is for mobile-lead.
-2. **The edge's TLS "unexpected eof" from 144.6.221.62 at 12:02:49** isn't explained by this fix: the engine never opened TLS to the edge. Not chased; check it only if this build doesn't register.
+2. **The edge's TLS "unexpected eof" from `<edge-address>` at 12:02:49** isn't explained by this fix: the engine never opened TLS to the edge. Not chased; check it only if this build doesn't register.
 3. `fix/engine-system-roots` (Android's system store) is held: trust was not the cause.
 
 ## Incoming call on a locked or backgrounded phone `fix/incoming-call-ui`
@@ -480,7 +480,17 @@ Not verified: a real SIP INVITE or FCM message, Bluetooth or car routes (none pa
 2. **`call_cancelled` during start-up.** `EngineLifecycle` (pure) holds a stop that arrives while the service is starting. The service is stopped as soon as it is in the foreground, and the start callbacks get `StartCancelled`. `wakeForPush` also re-checks that a wake is still wanted before registering. A start from the app meanwhile wins over the pending stop.
    - JVM tests with a fake clock: `CancelDuringStartTest`.
 3. **`signed_out`** clears `CredentialStore`, forgets the account and stops the engine natively (no Flutter needed), then delivers the push to Dart. Tested in `PushHandlerTest`.
+   - Task 3433 (late `signed_out`, 3423 item 4): the native wipe happens only when the push's `deviceId` equals the stored account's device id (the id in its `+sip.instance`). A push for another device, or with no `deviceId` (a platform before the contract carried it), is never acted on natively: it only goes to Dart, whose `onSignedOutPush` asks the server, so a stale push changes nothing. `PushReceiver` passes `deviceId` through.
 4. **Route fallback:** asking for Bluetooth when the only Bluetooth endpoint is a car kit uses the car endpoint.
+
+## Keypad tones `fix/android-keypad-tones` (task 3481, 1.0.10)
+
+- **The fault (as found on the iPhone app, 23 Dec):** `sendDtmf` called liblinphone's `Call.sendDtmfs` for each key. It waits 200 ms before each tone and refuses (-2) a second sequence while one waits, so a key pressed within 200 ms of another came back as `invalid_state` "DTMF failed". Its timer makes up for lost time, the RTP sender drops a tone that comes while one is going out, and any state but StreamsRunning cancels the rest. Those losses gave no error.
+- **The fix:** `EngineTones.kt`. Each call has a queue, and each key goes out with `Call.sendDtmf(char)`, which has no timer. The RTP packets-sent counter is read just after a key is sent (so packets piled up behind a late main thread don't count as its tone); once 7 more have gone (looked at after 160 ms, then every 40 ms) the next key goes 60 ms later. A counter that stands still for 2 s: go on and log that the tone wasn't confirmed. A counter that went back is a new stream: go on. While an offer is on its way (Connected, Updating, UpdatedByRemote, Resuming) the queue waits. On hold (either side), in a transfer or at the end the rest is dropped and the count logged. The digits are never logged. At most 64 keys wait.
+- **System keys** (`EngineCommand.Dtmf`, Telecom) take the same path.
+- **App screen:** the 200 ms refusal is gone, so the keypad no longer gets `invalid_state` for a key pressed quickly.
+- **Tests:** JVM tests in `EngineTonesTest` with a fake clock and call, plus source checks that the engine never uses the timed sequence and tells the queue of every call state.
+- **Device proof:** call an IVR, press 4 4 7 # as fast as you can, several times. Not in CI.
 
 ## 3.4 `feat/engine-diagnostics`
 

@@ -225,6 +225,19 @@ class AccountSetupTest {
     }
 
     @Test
+    fun aSignOutWithACoreButNoAccountStillEmptiesTheAuthList() {
+        // registerNow adds the AuthInfo before the account; if the account
+        // fails, the Core holds the password with no account (#102).
+        val unregister = engine.substringAfter("    fun unregister(done: () -> Unit) {").substringBefore("    private fun forgetLocalData(")
+        val noAccount = unregister.substringAfter("if (c == null || acc == null) {").substringBefore("return done()")
+        assertTrue("c?.clearAllAuthInfo()" in noAccount, "the no-account path clears the Core's auth list")
+        assertTrue(noAccount.indexOf("c?.clearAllAuthInfo()") < noAccount.indexOf("scrubber.clearSecrets()"))
+        // The account path still drops it through dropAccount.
+        val drop = engine.substringAfter("    private fun dropAccount(c: Core) {").substringBefore("    /**")
+        assertTrue("c.clearAllAuthInfo()" in drop)
+    }
+
+    @Test
     fun onlyAnAccountThatWentToTheRegistrarCounts() {
         val sent = engine.substringAfter("    private fun sentToRegistrar(").substringBefore("    /**")
         assertTrue("RegistrationState.None, RegistrationState.Cleared -> false" in sent)

@@ -8,7 +8,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../calls/call_actions.dart' show callBookProvider;
 import '../calls/directory.dart';
+import '../calls/me_state.dart' show callerIdsProvider, myStatusProvider;
 import '../diagnostics/refusal_diagnostic.dart' show refusalDiagnosticsProvider;
 import '../diagnostics/scrubber.dart';
 import '../engine/engine_provider.dart'
@@ -16,6 +18,7 @@ import '../engine/engine_provider.dart'
 import '../engine/full_screen_access.dart' show fullScreenPromptProvider;
 import '../engine/kept_account.dart' show keptSipAccountProvider;
 import '../engine/sign_out_order.dart';
+import '../features/me/me_data.dart' show dndUntilProvider;
 import '../features/messages/messages_data.dart';
 import '../features/recents/recents_data.dart'
     show
@@ -171,17 +174,15 @@ final localDataWipersProvider = Provider<List<Future<void> Function()>>(
       ref.invalidate(contactsListPlacesProvider);
       ref.invalidate(contactsOpenTeamsProvider);
     },
-    // The SMS line, voicemail box and message picked, the Recents filter,
-    // the last live badges and the voicemail changes not yet counted (memory
-    // only): the next account starts on its own, never on the last one's
-    // line or counts (FU463). The lists themselves: AccountCache.
+    // The SMS line, voicemail box and message picked and the Recents filter
+    // (memory only): the next account starts on its own, never on the last
+    // one's line (FU463). The lists themselves: AccountCache. The person's own
+    // status, name and counts: AuthController, once signed out.
     () async {
       ref.invalidate(messagesLineProvider);
       ref.invalidate(voicemailBoxProvider);
       ref.invalidate(openVoicemailProvider);
       ref.invalidate(recentsFilterProvider);
-      ref.invalidate(liveBadgesProvider);
-      ref.invalidate(voicemailPendingProvider);
     },
     // Crash-report scope and the on-disk outbox.
     clearDiagnosticsOnDevice,
@@ -921,6 +922,7 @@ class AuthController extends Notifier<AuthState> {
       await _clearPhone(deviceId);
       if (!ref.mounted) return;
       state = NotSignedIn(notice: notice);
+      _forgetPerson();
     } finally {
       _leaving = false;
       _refreshing = null;
@@ -974,6 +976,26 @@ class AuthController extends Notifier<AuthState> {
       await mark();
       _clearLater(0);
     }
+  }
+
+  /// What the app still holds about the person who left (FU463). Only once the
+  /// state has changed: until then the event stream can bring a badge count
+  /// back, and `GET /me` doesn't answer with nothing.
+  void _forgetPerson() {
+    // Not `ref`: some of these follow the sign-in, and Riverpod would call that
+    // a circle.
+    final app = ref.container;
+    app.invalidate(liveBadgesProvider);
+    app.invalidate(voicemailPendingProvider);
+    // The caller ID each call used, by call.
+    app.invalidate(callBookProvider);
+    // These two outlive a sign-out, as the shell and the keypad's picked caller
+    // ID hold them, and keep their last answer while the next one loads. Asked
+    // now, they answer with nothing, and that takes its place.
+    app.read(meProvider);
+    app.read(callerIdsProvider);
+    app.invalidate(myStatusProvider);
+    app.invalidate(dndUntilProvider);
   }
 
   /// The SIP account the engine keeps (Q356-1), the stored session and the

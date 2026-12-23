@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 /// The rail and the splits of APP_DESIGN_SCOPE "Screen sizes and folding
@@ -80,8 +82,9 @@ const double phoneSideMinWidth = 240;
 /// short_keypad_test.dart fails if the normal layout grows past them. Online:
 /// 624 dp on the phone, 700 at 200 % text; 656 to 689 with the note, 780 at
 /// 200 %. Offline the banner adds 81 dp at 100 % and grows fast with the
-/// text, so from 150 % offline is always short. The back-to-call strip adds
-/// its own height.
+/// text, so from 150 % offline is always short; so is not connected, whose
+/// banner adds 72 dp at 100 %. The back-to-call strip adds its own height, at
+/// least 48.
 ///
 /// [textScale] is the text scale at 13 px (the keypad chips' own measure);
 /// "large" is 150 % and up, where the chips stack.
@@ -90,9 +93,10 @@ double keypadShortBelow({
   required bool note,
   bool offline = false,
   bool inCall = false,
+  bool notConnected = false,
 }) {
   final large = textScale >= 1.5;
-  if (offline && large) return double.infinity;
+  if ((offline || notConnected) && large) return double.infinity;
   var below = switch ((large, note && !offline)) {
     (false, false) => 630.0,
     (true, false) => 704.0,
@@ -100,6 +104,7 @@ double keypadShortBelow({
     (true, true) => 784.0,
   };
   if (offline) below += 76 + 230 * (textScale - 1);
-  if (inCall) below += 20 + 24 * textScale;
+  if (notConnected) below += 72 + 90 * (textScale - 1);
+  if (inCall) below += math.max(48, 20 + 24 * textScale);
   return below;
 }

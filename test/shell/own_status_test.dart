@@ -26,6 +26,8 @@ Future<void> _pump(
   StatusStatus status = StatusStatus.available,
   List<CallSnapshot> calls = const [],
   bool offline = false,
+  bool notConnected = false,
+  RegisterNow? registerNow,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -40,6 +42,10 @@ Future<void> _pump(
           (ref) async => Me.fromJson(fx.me(status: status.json!)),
         ),
         if (offline) offlineProvider.overrideWith(PresetOffline.new),
+        if (notConnected)
+          notConnectedProvider.overrideWith(PresetNotConnected.new),
+        if (registerNow != null)
+          registerNowProvider.overrideWithValue(registerNow),
       ],
       child: MaterialApp(
         theme: AppTheme.light(),
@@ -134,4 +140,25 @@ void main() {
       handle.dispose();
     });
   }
+
+  testWidgets('own status: not connected, and still to be changed; a tap also '
+      'tries again', (tester) async {
+    final handle = tester.ensureSemantics();
+    final now = RegisterNow();
+    var asked = 0;
+    now.asked.listen((_) => asked++);
+    await _pump(tester, notConnected: true, registerNow: now);
+    expect(
+      find.bySemanticsLabel('Your status: Not connected. Change'),
+      findsOneWidget,
+    );
+    expect(_dot(tester), c.borderStrong);
+    await tester.tap(
+      find.bySemanticsLabel('Your status: Not connected. Change'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Do not disturb'), findsOneWidget);
+    expect(asked, 1);
+    handle.dispose();
+  });
 }

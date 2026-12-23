@@ -5,6 +5,8 @@
 import 'package:dio/dio.dart';
 import 'package:retrofit/retrofit.dart';
 
+import '../../net/read_each.dart';
+
 import '../models/colleagues.dart';
 import '../models/presence_entry.dart';
 import '../models/shared_contact.dart';

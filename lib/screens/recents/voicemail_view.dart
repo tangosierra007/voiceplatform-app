@@ -21,11 +21,20 @@ import '../../widgets/vp_list.dart';
 
 /// AppVoicemail, inside Recents: the boxes (All boxes, Mine and the shared
 /// ones, with new counts), the open message in the player, the rest below.
-class VoicemailView extends ConsumerWidget {
+class VoicemailView extends ConsumerStatefulWidget {
   const VoicemailView({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<VoicemailView> createState() => _VoicemailViewState();
+}
+
+class _VoicemailViewState extends ConsumerState<VoicemailView> {
+  /// The message on the card. A newer one arriving by itself goes in the
+  /// list: it never takes the card from the one being played or deleted.
+  String? _shown;
+
+  @override
+  Widget build(BuildContext context) {
     final boxes = ref.watch(voicemailBoxesProvider).value ?? const [];
     final box = ref.watch(voicemailBoxProvider);
     final messages = ref.watch(voicemailMessagesProvider(box));
@@ -35,7 +44,10 @@ class VoicemailView extends ConsumerWidget {
     final items = messages.value;
     final open = items == null || items.isEmpty
         ? null
-        : items.where((m) => m.id == openId).firstOrNull ?? items.first;
+        : items.where((m) => m.id == openId).firstOrNull ??
+              items.where((m) => m.id == _shown).firstOrNull ??
+              items.first;
+    _shown = open?.id ?? _shown;
 
     final pending = ref.watch(voicemailPendingProvider);
     String boxLabel(VoicemailBox b) {
@@ -68,6 +80,7 @@ class VoicemailView extends ConsumerWidget {
                 ],
                 value: box,
                 onChanged: (id) {
+                  _shown = null;
                   ref.read(openVoicemailProvider.notifier).set(null);
                   ref.read(voicemailBoxProvider.notifier).set(id);
                 },
@@ -446,7 +459,10 @@ class VoicemailPlayerCard extends ConsumerWidget {
     final yes = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('Delete this voicemail?'),
+        title: Semantics(
+          header: true,
+          child: const Text('Delete this voicemail?'),
+        ),
         content: Text(
           shared
               ? 'The message from $title goes for everyone who shares the '

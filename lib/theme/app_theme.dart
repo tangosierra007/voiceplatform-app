@@ -135,6 +135,8 @@ abstract final class AppTheme {
           minimumSize: minSize,
         ),
       ),
+      // Picked rows in the sheets: orange as text, not the brand's fill.
+      listTileTheme: ListTileThemeData(selectedColor: c.brandText),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: c.brandText,

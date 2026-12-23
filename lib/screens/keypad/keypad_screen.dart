@@ -132,6 +132,9 @@ class _KeypadPane extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.vp;
     final offline = ref.watch(offlineProvider);
+    // Watched offline too, so that it has heard every event.
+    final failing = ref.watch(notConnectedProvider);
+    final notConnected = failing && !offline;
     final number = ref.watch(dialledProvider);
     final picked = ref.watch(pickedMatchProvider);
     final matchLine =
@@ -165,6 +168,7 @@ class _KeypadPane extends ConsumerWidget {
           note: note,
           offline: offline,
           inCall: current != null,
+          notConnected: notConnected,
         );
         if (box.maxHeight < shortBelow) {
           final strip =
@@ -175,6 +179,7 @@ class _KeypadPane extends ConsumerWidget {
             strip: strip,
             note: note,
             offline: offline,
+            notConnected: notConnected,
             number: number,
             matchLine: matchLine,
             current: current,
@@ -186,6 +191,7 @@ class _KeypadPane extends ConsumerWidget {
           final least = _ShortKeypad.least(
             context,
             note: note && !offline,
+            notConnected: notConnected,
             strip: strip,
           );
           return box.maxHeight >= least
@@ -201,7 +207,14 @@ class _KeypadPane extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (offline) const _OfflineBanner(),
+                  if (offline)
+                    const _Banner(
+                      title: 'No internet on this phone',
+                      text: _offlineText,
+                    )
+                  else if (notConnected)
+                    // The chip below is its title.
+                    const _Banner(text: _notConnectedText),
                   if (current != null) _BackToCall(call: current),
                   Expanded(
                     child: Padding(
@@ -220,14 +233,20 @@ class _KeypadPane extends ConsumerWidget {
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                _StatusChip(offline: offline),
+                                _StatusChip(
+                                  offline: offline,
+                                  notConnected: notConnected,
+                                ),
                                 CallerIdChip(dim: offline, alignEnd: false),
                               ],
                             )
                           else
                             Row(
                               children: [
-                                _StatusChip(offline: offline),
+                                _StatusChip(
+                                  offline: offline,
+                                  notConnected: notConnected,
+                                ),
                                 const SizedBox(width: 8),
                                 Expanded(child: CallerIdChip(dim: offline)),
                               ],
@@ -314,6 +333,14 @@ const _emergencyNote = "For 000, 112 or 106 the phone's own dialler opens.";
 const _offlineNote =
     "For 000, use your phone's own dialler.\nIt works without the app.";
 
+/// Offline: the banner's text, behind More on the short Keypad.
+const _offlineText =
+    "The app can't make or take calls right now. Calls to you ring your desk phone, then voicemail. We'll reconnect by ourselves.";
+
+/// Internet, but not registered.
+const _notConnectedText =
+    "Calls won't ring on this phone right now. We'll keep trying.";
+
 /// Delete: a tap takes one digit, a hold clears; 48 px to touch.
 class _DeleteKey extends ConsumerWidget {
   const _DeleteKey({required this.number});
@@ -360,6 +387,7 @@ class _ShortKeypad extends ConsumerWidget {
     required this.strip,
     required this.note,
     required this.offline,
+    required this.notConnected,
     required this.number,
     required this.matchLine,
     required this.current,
@@ -373,6 +401,7 @@ class _ShortKeypad extends ConsumerWidget {
   final bool strip;
   final bool note;
   final bool offline;
+  final bool notConnected;
   final String number;
   final String? matchLine;
   final CallSnapshot? current;
@@ -398,6 +427,7 @@ class _ShortKeypad extends ConsumerWidget {
   static double least(
     BuildContext context, {
     required bool note,
+    required bool notConnected,
     required bool strip,
   }) {
     final line = MediaQuery.textScalerOf(context)
@@ -410,6 +440,7 @@ class _ShortKeypad extends ConsumerWidget {
         3 * _gap +
         8 +
         (note ? 6 + 2 * line * 1.4 : 0) +
+        (notConnected ? _NotConnectedStrip.height(context) : 0) +
         (strip ? _stripHeight(context) : 0);
   }
 
@@ -422,6 +453,7 @@ class _ShortKeypad extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (notConnected) const _NotConnectedStrip(),
           SizedBox(
             height: 48,
             child: Row(
@@ -432,7 +464,7 @@ class _ShortKeypad extends ConsumerWidget {
                     child: _BackToCallChip(call: call),
                   )
                 else if (offline)
-                  const _StatusChip(offline: true),
+                  const _StatusChip(offline: true, notConnected: false),
                 const SizedBox(width: 8),
                 Expanded(
                   child: FittedBox(
@@ -565,6 +597,63 @@ class _ShortKeypad extends ConsumerWidget {
   }
 }
 
+/// The short Keypad's line while the phone isn't registered: always in view
+/// as the page opens, whatever the window and the text size. One line, which
+/// shrinks to fit rather than being cut.
+class _NotConnectedStrip extends StatelessWidget {
+  const _NotConnectedStrip();
+
+  static double _line(BuildContext context) =>
+      MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5).scale(13) *
+      1.5;
+
+  static double height(BuildContext context) =>
+      (_line(context) + 8).ceilToDouble() + 4;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    liveRegion: true,
+    label: _notConnectedText,
+    excludeSemantics: true,
+    child: Container(
+      height: height(context) - 4,
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: VpPalette.ink900,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          children: [
+            const VpSvgIcon(
+              VpIcon.wifiOff,
+              size: 16,
+              colour: VpPalette.warning300,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              "Calls won't ring on this phone right now.",
+              maxLines: 1,
+              textScaler: MediaQuery.textScalerOf(context)
+                  .clamp(maxScaleFactor: 1.5),
+              style: VpType.body.copyWith(
+                fontSize: 13,
+                height: 1.5,
+                fontWeight: FontWeight.w700,
+                fontVariations: const [FontVariation('wght', 700)],
+                color: VpPalette.grey100,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 /// More, on the short Keypad: status, caller ID, and offline the banner's
 /// text.
 class _MoreButton extends ConsumerWidget {
@@ -604,6 +693,14 @@ Future<void> _moreSheet(
     StatusStatus.away => 'Away',
     _ => 'Available',
   };
+  // As the chip does: what it says, and a tap that tries again at once.
+  final failing = ref.read(notConnectedProvider);
+  final statusWords = '${failing ? 'Not connected. ' : ''}Status: $statusLabel';
+  void openStatus() {
+    if (failing) ref.read(registerNowProvider)();
+    showStatusSheet(context, ref, status);
+  }
+
   final picked = ref.read(selectedCallerIdProvider);
   final ids = ref.read(callerIdsProvider).value ?? const <CallerId>[];
   return showModalBottomSheet<void>(
@@ -623,22 +720,20 @@ Future<void> _moreSheet(
                   colour: c.textMuted,
                 ),
                 title: const Text('No internet on this phone'),
-                subtitle: const Text(
-                  "The app can't make or take calls right now. Calls to you ring your desk phone, then voicemail. We'll reconnect by ourselves.",
-                ),
+                subtitle: const Text(_offlineText),
               )
             else
               Semantics(
                 button: true,
-                label: 'Status: $statusLabel',
+                label: statusWords,
                 excludeSemantics: true,
                 onTap: () {
                   Navigator.of(sheet).pop();
-                  showStatusSheet(context, ref, status);
+                  openStatus();
                 },
                 child: ListTile(
                   minTileHeight: 48,
-                  title: Text('Status: $statusLabel'),
+                  title: Text(statusWords),
                   trailing: VpSvgIcon(
                     VpIcon.chevronDown,
                     size: 16,
@@ -646,7 +741,7 @@ Future<void> _moreSheet(
                   ),
                   onTap: () {
                     Navigator.of(sheet).pop();
-                    showStatusSheet(context, ref, status);
+                    openStatus();
                   },
                 ),
               ),
@@ -1057,8 +1152,11 @@ class _Chip extends StatelessWidget {
 }
 
 class _StatusChip extends ConsumerWidget {
-  const _StatusChip({required this.offline});
+  const _StatusChip({required this.offline, required this.notConnected});
   final bool offline;
+
+  /// Not registered. The status itself can still be read and changed.
+  final bool notConnected;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1072,32 +1170,26 @@ class _StatusChip extends ConsumerWidget {
         border: Colors.transparent,
       );
     }
-    // The edge refused the SIP credentials (task 3445). The other ways of
-    // not being registered still show the status (FU464).
-    if (ref.watch(registrationRefusedProvider)) {
-      return _Chip(
-        label: 'Not connected',
-        dot: c.statusBad,
-        background: c.surfaceRaised,
-        foreground: c.textMuted,
-        border: Colors.transparent,
-        semantics: 'Status: Not connected. Try again',
-        onTap: () {
-          if (ref.read(registrationRetriesProvider).request()) return;
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(
-              content: Text('Still not connected. Try again in a few minutes.'),
-            ),
-          );
-        },
-      );
-    }
     final s = ref.watch(myStatusProvider) ?? StatusStatus.available;
     final (label, bg, fg) = switch (s) {
       StatusStatus.dnd => ('Do not disturb', c.danger100, c.statusBad),
       StatusStatus.away => ('Away', c.surfaceRaised, c.textMuted),
       _ => ('Available', c.success100, c.statusOk),
     };
+    if (notConnected) {
+      return _Chip(
+        label: 'Not connected',
+        dot: c.borderStrong,
+        background: c.surfaceRaised,
+        foreground: c.textMuted,
+        border: Colors.transparent,
+        semantics: 'Not connected. Status: $label',
+        onTap: () {
+          ref.read(registerNowProvider)();
+          showStatusSheet(context, ref, s);
+        },
+      );
+    }
     return _Chip(
       label: label,
       dot: fg,
@@ -1119,8 +1211,9 @@ Future<void> showStatusSheet(
 ) => showModalBottomSheet<void>(
   context: context,
   useRootNavigator: true,
+  isScrollControlled: true,
+  useSafeArea: true,
   builder: (context) => SafeArea(
-    // Scrolls on a short window at large text (FU56).
     child: SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
@@ -1215,7 +1308,9 @@ Future<void> _callerIdSheet(
 ) => showModalBottomSheet<void>(
   context: context,
   useRootNavigator: true,
-  // Scrolls on a short window (FU56): five numbers outgrow 443 dp's sheet.
+  // As high as its numbers, up to the status bar; then it scrolls.
+  isScrollControlled: true,
+  useSafeArea: true,
   builder: (context) => SafeArea(
     child: SingleChildScrollView(
       child: Column(
@@ -1239,9 +1334,12 @@ Future<void> _callerIdSheet(
   ),
 );
 
-/// AppOffline's banner: ink card, amber wifi-off, what still works.
-class _OfflineBanner extends StatelessWidget {
-  const _OfflineBanner();
+/// AppOffline's banner: ink card, amber wifi-off, what still works. The same
+/// card when the phone has internet and isn't registered.
+class _Banner extends StatelessWidget {
+  const _Banner({this.title, required this.text});
+  final String? title;
+  final String text;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -1269,19 +1367,18 @@ class _OfflineBanner extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text.rich(
-              const TextSpan(
+              TextSpan(
                 children: [
-                  TextSpan(
-                    text: 'No internet on this phone\n',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      fontVariations: [FontVariation('wght', 700)],
+                  if (title case final t?)
+                    TextSpan(
+                      text: '$t\n',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        fontVariations: [FontVariation('wght', 700)],
+                      ),
                     ),
-                  ),
-                  TextSpan(
-                    text: "The app can't make or take calls right now. Calls to you ring your desk phone, then voicemail. We'll reconnect by ourselves.",
-                  ),
+                  TextSpan(text: text),
                 ],
               ),
               style: VpType.body.copyWith(
@@ -1321,7 +1418,9 @@ class _BackToCall extends ConsumerWidget {
         color: c.brandTint,
         child: InkWell(
           onTap: () => context.go(Routes.inCall(call.id)),
-          child: Padding(
+          child: Container(
+            // 48 px to touch on both phones; larger text makes it higher.
+            constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             child: Row(
               children: [

@@ -124,6 +124,18 @@ enum VpIcon {
     '<circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>',
   ),
 
+  /// AppMe "Signed-in devices".
+  mobile(
+    '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  ),
+
+  /// AppMe "When I don't answer", "Office hours", "Send call logs to support".
+  forward('<path d="M14 5l6 6-6 6"/><path d="M20 11H9a5 5 0 0 0-5 5v3"/>'),
+  clock('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+  document(
+    '<path d="M6 3.5h9l3.5 3.5v13.5H6z"/><path d="M9 11h6M9 14.5h6M9 18h4"/>',
+  ),
+
   /// AppEmergency "Call 000 now", the keypad call button.
   phone(
     '<path d="M6.6 3.5h2.3c.4 0 .8.3.9.7l1 3.3c.1.4 0 .8-.3 1.1l-1.4 1.3a12 12 0 0 0 5 5l1.3-1.4c.3-.3.7-.4 1.1-.3l3.3 1c.4.1.7.5.7.9v2.3c0 1.1-.9 2-2 2A17.5 17.5 0 0 1 4.6 5.5c0-1.1.9-2 2-2z"/>',

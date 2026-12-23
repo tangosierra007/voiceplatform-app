@@ -181,7 +181,7 @@ class MeScreen extends ConsumerWidget {
             if (!fullScreen) const _FullScreenCard(),
             const _Band('Calls'),
             _MeRow(
-              icon: VpIcon.phone,
+              icon: VpIcon.forward,
               title: "When I don't answer",
               subtitle: settings == null ? null : callSettingsSummary(settings),
               onTap: () => context.push(callSettingsPath),
@@ -189,7 +189,7 @@ class MeScreen extends ConsumerWidget {
             // Only with permissions.officeHours: the row and its fetch.
             if (canHours && hours != null)
               _MeRow(
-                icon: VpIcon.update,
+                icon: VpIcon.clock,
                 title: 'Office hours',
                 subtitle:
                     hours.summary ??
@@ -208,7 +208,7 @@ class MeScreen extends ConsumerWidget {
               ),
             const _Band('This phone'),
             _MeRow(
-              icon: VpIcon.keypad,
+              icon: VpIcon.mobile,
               title: 'Signed-in devices',
               subtitle: devices == null ? null : devicesSummary(devices),
               onTap: () => context.push(devicesPath),
@@ -218,7 +218,7 @@ class MeScreen extends ConsumerWidget {
             GestureDetector(
               onLongPress: () => _sendTestError(context),
               child: _MeRow(
-                icon: VpIcon.info,
+                icon: VpIcon.document,
                 title: 'Send call logs to support',
                 subtitle: 'For the last call, no passwords included',
                 onTap: () => _sendLogs(context, ref),
@@ -272,40 +272,46 @@ class MeScreen extends ConsumerWidget {
   ) async {
     final mode = await showModalBottomSheet<OverrideInputMode>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       backgroundColor: context.vp.surface,
       builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text(
-                hours.name,
-                style: vpTitle(sheet, size: 20, line: 26),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    hours.name,
+                    style: vpTitle(sheet, size: 20, line: 26),
+                  ),
+                ),
               ),
-            ),
-            for (final (m, label) in const [
-              (OverrideInputMode.schedule, 'Follow the schedule'),
-              (OverrideInputMode.open, 'Open until changed back'),
-              (OverrideInputMode.closed, 'Closed until changed back'),
-            ])
-              VpRow(
-                onTap: () => Navigator.of(sheet).pop(m),
-                semanticLabel: label,
-                children: [
-                  Expanded(child: VpRowText(title: label, subtitle: null)),
-                  if (hours.mode.json == m.json)
-                    VpSvgIcon(
-                      VpIcon.check,
-                      size: 20,
-                      colour: sheet.vp.brandText,
-                    ),
-                ],
-              ),
-            const SizedBox(height: 12),
-          ],
+              for (final (m, label) in const [
+                (OverrideInputMode.schedule, 'Follow the schedule'),
+                (OverrideInputMode.open, 'Open until changed back'),
+                (OverrideInputMode.closed, 'Closed until changed back'),
+              ])
+                VpRow(
+                  onTap: () => Navigator.of(sheet).pop(m),
+                  children: [
+                    Expanded(child: VpRowText(title: label, subtitle: null)),
+                    if (hours.mode.json == m.json)
+                      VpSvgIcon(
+                        VpIcon.check,
+                        size: 20,
+                        colour: sheet.vp.brandText,
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 12),
+            ],
+          ),
         ),
       ),
     );
@@ -336,7 +342,10 @@ class MeScreen extends ConsumerWidget {
       final yes = await showDialog<bool>(
         context: context,
         builder: (d) => AlertDialog(
-          title: const Text('Send call logs to support?'),
+          title: Semantics(
+            header: true,
+            child: const Text('Send call logs to support?'),
+          ),
           content: Text(
             'Also sent, from this phone:\n'
             '${refusals.map((r) => r.shown).join('\n')}\n\n'
@@ -384,7 +393,10 @@ class MeScreen extends ConsumerWidget {
     final yes = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('Sign out of this phone?'),
+        title: Semantics(
+          header: true,
+          child: const Text('Sign out of this phone?'),
+        ),
         content: const Text(
           'Calls stop ringing here. Your desk phone and other devices keep '
           'ringing.',
@@ -681,30 +693,36 @@ Future<(DateTime?,)?> _dndUntil(BuildContext context, WidgetRef ref) {
   ];
   return showModalBottomSheet<(DateTime?,)>(
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: true,
     backgroundColor: context.vp.surface,
     builder: (sheet) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              'Do not disturb',
-              style: vpTitle(sheet, size: 20, line: 26),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  'Do not disturb',
+                  style: vpTitle(sheet, size: 20, line: 26),
+                ),
+              ),
             ),
-          ),
-          for (final (label, end) in choices)
-            VpRow(
-              onTap: () => Navigator.of(sheet).pop((end,)),
-              semanticLabel: label,
-              children: [
-                Expanded(child: VpRowText(title: label, subtitle: null)),
-              ],
-            ),
-          const SizedBox(height: 12),
-        ],
+            for (final (label, end) in choices)
+              VpRow(
+                onTap: () => Navigator.of(sheet).pop((end,)),
+                children: [
+                  Expanded(child: VpRowText(title: label, subtitle: null)),
+                ],
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
       ),
     ),
   );

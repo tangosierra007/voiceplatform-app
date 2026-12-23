@@ -4,27 +4,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth.dart';
 import '../auth/version.dart';
-import '../features/messages/messages_data.dart';
-import '../features/recents/recents_data.dart';
-import '../net/api.dart';
-import '../shell/shell_status.dart';
+import '../features/auto_refresh.dart';
 import 'phone_extras.dart';
 
 /// Acts on the app's data pushes. They carry no content (APP5): each one
-/// only says what to fetch again.
+/// only says what to fetch again. A new voicemail or text also moves a badge
+/// on the event stream, so [autoRefreshProvider] makes the two one fetch.
 final pushHandlerProvider = Provider<void>((ref) {
   final extras = ref.watch(phoneExtrasProvider);
 
   void handle(VpPushMessage p) {
     switch (p.type) {
       case VpPushType.message:
-        refreshMessages(ref);
+        ref.read(autoRefreshProvider).ask(const {
+          RefreshPart.messages,
+          RefreshPart.badges,
+        });
       case VpPushType.voicemail:
-        ref.invalidate(voicemailBoxesProvider);
-        ref.invalidate(voicemailMessagesProvider);
-        ref.invalidate(historyProvider);
-        ref.read(liveBadgesProvider.notifier).forget();
-        ref.invalidate(meProvider);
+        ref.read(autoRefreshProvider).ask(const {
+          RefreshPart.recents,
+          RefreshPart.badges,
+        });
       case VpPushType.signedOut:
         unawaited(ref.read(authProvider.notifier).onSignedOutPush());
       case VpPushType.config:
