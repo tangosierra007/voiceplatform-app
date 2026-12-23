@@ -844,6 +844,8 @@ class MockServer {
     _scriptTimer ??= Timer.periodic(presenceEvery, (_) {
       if (_streams.isEmpty) return;
       final step = presenceScript[_scriptStep++ % presenceScript.length];
+      // A status set in the app stands until the app clears it.
+      if (step['extension'] == '202' && _status != 'available') return;
       _setPresence(step['extension']!, step['presence']!);
     });
     try {

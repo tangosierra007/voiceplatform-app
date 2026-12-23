@@ -172,6 +172,8 @@ class _Keys extends FakeDeviceKeys {
 }
 
 void main() {
+  // The app looks at whether it is in front before it tries again.
+  TestWidgetsFlutterBinding.ensureInitialized();
   late DateTime now;
   late _Phone phone;
   late _Store store;

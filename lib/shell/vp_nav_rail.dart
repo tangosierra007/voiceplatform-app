@@ -223,12 +223,20 @@ class OwnStatus extends ConsumerWidget {
     final c = context.vp;
     final me = ref.watch(meProvider).value;
     final offline = ref.watch(offlineProvider);
+    final notConnected = ref.watch(notConnectedProvider);
     final status = ref.watch(myStatusProvider) ?? StatusStatus.available;
     final onCall = (ref.watch(activeCallsProvider).value ?? const []).any(
       (x) => x.state != CallState.incoming && x.state != CallState.ended,
     );
+    void change() {
+      if (notConnected) ref.read(registerNowProvider)();
+      showStatusSheet(context, ref, status);
+    }
+
     final (look, label) = offline
         ? (PresenceLook.away, 'Offline')
+        : notConnected
+        ? (PresenceLook.away, 'Not connected')
         : switch (status) {
             StatusStatus.dnd => (PresenceLook.dnd, 'Do not disturb'),
             StatusStatus.away => (PresenceLook.away, 'Away'),
@@ -246,10 +254,10 @@ class OwnStatus extends ConsumerWidget {
       container: true,
       button: !offline,
       label: offline ? 'Your status: $label' : 'Your status: $label. Change',
-      onTap: offline ? null : () => showStatusSheet(context, ref, status),
+      onTap: offline ? null : change,
       excludeSemantics: true,
       child: InkResponse(
-        onTap: offline ? null : () => showStatusSheet(context, ref, status),
+        onTap: offline ? null : change,
         radius: 28,
         child: SizedBox(
           width: 48,

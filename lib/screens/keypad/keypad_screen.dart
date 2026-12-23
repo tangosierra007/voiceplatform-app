@@ -132,6 +132,8 @@ class _KeypadPane extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.vp;
     final offline = ref.watch(offlineProvider);
+    // Watched offline too, so that it has heard every event.
+    final notConnected = ref.watch(notConnectedProvider);
     final number = ref.watch(dialledProvider);
     final picked = ref.watch(pickedMatchProvider);
     final matchLine =
@@ -220,14 +222,20 @@ class _KeypadPane extends ConsumerWidget {
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                _StatusChip(offline: offline),
+                                _StatusChip(
+                                  offline: offline,
+                                  notConnected: notConnected,
+                                ),
                                 CallerIdChip(dim: offline, alignEnd: false),
                               ],
                             )
                           else
                             Row(
                               children: [
-                                _StatusChip(offline: offline),
+                                _StatusChip(
+                                  offline: offline,
+                                  notConnected: notConnected,
+                                ),
                                 const SizedBox(width: 8),
                                 Expanded(child: CallerIdChip(dim: offline)),
                               ],
@@ -432,7 +440,7 @@ class _ShortKeypad extends ConsumerWidget {
                     child: _BackToCallChip(call: call),
                   )
                 else if (offline)
-                  const _StatusChip(offline: true),
+                  const _StatusChip(offline: true, notConnected: false),
                 const SizedBox(width: 8),
                 Expanded(
                   child: FittedBox(
@@ -1057,8 +1065,11 @@ class _Chip extends StatelessWidget {
 }
 
 class _StatusChip extends ConsumerWidget {
-  const _StatusChip({required this.offline});
+  const _StatusChip({required this.offline, required this.notConnected});
   final bool offline;
+
+  /// Not registered. The status itself can still be read and changed.
+  final bool notConnected;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1072,32 +1083,26 @@ class _StatusChip extends ConsumerWidget {
         border: Colors.transparent,
       );
     }
-    // The edge refused the SIP credentials (task 3445). The other ways of
-    // not being registered still show the status (FU464).
-    if (ref.watch(registrationRefusedProvider)) {
-      return _Chip(
-        label: 'Not connected',
-        dot: c.statusBad,
-        background: c.surfaceRaised,
-        foreground: c.textMuted,
-        border: Colors.transparent,
-        semantics: 'Status: Not connected. Try again',
-        onTap: () {
-          if (ref.read(registrationRetriesProvider).request()) return;
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(
-              content: Text('Still not connected. Try again in a few minutes.'),
-            ),
-          );
-        },
-      );
-    }
     final s = ref.watch(myStatusProvider) ?? StatusStatus.available;
     final (label, bg, fg) = switch (s) {
       StatusStatus.dnd => ('Do not disturb', c.danger100, c.statusBad),
       StatusStatus.away => ('Away', c.surfaceRaised, c.textMuted),
       _ => ('Available', c.success100, c.statusOk),
     };
+    if (notConnected) {
+      return _Chip(
+        label: 'Not connected',
+        dot: c.borderStrong,
+        background: c.surfaceRaised,
+        foreground: c.textMuted,
+        border: Colors.transparent,
+        semantics: 'Not connected. Status: $label',
+        onTap: () {
+          ref.read(registerNowProvider)();
+          showStatusSheet(context, ref, s);
+        },
+      );
+    }
     return _Chip(
       label: label,
       dot: fg,

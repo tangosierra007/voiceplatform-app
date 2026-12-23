@@ -9,12 +9,8 @@ part of 'colleagues.dart';
 Colleagues _$ColleaguesFromJson(Map<String, dynamic> json) => Colleagues(
   total: (json['total'] as num).toInt(),
   freeNow: (json['freeNow'] as num).toInt(),
-  items: (json['items'] as List<dynamic>)
-      .map((e) => Colleague.fromJson(e as Map<String, dynamic>))
-      .toList(),
-  desks: (json['desks'] as List<dynamic>?)
-      ?.map((e) => Desk.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  items: readEach(json['items'] as List<dynamic>, Colleague.fromJson),
+  desks: readEachIfSent(json['desks'] as List<dynamic>?, Desk.fromJson),
   desksFree: (json['desksFree'] as num?)?.toInt(),
 );
 
