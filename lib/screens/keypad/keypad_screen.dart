@@ -167,8 +167,12 @@ class _KeypadPane extends ConsumerWidget {
           inCall: current != null,
         );
         if (box.maxHeight < shortBelow) {
+          final strip =
+              current != null &&
+              _ShortKeypad.needsStrip(context, box.maxWidth - 2 * side);
           final short = _ShortKeypad(
             side: side,
+            strip: strip,
             note: note,
             offline: offline,
             number: number,
@@ -179,7 +183,11 @@ class _KeypadPane extends ConsumerWidget {
           );
           // Under four rows of 48 px keys it scrolls, rather than push the
           // bottom row, Call with it, off the window.
-          final least = _ShortKeypad.least(context, note: note && !offline);
+          final least = _ShortKeypad.least(
+            context,
+            note: note && !offline,
+            strip: strip,
+          );
           return box.maxHeight >= least
               ? short
               : SingleChildScrollView(
@@ -349,6 +357,7 @@ class _DeleteKey extends ConsumerWidget {
 class _ShortKeypad extends ConsumerWidget {
   const _ShortKeypad({
     required this.side,
+    required this.strip,
     required this.note,
     required this.offline,
     required this.number,
@@ -359,6 +368,9 @@ class _ShortKeypad extends ConsumerWidget {
   });
 
   final double side;
+
+  /// Back to call as a strip over the row, not a chip in it ([needsStrip]).
+  final bool strip;
   final bool note;
   final bool offline;
   final String number;
@@ -370,19 +382,42 @@ class _ShortKeypad extends ConsumerWidget {
   /// The gaps between keys, down and across.
   static const _gap = 8.0;
 
-  /// The control row and four rows of 48 px keys, with the note's two lines.
-  static double least(BuildContext context, {required bool note}) {
+  /// True where a chip would cut off its own words (large text), or leave the
+  /// number under half its 36 px: Delete, More and the gaps take 108 of [row],
+  /// and "0491 570 737" is 224 wide.
+  static bool needsStrip(BuildContext context, double row) {
+    final chip = 26 + 76 * MediaQuery.textScalerOf(context).scale(13) / 13;
+    return _Chip.largeText(context) || row - 108 - chip < 224 / 2;
+  }
+
+  static double _stripHeight(BuildContext context) =>
+      math.max(48, 20 + MediaQuery.textScalerOf(context).scale(24));
+
+  /// The control row and four rows of 48 px keys, with the note's two lines
+  /// and the strip.
+  static double least(
+    BuildContext context, {
+    required bool note,
+    required bool strip,
+  }) {
     final line = MediaQuery.textScalerOf(context)
         .clamp(maxScaleFactor: 1.5)
         .scale(12);
-    return 4 + 48 + 8 + 4 * 48 + 3 * _gap + 8 + (note ? 6 + 2 * line * 1.4 : 0);
+    return 4 +
+        48 +
+        8 +
+        4 * 48 +
+        3 * _gap +
+        8 +
+        (note ? 6 + 2 * line * 1.4 : 0) +
+        (strip ? _stripHeight(context) : 0);
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.vp;
     final call = current;
-    return Padding(
+    final page = Padding(
       padding: EdgeInsets.fromLTRB(side, 4, side, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -391,7 +426,7 @@ class _ShortKeypad extends ConsumerWidget {
             height: 48,
             child: Row(
               children: [
-                if (call != null)
+                if (call != null && !strip)
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 140),
                     child: _BackToCallChip(call: call),
@@ -515,6 +550,17 @@ class _ShortKeypad extends ConsumerWidget {
           ],
         ],
       ),
+    );
+    if (call == null || !strip) return page;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: _stripHeight(context),
+          child: _BackToCall(call: call),
+        ),
+        Expanded(child: page),
+      ],
     );
   }
 }

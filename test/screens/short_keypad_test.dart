@@ -11,7 +11,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/emergency/emergency.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
+import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/net/api.dart';
+import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/keypad/keypad_screen.dart';
 import 'package:voiceplatform_app/shell/layout.dart';
 import 'package:voiceplatform_app/theme/theme_preference.dart';
@@ -474,6 +476,76 @@ void main() {
         await tester.pump();
         expect(call.hitTestable(), findsOneWidget);
         semantics.dispose();
+      });
+    }
+  }
+
+  // Dialling with a call up: the way back in words, and a number to read.
+  for (final (size, bottom) in const [
+    (Size(320, 568), 24.0),
+    (Size(360, 640), 48.0),
+    (Size(412, 457), 24.0),
+    (Size(360, 320), 24.0),
+    (Size(640, 360), 24.0),
+    (Size(797, 443), 24.0),
+  ]) {
+    for (final text in [1.0, 1.3, 2.0]) {
+      testWidgets('${size.width.toInt()} x ${size.height.toInt()} at '
+          '${(text * 100).round()} %, in a call: Back to call whole, the '
+          'number at least 18 px', (tester) async {
+        final pad = FakeViewPadding(top: 24, bottom: bottom);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = size
+          ..padding = pad
+          ..viewPadding = pad;
+        tester.platformDispatcher.textScaleFactorTestValue = text;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        addTearDown(tester.view.reset);
+        final semantics = tester.ensureSemantics();
+        final e = await _app(tester);
+        await tester.runAsync(
+          () async => e.simulateIncoming(remoteNumber: '+61355501999'),
+        );
+        await _settle(tester);
+        await tester.tap(find.bySemanticsLabel('Answer'));
+        await _settle(tester);
+        final c = ProviderScope.containerOf(
+          tester.element(find.byType(Navigator).first),
+        );
+        c.read(routerProvider).go('${Routes.keypad}?add=1');
+        await _settle(tester);
+        c.read(dialledProvider.notifier).set('0491570737');
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+
+        // In view as it opens, 48 px to touch, and its words not cut.
+        final back = find.bySemanticsLabel(RegExp('Back to the call'));
+        expect(back.hitTestable(), findsOneWidget);
+        final box = tester.getRect(back);
+        expect(box.height, greaterThanOrEqualTo(48));
+        final words = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text('Back to call'),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(words.didExceedMaxLines, isFalse);
+        expect(words.size.height, words.getMaxIntrinsicHeight(1e5));
+        final at = tester.getRect(find.text('Back to call'));
+        expect(at.top, greaterThanOrEqualTo(box.top));
+        expect(at.bottom, lessThanOrEqualTo(box.bottom));
+
+        final number = find.text('0491 570 737');
+        final shrunk =
+            tester.getRect(number).height / tester.getSize(number).height;
+        expect(36 * text * shrunk, greaterThanOrEqualTo(18));
+
+        await tester.tap(back);
+        await _settle(tester);
+        expect(find.byType(InCallScreen), findsOneWidget);
+        semantics.dispose();
+        await _end(tester, e);
       });
     }
   }
