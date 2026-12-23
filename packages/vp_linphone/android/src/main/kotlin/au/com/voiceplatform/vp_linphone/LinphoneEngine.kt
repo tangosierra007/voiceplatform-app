@@ -531,6 +531,7 @@ object LinphoneEngine {
      *    is answered with the new password, and only for this account.
      * 2. The params the API can change on the same identity: expiry and push.
      * 3. One refresh: a REGISTER with the same Contact replaces the binding.
+     * It starts by releasing [RegisterHold], as new credentials always do.
      */
     private fun updateAccountInPlace(
         c: Core,
@@ -543,6 +544,10 @@ object LinphoneEngine {
         pushPrid: String?,
         pushParam: String?,
     ) {
+        // New credentials: a hold on the old password's refusal (#112's
+        // RegisterHold) no longer applies. A replaced account is released
+        // when it is dropped; this path keeps the account (3481).
+        hold.onNewAccount()
         // The old password stays scrubbed too, until the account is dropped.
         scrubber.addSecret(password)
         scrubber.addSecret(pushPrid)
