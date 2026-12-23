@@ -100,4 +100,3 @@ dependencies {
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.work:work-testing:2.12.0")
 }
-// TEMP (task 3574): a comment only, to show the Robolectric cache key follows this file; the next commit reverts it.
