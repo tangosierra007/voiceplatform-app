@@ -37,3 +37,24 @@ For TJ and mobile-lead together. Internal testing only; nothing else in Play Con
      - With Material You themed icons on (Android 13+), the icon follows the wallpaper colours.
      - The status bar shows the white mark for the "ready" and in-call notifications and for an incoming call.
      - The internal testing listing shows the 512 icon.
+
+## Rollback notes
+
+Play only takes a higher versionCode, and ours is the run number of `android.yml`. So a rollback is the older version's code built again under a new run number. Android installs it as an update and keeps the app's data. Nobody is asked to sign in again unless a note below says so.
+
+### 1.0.10 to 1.0.9: open the app once
+
+1.0.10 keeps the SIP account on the phone in a newer format: a `v2` record in `CredentialStore.kt`, which adds the time the password was issued. 1.0.9 reads only `v1` records, so it treats the 1.0.10 record as unreadable. Nothing crashes: the read just comes back empty. The session itself (`SecureSessionStore`) is untouched, with the same keys and the same `flutter_secure_storage` in both versions.
+
+**What the user sees**
+
+- They stay signed in. Opening the app shows their phone as before, with no sign-in screen.
+- Until they open the app once after the update, calls may not ring the phone. A push for an incoming call finds no SIP account it can read, so the phone can't register to take the call. The background re-register after the update fails the same way and stops after a few tries.
+- Once they open the app, it gets a new SIP password, registers, and keeps the account in the 1.0.9 format. From then on calls ring as before, with the app closed too.
+
+**What support tells them**
+
+- "Please open the VoicePlatform app once. You don't need to sign in again. When the Ready for calls notification shows, you can close the app, and calls will ring as before."
+- Calls that came in before they opened the app didn't ring. Ask them to check Recents and voicemail.
+- Don't suggest uninstalling and reinstalling. That wipes the app's data, so they would have to sign in again and allow the app's permissions again.
+- Going forward again later (1.0.9 to 1.0.10) needs nothing from the user. 1.0.10 reads a `v1` record, treats it as too old, and asks for a new password by itself.
