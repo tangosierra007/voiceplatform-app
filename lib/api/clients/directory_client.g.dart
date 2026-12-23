@@ -66,9 +66,7 @@ class _DirectoryClient implements DirectoryClient {
     final _result = await _dio.fetch<List<dynamic>>(_options);
     late List<Team> _value;
     try {
-      _value = _result.data!
-          .map((dynamic i) => Team.fromJson(i as Map<String, dynamic>))
-          .toList();
+      _value = readEach(_result.data!, Team.fromJson);
     } on Object catch (e, s) {
       errorLogger?.logError(e, s, _options, response: _result);
       rethrow;
@@ -96,9 +94,7 @@ class _DirectoryClient implements DirectoryClient {
     final _result = await _dio.fetch<List<dynamic>>(_options);
     late List<SharedContact> _value;
     try {
-      _value = _result.data!
-          .map((dynamic i) => SharedContact.fromJson(i as Map<String, dynamic>))
-          .toList();
+      _value = readEach(_result.data!, SharedContact.fromJson);
     } on Object catch (e, s) {
       errorLogger?.logError(e, s, _options, response: _result);
       rethrow;
@@ -156,9 +152,7 @@ class _DirectoryClient implements DirectoryClient {
     final _result = await _dio.fetch<List<dynamic>>(_options);
     late List<PresenceEntry> _value;
     try {
-      _value = _result.data!
-          .map((dynamic i) => PresenceEntry.fromJson(i as Map<String, dynamic>))
-          .toList();
+      _value = readEach(_result.data!, PresenceEntry.fromJson);
     } on Object catch (e, s) {
       errorLogger?.logError(e, s, _options, response: _result);
       rethrow;

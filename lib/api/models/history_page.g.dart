@@ -7,9 +7,7 @@ part of 'history_page.dart';
 // **************************************************************************
 
 HistoryPage _$HistoryPageFromJson(Map<String, dynamic> json) => HistoryPage(
-  items: (json['items'] as List<dynamic>)
-      .map((e) => HistoryEntry.fromJson(e as Map<String, dynamic>))
-      .toList(),
+  items: readEach(json['items'] as List<dynamic>, HistoryEntry.fromJson),
   counts: Counts.fromJson(json['counts'] as Map<String, dynamic>),
   nextBefore: json['nextBefore'] as String?,
 );

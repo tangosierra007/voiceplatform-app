@@ -16,6 +16,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import 'call_widgets.dart';
+import 'in_call_screen.dart' show holdRefused, resumeRefused, transferRefused;
 
 /// AppTransfer: the caller waits on hold; pick a colleague (team and live
 /// presence), then "Talk to `<name>` first" (attended) or "Send now" (blind).
@@ -45,7 +46,12 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
     // The caller waits on hold while you choose, as the artboard shows.
     final c = _call();
     if (c?.state == CallState.connected) {
-      ref.read(callEngineProvider).hold(widget.callId);
+      ref
+          .read(callNoticeProvider.notifier)
+          .guard(
+            () => ref.read(callEngineProvider).hold(widget.callId),
+            holdRefused,
+          );
     }
     // Presence polling (the stream's fallback) runs while Transfer is open.
     _live.presenceVisible = true;
@@ -67,7 +73,13 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   Future<void> _cancel() async {
     final c = _call();
     if (c?.state == CallState.heldByMe) {
-      await ref.read(callEngineProvider).resume(widget.callId);
+      // Refused: back to the call all the same, where Hold can be tried.
+      await ref
+          .read(callNoticeProvider.notifier)
+          .guard(
+            () => ref.read(callEngineProvider).resume(widget.callId),
+            resumeRefused,
+          );
     }
     if (mounted) context.pop();
   }
@@ -87,13 +99,8 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
       if (mounted) await showEmergencySheet(context, target);
     } on CallEngineError {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text(
-              "The transfer didn't go through. The caller is still on hold.",
-            ),
-          ),
-        );
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text(transferRefused)));
       }
     }
   }

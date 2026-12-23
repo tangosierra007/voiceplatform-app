@@ -8,6 +8,7 @@ import 'diagnostics/refusal_diagnostic.dart';
 import 'engine/engine_provider.dart';
 import 'engine/full_screen_access.dart';
 import 'engine/push_handler.dart';
+import 'features/auto_refresh.dart';
 import 'nav/call_flow.dart';
 import 'nav/routes.dart';
 import 'net/live_events.dart';
@@ -38,6 +39,8 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
     // Licence refusal diagnostics 7 days old go, on start and each wake
     // (Q364-1).
     ref.watch(refusalDiagnosticPurgeProvider);
+    // Recents, voicemail and Messages follow calls, wakes and badge events.
+    ref.watch(autoRefreshProvider);
     // Data pushes: a text, a voicemail, signed out, new config.
     ref.watch(pushHandlerProvider);
     // Kept listening across call screens, so a call that rang while

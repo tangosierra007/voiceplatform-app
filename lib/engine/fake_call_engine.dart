@@ -462,6 +462,10 @@ class FakeCallEngine implements CallEngine {
     );
   }
 
+  /// The platform refuses the account after it had registered.
+  void simulateRefused(RegistrationFailure failure) =>
+      _setReg(RegistrationEvent(RegistrationState.failed, failure: failure));
+
   /// Bluetooth or a wired headset came or went.
   void simulateAudioDevices(Set<AudioRoute> available, {AudioRoute? route}) {
     final next =

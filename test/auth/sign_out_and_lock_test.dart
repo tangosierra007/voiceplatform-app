@@ -46,6 +46,17 @@ class _Store extends MemorySessionStore {
   Future<void> clear() => onClear?.call() ?? super.clear();
 }
 
+class _CountsResumes extends FakeCallEngine {
+  _CountsResumes() : super(outgoing: OutgoingScript.manual);
+  int resumes = 0;
+
+  @override
+  Future<void> resume(String callId) {
+    resumes++;
+    return super.resume(callId);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -146,7 +157,7 @@ void main() {
       /// Locked, a call answered, and Transfer tapped.
       Future<void> onTransfer(WidgetTester tester, {bool pass = true}) async {
         usePhone(tester);
-        e = FakeCallEngine(outgoing: OutgoingScript.manual);
+        e = _CountsResumes();
         await tester.pumpWidget(
           await appUnderTest(
             engine: e,
@@ -182,6 +193,27 @@ void main() {
         expect(find.byType(TransferScreen), findsNothing);
         expect(find.text('Unlock'), findsNothing);
         expect(e.activeCalls.single.id, id);
+        expect(e.activeCalls.single.state, CallState.connected);
+        // Once: a second one is refused, and the call screen would say so.
+        expect((e as _CountsResumes).resumes, 1);
+        e.remoteHangup(id);
+        await frames(tester);
+      });
+
+      testWidgets('with a sheet open over it: the caller comes off hold too', (
+        tester,
+      ) async {
+        await onTransfer(tester);
+        unawaited(
+          showModalBottomSheet<void>(
+            context: tester.element(find.byType(TransferScreen)),
+            builder: (_) => const Text('A sheet'),
+          ),
+        );
+        await frames(tester);
+        await tester.tap(find.text('Back to call').hitTestable());
+        await frames(tester);
+        expect(find.byType(InCallScreen).hitTestable(), findsOneWidget);
         expect(e.activeCalls.single.state, CallState.connected);
         e.remoteHangup(id);
         await frames(tester);
