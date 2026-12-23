@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../auth/auth.dart';
 import 'api.dart';
 import 'events.dart';
+import 'read_each.dart';
 
 /// One poll of `GET /presence`: the entries, or null when unchanged (304).
 typedef PresencePoll = ({List<Map<String, Object?>>? items, String? etag});
@@ -214,9 +215,11 @@ Future<PresencePoll> pollPresence(Dio dio, String? etag) async {
   final tag = res.headers.value('etag');
   if (res.statusCode == 304) return (items: null, etag: tag ?? etag);
   return (
-    items: [
-      for (final i in res.data ?? const []) (i! as Map).cast<String, Object?>(),
-    ],
+    // Tried here, so that one that can't be read is left out here.
+    items: readEach(res.data ?? const [], (i) {
+      PresenceEntry.fromJson(i);
+      return i;
+    }),
     etag: tag,
   );
 }

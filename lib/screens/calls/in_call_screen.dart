@@ -22,8 +22,15 @@ import 'call_widgets.dart';
 /// waveform; Mute, Keypad (DTMF), Speaker (or the route sheet), Hold,
 /// Transfer, Add call (Merge with two calls); red hang up. Ink in both themes.
 class InCallScreen extends ConsumerStatefulWidget {
-  const InCallScreen({super.key, required this.callId});
+  const InCallScreen({
+    super.key,
+    required this.callId,
+    this.afterAnother = false,
+  });
   final String callId;
+
+  /// It takes the place of a call that has just ended ([CallTapGuard]).
+  final bool afterAnother;
 
   @override
   ConsumerState<InCallScreen> createState() => _InCallScreenState();
@@ -59,16 +66,20 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     // must (the keypad open on a small phone, large text).
     final column = CallBody(
       padding: const EdgeInsets.fromLTRB(28, 24, 28, 26),
-      pinned: CallControl(
-        label: '',
-        semanticLabel: 'Hang up',
-        icon: VpIcon.phone,
-        rotate: true,
-        size: 78,
-        iconSize: 30,
-        background: VpCallColours.hangUp,
-        iconColour: VpCallColours.onControl,
-        onPressed: () => _engine.hangup(call.id),
+      pinned: CallTapGuard(
+        key: ValueKey(call.id),
+        waits: widget.afterAnother,
+        child: CallControl(
+          label: '',
+          semanticLabel: 'Hang up',
+          icon: VpIcon.phone,
+          rotate: true,
+          size: 78,
+          iconSize: 30,
+          background: VpCallColours.hangUp,
+          iconColour: VpCallColours.onControl,
+          onPressed: () => _engine.hangup(call.id),
+        ),
       ),
       content: Column(
         children: [
@@ -160,7 +171,15 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
               isConsult: isConsult,
               onKeypad: connected ? () => setState(() => _keypad = true) : null,
               onCompleteTransfer: isConsult
-                  ? () => _engine.transferAttended(transfer.$1, transfer.$2)
+                  ? () => ref
+                        .read(callNoticeProvider.notifier)
+                        .guard(
+                          () => _engine.transferAttended(
+                            transfer.$1,
+                            transfer.$2,
+                          ),
+                          transferRefused,
+                        )
                   : null,
             ),
         ],
@@ -277,6 +296,7 @@ class _Controls extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final engine = ref.read(callEngineProvider);
+    final notice = ref.read(callNoticeProvider.notifier);
     final connected = call.state == CallState.connected;
     final held = call.state == CallState.heldByMe;
     final route = audio?.route ?? AudioRoute.earpiece;
@@ -294,7 +314,12 @@ class _Controls extends ConsumerWidget {
         icon: VpIcon.micOff,
         on: call.muted,
         onPressed: connected || held
-            ? () => engine.setMuted(!call.muted)
+            ? () => notice.guard(
+                () => engine.setMuted(!call.muted),
+                call.muted
+                    ? "Couldn't unmute. They may not hear you."
+                    : "Couldn't mute. They may still hear you.",
+              )
             : null,
       ),
       CallControl(label: 'Keypad', icon: VpIcon.keypad, onPressed: onKeypad),
@@ -306,8 +331,11 @@ class _Controls extends ConsumerWidget {
             ? 'Speaker'
             : 'Audio: ${audioRouteName(route)}',
         onPressed: () => simpleRoutes
-            ? engine.setAudioRoute(
-                speakerOn ? AudioRoute.earpiece : AudioRoute.speaker,
+            ? notice.guard(
+                () => engine.setAudioRoute(
+                  speakerOn ? AudioRoute.earpiece : AudioRoute.speaker,
+                ),
+                _routeRefused,
               )
             : showAudioRouteSheet(context, ref, routes, route),
       ),
@@ -316,9 +344,9 @@ class _Controls extends ConsumerWidget {
         icon: VpIcon.hold,
         on: held,
         onPressed: connected
-            ? () => engine.hold(call.id)
+            ? () => notice.guard(() => engine.hold(call.id), holdRefused)
             : held
-            ? () => engine.resume(call.id)
+            ? () => notice.guard(() => engine.resume(call.id), resumeRefused)
             : null,
       ),
       if (isConsult)
@@ -340,7 +368,10 @@ class _Controls extends ConsumerWidget {
           label: 'Merge',
           icon: VpIcon.plus,
           onPressed: connected
-              ? () => engine.merge(others.first.id, call.id)
+              ? () => notice.guard(
+                  () => engine.merge(others.first.id, call.id),
+                  mergeRefused,
+                )
               : null,
         )
       else
@@ -355,6 +386,15 @@ class _Controls extends ConsumerWidget {
     return CallGrid(rowGap: 22, children: controls);
   }
 }
+
+/// What [CallNotice] says when hold, resume, a merge, a transfer or a new route
+/// is refused.
+const holdRefused = "Couldn't put the call on hold.";
+const resumeRefused = "Couldn't take the call off hold.";
+const mergeRefused = "Couldn't merge the calls. Try again.";
+const transferRefused =
+    "The transfer didn't go through. The caller is still on hold.";
+const _routeRefused = "Couldn't change where the call plays.";
 
 /// Where the call plays, in words.
 String audioRouteName(AudioRoute r) => switch (r) {
@@ -385,7 +425,12 @@ Future<void> showAudioRouteSheet(
               trailing: r == current ? const Icon(Icons.check) : null,
               selected: r == current,
               onTap: () {
-                ref.read(callEngineProvider).setAudioRoute(r);
+                ref
+                    .read(callNoticeProvider.notifier)
+                    .guard(
+                      () => ref.read(callEngineProvider).setAudioRoute(r),
+                      _routeRefused,
+                    );
                 Navigator.of(context).pop();
               },
             ),
@@ -455,13 +500,15 @@ class _HeldBar extends ConsumerWidget {
 
   Future<void> _swap(BuildContext context, WidgetRef ref) async {
     final engine = ref.read(callEngineProvider);
-    for (final c in engine.activeCalls) {
-      if (c.id != call.id && c.state == CallState.connected) {
-        await engine.hold(c.id);
+    final swapped = await ref.read(callNoticeProvider.notifier).guard(() async {
+      for (final c in engine.activeCalls) {
+        if (c.id != call.id && c.state == CallState.connected) {
+          await engine.hold(c.id);
+        }
       }
-    }
-    if (call.state == CallState.heldByMe) await engine.resume(call.id);
-    if (context.mounted) context.go(Routes.inCall(call.id));
+      if (call.state == CallState.heldByMe) await engine.resume(call.id);
+    }, "Couldn't swap calls. Try again.");
+    if (swapped && context.mounted) context.go(Routes.inCall(call.id));
   }
 }
 
