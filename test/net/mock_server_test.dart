@@ -21,19 +21,18 @@ void main() {
   late Dio dio;
   String? token = 'mock-access-token';
 
-  setUpAll(() async {
-    // flutter_test stubs HttpClient for widget tests; this test talks to a real
-    // local socket.
-    HttpOverrides.global = null;
+  // flutter_test stubs HttpClient for widget tests; this test talks to a real
+  // local socket.
+  setUpAll(() => HttpOverrides.global = null);
+
+  // A server for each test. It remembers what it was asked to change and how far
+  // its presence script is, so on a shared one the order of the tests matters.
+  setUp(() async {
     server = await MockServer.start(
       port: 0,
       presenceEvery: const Duration(milliseconds: 100),
     );
-  });
-
-  tearDownAll(() => server.close());
-
-  setUp(() {
+    addTearDown(server.close);
     token = 'mock-access-token';
     dio = buildDio(
       ApiConfig(
