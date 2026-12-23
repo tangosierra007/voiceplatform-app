@@ -16,7 +16,7 @@ class VpPageTitle extends StatelessWidget {
       Expanded(
         child: Semantics(
           header: true,
-          child: Text(text, style: vpTitle(context)),
+          child: VpWordSafeText(text, style: vpTitle(context)),
         ),
       ),
       ?trailing,
@@ -122,6 +122,8 @@ class _SegButton extends StatelessWidget {
                 child: Text(
                   text,
                   maxLines: 1,
+                  // For a label narrower than the 48 px pill (All).
+                  textAlign: TextAlign.center,
                   style: VpType.body.copyWith(
                     fontSize: 13,
                     height: 1.2,

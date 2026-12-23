@@ -212,6 +212,8 @@ class _GreetingRow extends ConsumerWidget {
     if (!context.mounted) return;
     final saved = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       isDismissible: false,
       enableDrag: false,
       backgroundColor: context.vp.surface,
@@ -352,7 +354,7 @@ class _RecordGreetingSheetState extends ConsumerState<RecordGreetingSheet> {
         : _clock.elapsed;
     final recording = _step == _Step.recording;
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
