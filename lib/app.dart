@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +12,7 @@ import 'engine/engine_provider.dart';
 import 'engine/full_screen_access.dart';
 import 'engine/push_handler.dart';
 import 'features/auto_refresh.dart';
+import 'features/recents/greetings.dart';
 import 'nav/call_flow.dart';
 import 'nav/routes.dart';
 import 'net/live_events.dart';
@@ -30,6 +33,8 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
     super.initState();
     // Minimum and recommended versions (APP7); quiet when offline.
     ref.read(appConfigProvider.notifier).check();
+    // A greeting recording the app was killed during.
+    unawaited(ref.read(greetingLeftoversProvider)());
   }
 
   @override

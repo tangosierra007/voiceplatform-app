@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_zxing/flutter_zxing.dart';
@@ -5,7 +7,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../auth/auth.dart';
 import '../../auth/links.dart';
+import '../../calls/call_actions.dart' show micPermissionProvider;
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_controls.dart';
 
 /// "Scan the QR code instead": the camera is asked for when this opens (on
 /// the tap), never earlier. Reads `vpapp://signin/<token>` from the end user
@@ -20,6 +24,42 @@ class QrScreen extends ConsumerStatefulWidget {
 class _QrScreenState extends ConsumerState<QrScreen> {
   bool _busy = false;
   String? _message;
+
+  /// The camera was refused, or didn't start.
+  bool _noCamera = false;
+
+  static const _cameraOff =
+      "The camera isn't available. If you turned it off for VoicePlatform, turn "
+      'it on in Settings, or go back and sign in with your email.';
+
+  /// Open Settings was tapped. Back from there the camera is tried again: the
+  /// scanner doesn't, when it never started. Not after any other return, as
+  /// Android's own question about the camera is one.
+  bool _inSettings = false;
+  int _camera = 0;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (!_inSettings) return;
+        _inSettings = false;
+        if (_noCamera) setState(() => _camera++);
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  void _onCamera(Exception? error) {
+    if (mounted) setState(() => _noCamera = error != null);
+  }
 
   Future<void> _onScan(Code code) async {
     if (_busy) return;
@@ -43,6 +83,7 @@ class _QrScreenState extends ConsumerState<QrScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final inset = MediaQuery.viewPaddingOf(context);
     return Theme(
       data: AppTheme.callScreen(),
       child: Scaffold(
@@ -56,7 +97,9 @@ class _QrScreenState extends ConsumerState<QrScreen> {
         body: Stack(
           children: [
             ReaderWidget(
+              key: ValueKey(_camera),
               onScan: _onScan,
+              onControllerCreated: (_, error) => _onCamera(error),
               codeFormat: Format.qrCode,
               showGallery: false,
               showToggleCamera: false,
@@ -72,9 +115,11 @@ class _QrScreenState extends ConsumerState<QrScreen> {
               ),
             ),
             Positioned(
-              left: 16,
-              right: 16,
-              bottom: 32,
+              // Open Settings is in here: clear of the home indicator and of a
+              // folding iPhone's camera at the side.
+              left: 16 + inset.left,
+              right: 16 + inset.right,
+              bottom: math.max(32, inset.bottom + 8),
               child: Semantics(
                 liveRegion: true,
                 child: Container(
@@ -83,9 +128,31 @@ class _QrScreenState extends ConsumerState<QrScreen> {
                     color: VpPalette.ink900.withValues(alpha: 0.85),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Text(
-                    _busy ? 'Signing in' : _message ?? 'In the portal, open "Sign in the VoicePlatform app" and point the camera at the code.',
-                    style: VpType.body.copyWith(color: VpPalette.grey100),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _busy
+                            ? 'Signing in'
+                            : _noCamera
+                            ? _cameraOff
+                            : _message ??
+                                  'In the portal, open "Sign in the VoicePlatform app" and point the camera at the code.',
+                        style: VpType.body.copyWith(color: VpPalette.grey100),
+                      ),
+                      if (_noCamera) ...[
+                        const SizedBox(height: 10),
+                        VpButton(
+                          label: 'Open Settings',
+                          kind: VpButtonKind.outline,
+                          onPressed: () {
+                            _inSettings = true;
+                            ref.read(micPermissionProvider).openSettings();
+                          },
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),

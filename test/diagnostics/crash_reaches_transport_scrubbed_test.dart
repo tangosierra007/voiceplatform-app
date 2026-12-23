@@ -30,6 +30,31 @@ String withoutRandomValues(String wire) => wire
     .replaceAll(RegExp(r'"[0-9a-f]{16,32}"'), '"id"')
     .replaceAll(RegExp(r'\d{4}-\d\d-\d\dT[\d:.]+Z?'), 'time');
 
+/// The images a stack trace needs, with their paths as each phone has them.
+class _Images implements EventProcessor {
+  _Images(this.container, this.imageId);
+  final String container;
+  final String imageId;
+
+  @override
+  SentryEvent apply(SentryEvent event, Hint hint) => event
+    ..debugMeta = DebugMeta(
+      images: [
+        DebugImage(
+          type: 'macho',
+          debugId: imageId,
+          codeFile:
+              '/private/var/containers/Bundle/Application/$container/Runner.app/Frameworks/App.framework/App',
+        ),
+        DebugImage(
+          type: 'elf',
+          debugId: imageId,
+          codeFile: '/data/app/~~AbCdEfGh==/au.com.voiceplatform.app-IjKlMnOp==/lib/arm64/libapp.so',
+        ),
+      ],
+    );
+}
+
 // APP9 and APP12, end to end: a crash carrying a fake password, token, code,
 // email, phone number and contact goes through the real SDK pipeline with the
 // app's settings, and what reaches the transport is scrubbed.
@@ -187,6 +212,82 @@ void main() {
       expect(withoutRandomValues(leak), leak);
     }
   });
+
+  // What sentry-cocoa 9.31.0 hands over with every report from an iPhone, as its
+  // source has it: SentryScopeContextEnricher, SentryExtraContextProvider,
+  // installationID (loadContexts in SentryFlutterPlugin.swift), and the images'
+  // paths. The device fields after them are Android's.
+  test(
+    'nothing that stands for one installation reaches the transport',
+    () async {
+      const hash = '0f1e2d3c4b5a69788796a5b4c3d2e1f001234567';
+      const installation = '6B29FC40-CA47-1067-B31D-00DD010662DA';
+      const container = '3F2504E0-4F89-11D3-9A0C-0305E82C3301';
+      const imageId = '550e8400-e29b-41d4-a716-446655440000';
+      await Sentry.configureScope((scope) async {
+        await scope.setUser(SentryUser(id: installation));
+        await scope.setContexts(
+          SentryApp.type,
+          SentryApp.fromJson({
+            'app_start_time': '2026-12-23T01:02:03Z',
+            'device_app_hash': hash,
+            'build_type': 'test',
+            'app_identifier': 'au.com.voiceplatform.app',
+            'app_version': '1.0.9',
+            'app_id': imageId,
+            'app_memory': 12345678,
+          }),
+        );
+        await scope.setContexts(
+          SentryDevice.type,
+          SentryDevice.fromJson({
+            'model': 'iPhone18,1',
+            'model_id': 'D93AP',
+            'arch': 'arm64',
+            'memory_size': 8000000000,
+            'id': installation,
+            'name': "Mia's iPhone",
+            'boot_time': '2026-12-20T11:12:13.000Z',
+            'storage_size': 255987654321,
+            'free_storage': 98765432109,
+          }),
+        );
+        scope.addEventProcessor(_Images(container, imageId));
+      });
+      await Sentry.captureException(
+        StateError('x'),
+        stackTrace: StackTrace.current,
+      );
+
+      final wire = recorder.sent.single;
+      for (final its in [
+        hash,
+        installation,
+        container,
+        '01:02:03',
+        '11:12:13',
+        '255987654321',
+        '98765432109',
+        'Mia',
+        'AbCdEfGh',
+        'IjKlMnOp',
+      ]) {
+        expect(wire, isNot(contains(its)), reason: its);
+      }
+      // What a fault is found with stays.
+      for (final kept in [
+        'iPhone18,1',
+        '8000000000',
+        '"build_type":"test"',
+        '1.0.9',
+        imageId,
+        'Runner.app/Frameworks/App.framework/App',
+        'lib/arm64/libapp.so',
+      ]) {
+        expect(wire, contains(kept), reason: kept);
+      }
+    },
+  );
 
   test('no PII defaults', () {
     final o = SentryFlutterOptions();
