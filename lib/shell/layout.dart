@@ -13,6 +13,11 @@ const double wideLayoutMinWidth = 600;
 bool isWideLayout(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= wideLayoutMinWidth;
 
+/// Under this shorter window side the app asks for portrait only; from it
+/// up the window turns freely (`orientation_lock.dart`): phones upright,
+/// folding phones unfolded and tablets free (TJ, 23 Dec 2026, 1.0.10).
+const double portraitLockBelow = wideLayoutMinWidth;
+
 /// The navigation rail's width (Fold artboards, `nav.frail`).
 const double railWidth = 80;
 
