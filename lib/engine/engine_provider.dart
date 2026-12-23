@@ -7,12 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vp_linphone/vp_linphone.dart';
 
 import '../auth/auth.dart';
+import '../auth/version.dart';
 import '../calls/call_actions.dart';
 import '../net/api.dart';
 import '../theme/theme_preference.dart';
 import 'fake_call_engine.dart';
 import 'full_screen_access.dart';
 import 'kept_account.dart';
+import 'sign_out_order.dart';
 
 /// Which CallEngine the build uses: `--dart-define=VP_ENGINE=linphone|fake`.
 /// Debug builds default to the fake (screens without SIP); release and
@@ -131,7 +133,8 @@ final registrationRetriesProvider = Provider<RegistrationRetries>((ref) {
 /// the kept one is refused (401 or 403), or it is 7 days old
 /// ([keptAccountMaxAge]). Fresh credentials go straight into `register()`;
 /// the password is never read back into Dart or logged (APP4). Sign-out
-/// wipes the kept account before it returns (`localDataWipersProvider`);
+/// wipes the kept account before it returns, with the session itself
+/// (`AuthController`), and a new sign-in never registers with one from before;
 /// a removed device's password is refused by the edge at once, and the POST
 /// that follows answers `device_revoked`.
 ///
@@ -194,6 +197,13 @@ final engineSessionProvider = Provider<void>((ref) {
   /// The kept account was refused: skip it until a POST has gone through.
   var forceFresh = false;
 
+  /// The sign-in the kept account belongs to ([SignInCount]): at a start, the
+  /// stored session's. After a new sign-in there is none until a POST has gone
+  /// through, so an account that wouldn't be wiped never registers the last
+  /// person's extension.
+  var keptFor = 0;
+  int signIn() => ref.read(signInCountProvider).value;
+
   /// A refusal no run has acted on yet (cleared when a run reaches the POST).
   var refusalPending = false;
 
@@ -207,6 +217,7 @@ final engineSessionProvider = Provider<void>((ref) {
   /// session waits for it, never overlaps it; a new session starts its own.
   Future<void>? running;
   var runningSession = -1;
+  var runningSignIn = -1;
 
   /// The [down] in progress: a new sign-in waits for its unregister.
   Future<void>? stopping;
@@ -245,7 +256,10 @@ final engineSessionProvider = Provider<void>((ref) {
   /// run before the POST where it can; after the POST, [down] unregisters,
   /// which clears the kept account.
   Future<void> upOnce(int mine) async {
-    bool gone() => mine != session;
+    // A sign-out moves [SignInCount] on as it begins and [session] only as it
+    // ends. A register in between would put back the account just wiped.
+    final under = signIn();
+    bool gone() => mine != session || under != signIn();
     registered = false;
     try {
       final wait = stopping;
@@ -299,7 +313,7 @@ final engineSessionProvider = Provider<void>((ref) {
       // Q356-1: the kept account while it is under 7 days old and not
       // refused; no POST, so no rotation and no dropped contacts.
       final kept = ref.read(keptSipAccountProvider);
-      if (kept != null && !forceFresh) {
+      if (kept != null && !forceFresh && keptFor == under) {
         DateTime? issued;
         try {
           issued = await kept.issuedAt();
@@ -360,6 +374,7 @@ final engineSessionProvider = Provider<void>((ref) {
         inLocalStep = false;
       }
       registered = true;
+      keptFor = under;
       forceFresh = false;
       inUseIssuedAt = now();
       if (gone()) return;
@@ -373,11 +388,14 @@ final engineSessionProvider = Provider<void>((ref) {
 
   Future<void> up() {
     final now = running;
-    if (now != null && runningSession == session) return now;
+    if (now != null && runningSession == session && runningSignIn == signIn()) {
+      return now;
+    }
     final mine = session;
     final run = upOnce(mine);
     running = run;
     runningSession = mine;
+    runningSignIn = signIn();
     unawaited(
       run.whenComplete(() {
         if (identical(running, run)) running = null;
@@ -405,7 +423,9 @@ final engineSessionProvider = Provider<void>((ref) {
   /// waited for only in a local step ([inLocalStep]): in `register()`, so the
   /// register can never come after this unregister. In a network step it
   /// can't reach `register()` any more: it checks the session first.
-  Future<void> downOnce() async {
+  ///
+  /// [unregistered] is told once the un-REGISTER is over, or none is needed.
+  Future<void> downOnce(void Function() unregistered) async {
     session++;
     registered = false;
     refused = false;
@@ -425,6 +445,7 @@ final engineSessionProvider = Provider<void>((ref) {
     try {
       await engine.unregister();
     } catch (_) {}
+    unregistered();
     if (!wasStarted && !started) return;
     try {
       await engine.stop();
@@ -433,7 +454,9 @@ final engineSessionProvider = Provider<void>((ref) {
   }
 
   Future<void> down() {
-    final run = downOnce();
+    final unregister = Completer<void>();
+    ref.read(signOutOrderProvider).unregister = unregister.future;
+    final run = downOnce(unregister.complete);
     stopping = run;
     unawaited(
       run.whenComplete(() {
@@ -465,6 +488,7 @@ final engineSessionProvider = Provider<void>((ref) {
   // registers.
   bool signedIn() =>
       ref.read(authProvider) is SignedIn &&
+      !ref.read(authProvider.notifier).leaving &&
       ref.read(accessTokenProvider) != null;
 
   final cleared = engine.registration.listen((e) {
@@ -517,11 +541,21 @@ final engineSessionProvider = Provider<void>((ref) {
   // [RegistrationRetries]. Registered, a new password only once the one in use
   // is 7 days old, and never with a call up (the POST drops the binding).
   final resumes = ref.read(appResumesProvider).listen((_) {
+    // Perhaps on a network again: an old sign-out goes first.
+    unawaited(ref.read(authProvider.notifier).sendPendingSignOut());
+    final updateRequired = ref.read(updateRequiredProvider) != null;
+    if (updateRequired) {
+      // The platform may have lowered the minimum since.
+      unawaited(ref.read(appConfigProvider.notifier).check());
+    }
     if (refused) {
       if (!retries.mayRetry) return;
       forceFresh = true;
       registered = false;
     } else if (registered) {
+      // Below the minimum the phone keeps the registration it has: the
+      // platform would refuse a request for a new password.
+      if (updateRequired) return;
       final issued = inUseIssuedAt;
       if (issued == null || engine.activeCalls.isNotEmpty) return;
       if (!keptAccountTooOld(issued, now()) || !signedIn()) return;
