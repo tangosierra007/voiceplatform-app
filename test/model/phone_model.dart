@@ -19,6 +19,7 @@ import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/auth/version.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
+import 'package:voiceplatform_app/emergency/emergency.dart';
 import 'package:voiceplatform_app/engine/engine_provider.dart';
 import 'package:voiceplatform_app/engine/kept_account.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
@@ -331,6 +332,7 @@ class PhoneModel {
       'Cancel',
       'Unlock',
       'Update now',
+      'Call 000 now',
     ]) {
       add(s, find.text(s));
     }
@@ -369,6 +371,7 @@ class PhoneModel {
   Future<void> tap(String name, {bool twice = false}) async {
     final f = buttons[name];
     if (f == null) return;
+    _emergencyUp = false;
     say(twice ? 'double tap $name' : 'tap $name');
     final at = t.getCenter(f.last);
     final shown = shownCall;
@@ -435,6 +438,7 @@ class PhoneModel {
   void _notice() {
     final id = engine.states.keys.lastOrNull ?? _lastCall;
     if (id == null) return;
+    _emergencyUp = false;
     final rings = engine.states[id] == CallState.incoming;
     say('the notice of $id');
     _ui._out.add(
@@ -515,6 +519,7 @@ class PhoneModel {
     }
     if (chance(12)) {
       say('Back');
+      _emergencyUp = false;
       // At the root it leaves the app, and that has no answer here.
       unawaited(t.binding.handlePopRoute());
       return;
@@ -596,11 +601,14 @@ class PhoneModel {
   void emergency() {
     final f = buttons['Call'];
     if (f == null) return;
+    // With the sheet open already, this tap beside it closes that one.
+    _emergencyUp = false;
     c.read(dialledProvider.notifier).set(pick(['000', '112', '106']));
     touch(t.getCenter(f.last));
   }
 
   Future<void> _accountStep() async {
+    _emergencyUp = false;
     switch (random.nextInt(9)) {
       case 0 || 1 when signedIn:
         say('sign out');
@@ -652,6 +660,9 @@ class PhoneModel {
 
   Never _broken(String rule) => throw BrokenRule(rule);
 
+  /// It was there at the last look, and nothing has been tapped since.
+  bool _emergencyUp = false;
+
   void check() {
     if (_lost case final l?) _broken(l);
     final e = t.takeException();
@@ -663,6 +674,13 @@ class PhoneModel {
       _broken('an emergency number reached the engine');
     }
     if (!inFront || !engine.quiet) return;
+    // Only the person closes the emergency sheet, whatever the calls do.
+    final emergency = find.byType(EmergencySheet).evaluate().isNotEmpty;
+    if (_emergencyUp && !emergency) {
+      _broken('the emergency sheet went by itself');
+    }
+    _emergencyUp = emergency && signedIn;
+    if (emergency) return;
     final up = engine.states;
     final screen = shownCall;
     if (screen != null && !up.containsKey(screen)) {

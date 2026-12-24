@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vp_linphone/vp_linphone.dart' show VpUiRequest, VpUiRequestKind;
 
 import '../calls/call_actions.dart';
+import '../emergency/emergency.dart' show emergencyOpenProvider;
 import '../engine/engine_provider.dart';
 import '../engine/phone_extras.dart';
 import '../features/recents/recents_data.dart' show returnFromCallProvider;
@@ -45,6 +46,37 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     ui.take().then((r) {
       if (r != null && mounted) _onUiRequest(r);
     });
+    ref.listenManual<bool>(emergencyOpenProvider, (_, open) {
+      if (!open && mounted) _afterEmergency();
+    });
+  }
+
+  /// Nothing takes the place of the emergency sheet: only the person closes it.
+  bool get _emergencyOpen => ref.read(emergencyOpenProvider);
+
+  /// Calls that would have taken the screen meanwhile.
+  final _waiting = <String>{};
+
+  /// The person has closed the emergency sheet: what the calls did behind it
+  /// shows now.
+  void _afterEmergency() {
+    final router = ref.read(routerProvider);
+    final here = router.routerDelegate.currentConfiguration.uri.path;
+    final calls = ref.read(callEngineProvider).activeCalls;
+    final waited = calls.any((c) => _waiting.contains(c.id));
+    _waiting.clear();
+    final over =
+        isCallRoute(here) && !calls.any((c) => c.id == here.split('/')[2]);
+    final live = liveCallRoute(calls);
+    if (live != null) {
+      // Its buttons may be where the sheet was tapped last.
+      if ((over || waited) && here != live) {
+        router.go(live, extra: afterAnotherCall);
+      }
+    } else {
+      _backFrom(here);
+    }
+    _askHeldBluetooth();
   }
 
   @override
@@ -63,6 +95,9 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     final router = ref.read(routerProvider);
     final here = router.routerDelegate.currentConfiguration.uri.path;
     _returnTo ??= isCallRoute(here) ? null : here;
+    // With the emergency sheet open too: this is a tap on the call's
+    // notification, or its call over the lock screen, where nothing behind the
+    // sheet may show.
     router.go(
       r.kind == VpUiRequestKind.showIncoming
           ? Routes.incoming(r.callId)
@@ -127,6 +162,7 @@ class _CallFlowState extends ConsumerState<CallFlow> {
       calls.any((o) => o.state == CallState.incoming);
 
   void _askHeldBluetooth() {
+    if (_emergencyOpen) return;
     final calls = ref.read(callEngineProvider).activeCalls;
     if (_ringing(calls)) return;
     for (final c in calls) {
@@ -163,6 +199,15 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     _returnTo ??= isCallRoute(here) ? null : here;
     final showing =
         here.startsWith(Routes.inCall(c.id)) || here == Routes.incoming(c.id);
+    if (_emergencyOpen) {
+      if (c.state == CallState.ended) {
+        _last.remove(c.id);
+        _bluetoothAsked.remove(c.id);
+      } else if (prev == null && !showing) {
+        _waiting.add(c.id);
+      }
+      return;
+    }
     switch (c.state) {
       case CallState.incoming:
         if (prev == null) router.go(Routes.incoming(c.id));
@@ -197,24 +242,29 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         if (next != null) {
           router.go(next, extra: afterAnotherCall);
         } else {
-          // Forgotten on a tab too: the next call may find the user, or the next
-          // person, somewhere else.
-          final to = _returnTo ?? Routes.keypad;
-          _returnTo = null;
-          if (!isCallRoute(here)) return;
-          if (Uri.parse(to).path == Routes.recents) {
-            ref.read(returnFromCallProvider).toRecents();
-          }
-          router.go(to);
-          // B989: a call opened from its notification over another app or
-          // the lock screen hands the phone back there, as the phone's own
-          // dialler does; the tabs stay where they were for next time. The
-          // engine knows what was in front when it rang.
-          unawaited(ref.read(phoneExtrasProvider).moveToBackAfterCall());
+          _backFrom(here);
         }
       default:
         break;
     }
+  }
+
+  /// No call is left.
+  void _backFrom(String here) {
+    // Forgotten on a tab too: the next call may find the user, or the next
+    // person, somewhere else.
+    final to = _returnTo ?? Routes.keypad;
+    _returnTo = null;
+    if (!isCallRoute(here)) return;
+    if (Uri.parse(to).path == Routes.recents) {
+      ref.read(returnFromCallProvider).toRecents();
+    }
+    ref.read(routerProvider).go(to);
+    // B989: a call opened from its notification over another app or the lock
+    // screen hands the phone back there, as the phone's own dialler does; the
+    // tabs stay where they were for next time. The engine knows what was in
+    // front when it rang.
+    unawaited(ref.read(phoneExtrasProvider).moveToBackAfterCall());
   }
 
   @override

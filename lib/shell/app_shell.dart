@@ -9,6 +9,7 @@ import '../auth/auth.dart' show wrongClockProvider;
 import '../auth/version.dart';
 import '../calls/directory.dart';
 import '../calls/me_state.dart';
+import '../emergency/emergency.dart' show emergencyOpenProvider;
 import '../engine/full_screen_access.dart';
 import '../features/recents/greetings.dart';
 import '../net/api.dart';
@@ -53,6 +54,11 @@ class _AppShellState extends ConsumerState<AppShell> {
         WidgetsBinding.instance.addPostFrameCallback((_) => _fullScreen());
       }
     }, fireImmediately: true);
+    ref.listenManual(emergencyOpenProvider, (_, open) {
+      if (!open) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _fullScreen());
+      }
+    });
     // A greeting lost to a call: said here once the call screens have gone.
     ref.listenManual(greetingCutProvider, (_, cut) {
       if (cut != null) {
@@ -83,6 +89,8 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   Future<void> _fullScreen() async {
     if (!mounted || !ref.read(fullScreenPromptProvider)) return;
+    // Never over the emergency sheet: once that has closed.
+    if (ref.read(emergencyOpenProvider)) return;
     // Asked a moment ago, perhaps before a trip to Settings: check again.
     final allowed = await ref.read(fullScreenAccessProvider.notifier).check();
     if (!mounted || !ref.read(fullScreenPromptProvider)) return;
