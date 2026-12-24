@@ -66,7 +66,10 @@ void main() {
       });
       fail('$b'.length > 9000 ? '$b'.substring(0, 9000) : '$b');
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
     timeout: const Timeout(Duration(minutes: 30)),
   );
 }

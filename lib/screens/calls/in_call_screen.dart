@@ -4,6 +4,7 @@ import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:vp_linphone/vp_linphone.dart' show VpCommand, VpCommandFailure;
 
 import '../../api/models/caller_id.dart';
 import '../../calls/call_actions.dart';
@@ -367,7 +368,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
         semanticLabel: simpleRoutes
             ? 'Speaker'
             : 'Audio: ${audioRouteName(route)}',
-        // One route (a tablet has no earpiece): nothing to change to.
+        // One route (an iPad has no earpiece): nothing to change to.
         onPressed: routes.length == 1
             ? null
             : () => simpleRoutes
@@ -485,6 +486,32 @@ const transferNotYet =
 const _routeRefused = "Couldn't change where the call plays.";
 const _hangUpRefused = "Couldn't hang up. Try again.";
 const _keyRefused = "Couldn't send that key.";
+
+/// What to say about a command that was accepted and then failed, with [calls]
+/// up now and the call [onScreen] (null on a tab). Null when it no longer
+/// matters: its call has ended, or has been put right since.
+String? lateFailureText(
+  VpCommandFailure f,
+  List<CallSnapshot> calls, {
+  String? onScreen,
+}) {
+  final call = calls.where((c) => c.id == f.callId).firstOrNull;
+  if (call == null) return null;
+  final held = call.state == CallState.heldByMe;
+  // The call left on hold for this one: "the call" would mean the wrong one.
+  final other = onScreen != null && onScreen != call.id;
+  return switch (f.command) {
+    VpCommand.hold when held => null,
+    VpCommand.hold =>
+      other ? "Couldn't put the other call on hold." : holdRefused,
+    VpCommand.resume when !held => null,
+    VpCommand.resume =>
+      other ? "Couldn't take the other call off hold." : resumeRefused,
+    VpCommand.transfer =>
+      held ? transferRefused : "The transfer didn't go through.",
+    VpCommand.merge => calls.length < 2 ? null : mergeRefused,
+  };
+}
 
 /// Where the call plays, in words.
 String audioRouteName(AudioRoute r) => switch (r) {
@@ -618,7 +645,7 @@ class _HeldBar extends ConsumerWidget {
   }
 
   Future<void> _swap(BuildContext context, WidgetRef ref) async {
-    // Holding one of two merged calls holds both.
+    // Holding one of two merged calls holds both (IOS-33).
     if (call.state == CallState.connected) {
       return backToCall(context, ref, call.id);
     }

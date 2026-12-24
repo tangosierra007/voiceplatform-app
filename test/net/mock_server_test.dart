@@ -14,6 +14,7 @@ import 'package:voiceplatform_app/net/live_events.dart';
 
 import '../../tool/mock_server/fixtures.dart';
 import '../../tool/mock_server/server.dart';
+import '../support/fakes.dart';
 
 void main() {
   late MockServer server;
@@ -255,11 +256,11 @@ void main() {
       expect(req.expiresInSeconds, 600);
       final session = await api.signin.postAuthEmailRequestsRequestIdComplete(
         requestId: req.requestId,
-        body: const CompleteInput(
+        body: CompleteInput(
           requestSecret: 'secret-1',
           code: SignInFixtures.code,
-          devicePublicKey: 'spki',
-          device: DeviceInfo(
+          devicePublicKey: FakeDeviceKeys.key.publicKey,
+          device: const DeviceInfo(
             platform: Platform.android,
             model: 'Pixel 8',
             appVersion: '1.0.0',
@@ -282,11 +283,11 @@ void main() {
       try {
         await api.signin.postAuthEmailRequestsRequestIdComplete(
           requestId: basic.requestId,
-          body: const CompleteInput(
+          body: CompleteInput(
             requestSecret: 'secret-2',
             code: SignInFixtures.code,
-            devicePublicKey: 'spki',
-            device: DeviceInfo(
+            devicePublicKey: FakeDeviceKeys.key.publicKey,
+            device: const DeviceInfo(
               platform: Platform.android,
               model: 'Pixel 8',
               appVersion: '1.0.0',
@@ -475,11 +476,11 @@ void main() {
         );
         final s = await api.signin.postAuthEmailRequestsRequestIdComplete(
           requestId: req.requestId,
-          body: const CompleteInput(
+          body: CompleteInput(
             requestSecret: 'secret-n',
             code: SignInFixtures.code,
-            devicePublicKey: 'spki',
-            device: DeviceInfo(
+            devicePublicKey: FakeDeviceKeys.key.publicKey,
+            device: const DeviceInfo(
               platform: Platform.android,
               model: 'Pixel 8',
               appVersion: '1.0.0',

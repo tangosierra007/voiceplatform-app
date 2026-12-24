@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vp_linphone/vp_linphone.dart'
     show VpBatteryStatus, VpLinphoneEngine, VpPushMessage;
@@ -9,8 +10,8 @@ import 'engine_provider.dart';
 export 'package:vp_linphone/vp_linphone.dart'
     show VpBatteryStatus, VpPushMessage, VpPushType;
 
-/// What the Android engine (WS3) tells the app beyond calls: data pushes for
-/// the app and the battery facts for Me. Nothing with the fake engine.
+/// What the engine (WS3) tells the app beyond calls: data pushes for the app
+/// and, on Android, the battery and lock screen facts. Nothing with the fake engine.
 abstract interface class PhoneExtras {
   /// `voicemail`, `message`, `signed_out`, `config` while the app runs.
   Stream<VpPushMessage> get pushes;
@@ -117,6 +118,22 @@ class _LinphoneExtras implements PhoneExtras {
   }
 }
 
+/// iPhone: the data pushes only. CallKit shows calls on the lock screen, iOS
+/// has no battery exemption or full-screen setting, and no permission prompt
+/// waits for an unlock, so nothing asks the engine about them and Me shows
+/// no card.
+class _IosExtras extends _NoExtras {
+  const _IosExtras(this.engine);
+  final VpLinphoneEngine engine;
+
+  @override
+  Stream<VpPushMessage> get pushes => engine.pushMessages;
+
+  @override
+  Future<List<VpPushMessage>> takePendingPushes() =>
+      _LinphoneExtras(engine).takePendingPushes();
+}
+
 class _NoExtras implements PhoneExtras {
   const _NoExtras();
 
@@ -150,9 +167,10 @@ class _NoExtras implements PhoneExtras {
 
 final phoneExtrasProvider = Provider<PhoneExtras>((ref) {
   final engine = ref.watch(callEngineProvider);
-  return engine is VpLinphoneEngine
-      ? _LinphoneExtras(engine)
-      : const _NoExtras();
+  if (engine is! VpLinphoneEngine) return const _NoExtras();
+  return defaultTargetPlatform == TargetPlatform.iOS
+      ? _IosExtras(engine)
+      : _LinphoneExtras(engine);
 });
 
 /// Late push wakes in the last 7 days at which the Me battery card shows.

@@ -8,6 +8,7 @@ import 'auth/app_lock.dart';
 import 'auth/links.dart';
 import 'auth/version.dart';
 import 'diagnostics/refusal_diagnostic.dart';
+import 'engine/alerts.dart';
 import 'engine/engine_provider.dart';
 import 'engine/full_screen_access.dart';
 import 'engine/push_handler.dart';
@@ -16,6 +17,7 @@ import 'features/recents/greetings.dart';
 import 'nav/call_flow.dart';
 import 'nav/routes.dart';
 import 'net/live_events.dart';
+import 'shell/keyboard_dismiss.dart';
 import 'shell/orientation_lock.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_preference.dart';
@@ -49,6 +51,8 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
     ref.watch(autoRefreshProvider);
     // Data pushes: a text, a voicemail, signed out, new config.
     ref.watch(pushHandlerProvider);
+    // iPhone: the token for ordinary notices, and the number on the icon.
+    ref.watch(alertLinkProvider);
     // Kept listening across call screens, so a call that rang while
     // full-screen access was denied is noticed when it ends.
     ref.listen(fullScreenPromptProvider, (_, _) {});
@@ -77,7 +81,9 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
                   moves: router.routerDelegate,
                   location: () =>
                       topLocation(router.routerDelegate.currentConfiguration),
-                  child: child ?? const SizedBox.shrink(),
+                  child: KeyboardDismiss(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),

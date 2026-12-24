@@ -25,16 +25,25 @@ import '../../tool/mock_server/server.dart';
 import '../support/fake_api.dart';
 import '../support/fakes.dart';
 
+const _refresh = '/app/v1/auth/refresh';
+
 void main() {
   late MockServer server;
   var now = DateTime.now();
   DateTime clock() => now;
 
+  /// The server's clock, where it isn't the phone's.
+  DateTime? serverNow;
+
+  /// What the server said of each signature.
+  final told = <String>[];
+
   setUpAll(() async {
     HttpOverrides.global = null;
     server = await MockServer.start(
       port: 0,
-      now: clock,
+      now: () => serverNow ?? now,
+      onSignature: told.add,
       resendAfter: const Duration(seconds: 60),
       accessLifetime: const Duration(minutes: 15),
       minimumVersion: '1.0.0',
@@ -84,6 +93,8 @@ void main() {
 
   setUp(() async {
     now = DateTime.now();
+    serverNow = null;
+    told.clear();
     c = await make();
   });
 
@@ -452,6 +463,67 @@ void main() {
       final s = c.read(authProvider) as NotSignedIn;
       expect(s.notice, 'Your account is closed.');
       expect(store.session, isNull);
+    });
+
+    // The clock's microseconds go into the signature and the request alike.
+    for (final (what, at) in [
+      ('microseconds', DateTime.utc(2026, 12, 23, 2, 5, 0, 123, 456)),
+      ('milliseconds only', DateTime.utc(2026, 12, 23, 2, 5, 0, 120)),
+      ('a whole second', DateTime.utc(2026, 12, 23, 2, 5)),
+    ]) {
+      test('the server can check the signature: $what', () async {
+        now = at;
+        await signIn();
+        expect(await auth().refresh(), isTrue);
+        expect(await auth().refresh(), isTrue);
+        expect(c.read(authProvider), isA<SignedIn>());
+        expect(told, List.filled(2, '$_refresh: 200, the signature is right'));
+      });
+    }
+
+    test('a wrong signature signs this phone out, blaming no one', () async {
+      await signIn();
+      final session = store.session!;
+      keys.signs = (key, m) => key.sign('$m ');
+      expect(await auth().refresh(), isFalse);
+      final s = c.read(authProvider);
+      expect((s as NotSignedIn).notice, 'Please sign in again.');
+      expect(told, ['$_refresh: refused, the signature is wrong']);
+
+      // It changed nothing: the phone that has the key goes on.
+      final other = await make();
+      await store.write(session);
+      expect(await other.read(authProvider.notifier).refresh(), isTrue);
+    });
+
+    test('a clock 3 minutes out: the note says what to check', () async {
+      await signIn();
+      final right = now;
+      now = now.add(const Duration(minutes: 3));
+      serverNow = right;
+      expect(await auth().refresh(), isFalse);
+      expect(
+        (c.read(authProvider) as NotSignedIn).notice,
+        "Please sign in again. Check this phone's date and time.",
+      );
+    });
+
+    test('a sign-out made offline is signed so the server can check it, even '
+        'days later', () async {
+      await signIn();
+      // As with no network: the usual sign-out can't be sent.
+      c.read(accessTokenProvider.notifier).set(null);
+      server.lateSignOutDown = true;
+      addTearDown(() => server.lateSignOutDown = false);
+      await auth().signOut();
+      final signOuts = c.read(pendingSignOutsProvider);
+      await signOuts.send();
+      expect(told, isEmpty);
+      server.lateSignOutDown = false;
+      now = now.add(const Duration(days: 3));
+      await signOuts.send();
+      expect(told, ['/app/v1/auth/sign-out: 204, the signature is right']);
+      expect(await c.read(pendingSignOutStoreProvider).read(), isEmpty);
     });
 
     test('a 401 on an API call refreshes once and retries', () async {

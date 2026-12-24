@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,17 +9,21 @@ import 'package:vp_linphone/vp_linphone.dart' show CallDiagnostics, NoCallLog;
 
 import '../../auth/app_lock.dart';
 import '../../auth/auth.dart';
+import '../../calls/call_actions.dart';
 import '../../calls/me_state.dart';
 import '../../calls/numbers.dart';
 import '../../diagnostics/diagnostics.dart';
 import '../../diagnostics/refusal_diagnostic.dart';
+import '../../engine/alerts.dart';
 import '../../engine/engine_provider.dart';
 import '../../engine/full_screen_access.dart';
 import '../../engine/phone_extras.dart';
 import '../../features/me/me_data.dart';
 import '../../net/api.dart';
+import '../../net/api_log.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/theme_preference.dart';
+import '../../widgets/privacy_link.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
@@ -31,7 +35,8 @@ const meAvatarDark = Color(0xFF3D3834);
 /// the last call's scrubbed, gzipped log, uploaded to `POST
 /// /diagnostics/call-logs` (`application/gzip`, with the bearer and
 /// X-VP-App). Answers the reference to quote, or null when no call has been
-/// logged on this phone yet.
+/// logged on this phone yet. On iPhone the log also has the requests to the
+/// platform that failed before and during that call ([ApiLog]).
 ///
 /// Licence refusal diagnostics under 7 days old (Q364-1: time, refusal code
 /// and app version only) go first in the same upload, even with no call
@@ -52,7 +57,11 @@ final sendCallLogsProvider = Provider<Future<String?> Function()>((ref) {
               headers: {Headers.contentLengthHeader: gz.length},
             ),
           );
-      return PostDiagnosticsCallLogsResponse.fromJson(r.data!).reference;
+      return readAnswer(
+        ref.read(apiLogProvider),
+        r,
+        PostDiagnosticsCallLogsResponse.fromJson,
+      ).reference;
     }
 
     final d = CallDiagnostics(
@@ -95,12 +104,16 @@ class MeScreen extends ConsumerWidget {
     final devices = ref.watch(devicesProvider).value;
     final battery = ref.watch(batteryCardProvider).value;
     final fullScreen = ref.watch(fullScreenAccessProvider);
+    final microphoneRefused = ref.watch(microphoneRefusedProvider);
+    final alerts = ref.watch(alertStatusProvider);
     final version = ref.watch(apiConfigProvider).appVersion;
     final build = ref.watch(apiConfigProvider).appBuild;
     final canHours = me?.permissions.officeHours ?? false;
     final canRecordings = me?.permissions.recordings ?? false;
     final licence = switch (me?.licence) {
-      MeLicence.advanced => 'Advanced',
+      // Not on iPhone: it's the name of a plan (App Review 3.1.3).
+      MeLicence.advanced when defaultTargetPlatform != TargetPlatform.iOS =>
+        'Advanced',
       _ => null,
     };
     return SafeArea(
@@ -179,6 +192,9 @@ class MeScreen extends ConsumerWidget {
             const _StatusPicker(),
             if (battery != null) _BatteryCard(status: battery),
             if (!fullScreen) const _FullScreenCard(),
+            if (microphoneRefused) const _MicrophoneCard(),
+            if (alerts != null && alerts != VpAlertStatus.allowed)
+              _NotificationsCard(status: alerts),
             const _Band('Calls'),
             _MeRow(
               icon: VpIcon.forward,
@@ -215,12 +231,18 @@ class MeScreen extends ConsumerWidget {
             ),
             // Holding the row sends a test error: the check that crash reports
             // reach the project (nothing else in the app can raise one on demand).
+            // Not in an iPhone build for outside testers or the App Store.
             GestureDetector(
-              onLongPress: () => _sendTestError(context),
+              onLongPress: ref.watch(testErrorProvider)
+                  ? () => _sendTestError(context)
+                  : null,
               child: _MeRow(
                 icon: VpIcon.document,
                 title: 'Send call logs to support',
-                subtitle: 'For the last call, no passwords included',
+                // Only the iPhone's log has the failed requests.
+                subtitle: ref.watch(apiLogProvider) == null
+                    ? 'For the last call, no passwords included'
+                    : 'The last call and failed requests, no passwords',
                 onTap: () => _sendLogs(context, ref),
               ),
             ),
@@ -256,6 +278,8 @@ class MeScreen extends ConsumerWidget {
                       ),
                     ],
                   ),
+                  // iPhone only: draws nothing on Android.
+                  const PrivacyPolicyLink(),
                 ],
               ),
             ),
@@ -790,6 +814,80 @@ class _FullScreenCard extends ConsumerWidget {
   }
 }
 
+/// iPhone, while the microphone is refused: iOS lets the lock screen answer, and
+/// the call is then lost, so this says it before one comes.
+class _MicrophoneCard extends ConsumerWidget {
+  const _MicrophoneCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => _WarningCard(
+    title: "Calls can't be answered on this phone",
+    text: 'The microphone is off for VoicePlatform. Turn it on in Settings.',
+    link: 'Open Settings',
+    onTap: () => ref.read(micPermissionProvider).openSettings(),
+  );
+}
+
+/// iPhone, until notifications are on (docs/ios/NOTIFICATIONS.md, section 6).
+class _NotificationsCard extends ConsumerWidget {
+  const _NotificationsCard({required this.status});
+  final VpAlertStatus status;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => _WarningCard(
+    title: 'Notifications are off',
+    text:
+        "Calls still ring. You won't be told about new voicemail or messages.",
+    link: status == VpAlertStatus.refused ? 'Open Settings' : 'Turn on',
+    onTap: () => ref.read(alertStatusProvider.notifier).turnOn(),
+  );
+}
+
+/// The look of [_BatteryCard], for the iPhone's cards.
+class _WarningCard extends StatelessWidget {
+  const _WarningCard({
+    required this.title,
+    required this.text,
+    required this.link,
+    required this.onTap,
+  });
+  final String title;
+  final String text;
+  final String link;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.vp;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.statusWarn),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: VpType.body.copyWith(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              fontVariations: const [FontVariation('wght', 700)],
+              color: c.text,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(text, style: vpMuted(context, size: 13, line: 19)),
+          VpLink(link, onTap: onTap),
+        ],
+      ),
+    );
+  }
+}
+
 class _Appearance extends ConsumerWidget {
   const _Appearance();
 
@@ -798,6 +896,10 @@ class _Appearance extends ConsumerWidget {
     final c = context.vp;
     final theme = ref.watch(themePreferenceProvider);
     final bio = ref.watch(biometricUnlockProvider);
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    final unlock = ios
+        ? ref.watch(unlockLabelProvider).value ?? unlockLabelIos
+        : unlockLabel;
     return Material(
       color: c.surface,
       child: Column(
@@ -831,8 +933,8 @@ class _Appearance extends ConsumerWidget {
           MergeSemantics(
             child: SwitchListTile(
               contentPadding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
-              title: const VpRowText(
-                title: 'Unlock with fingerprint or face',
+              title: VpRowText(
+                title: unlock,
                 subtitle: 'Asked when the app opens',
               ),
               value: bio,

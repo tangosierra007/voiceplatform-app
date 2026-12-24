@@ -22,6 +22,7 @@ import '../../widgets/vp_list.dart';
 import '../../widgets/vp_long_list.dart';
 import '../../widgets/vp_wide.dart';
 import '../../shell/list_detail.dart';
+import '../../shell/edge_swipe_back.dart';
 import '../../shell/layout.dart';
 import 'recent_detail.dart';
 import 'voicemail_view.dart';
@@ -200,12 +201,16 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _pick(null);
         },
-        child: SafeArea(
-          bottom: false,
-          child: RecentDetail(
-            key: ValueKey(entry.id),
-            entry: entry,
-            onBack: () => _pick(null),
+        child: EdgeSwipeBack(
+          onBack: () => _pick(null),
+          behind: (context) => _phone(context, filter),
+          child: SafeArea(
+            bottom: false,
+            child: RecentDetail(
+              key: ValueKey(entry.id),
+              entry: entry,
+              onBack: () => _pick(null),
+            ),
           ),
         ),
       );

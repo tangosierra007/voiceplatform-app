@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show SystemNavigator;
@@ -9,6 +10,7 @@ import 'package:local_auth/local_auth.dart';
 
 import '../engine/engine_provider.dart';
 import '../nav/routes.dart';
+import '../shell/phone_width.dart';
 import '../theme/app_theme.dart';
 import '../theme/theme_preference.dart';
 import '../widgets/vp_controls.dart';
@@ -18,6 +20,9 @@ import 'auth.dart';
 abstract interface class Biometrics {
   Future<bool> isAvailable();
   Future<bool> authenticate(String reason);
+
+  /// An iPhone with Touch ID rather than Face ID.
+  Future<bool> isTouchId();
 }
 
 class LocalAuthBiometrics implements Biometrics {
@@ -27,6 +32,17 @@ class LocalAuthBiometrics implements Biometrics {
 
   @override
   Future<bool> isAvailable() => _auth.isDeviceSupported();
+
+  @override
+  Future<bool> isTouchId() async {
+    try {
+      return (await _auth.getAvailableBiometrics()).contains(
+        BiometricType.fingerprint,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   Future<bool> authenticate(String reason) async {
@@ -39,6 +55,17 @@ class LocalAuthBiometrics implements Biometrics {
 }
 
 final biometricsProvider = Provider<Biometrics>((ref) => LocalAuthBiometrics());
+
+/// The unlock switch's name. An iPhone has one or the other, under Apple's
+/// name for it.
+final unlockLabelProvider = FutureProvider<String>((ref) async {
+  if (defaultTargetPlatform != TargetPlatform.iOS) return unlockLabel;
+  final touch = await ref.watch(biometricsProvider).isTouchId();
+  return touch ? 'Unlock with Touch ID' : unlockLabelIos;
+});
+
+const unlockLabel = 'Unlock with fingerprint or face';
+const unlockLabelIos = 'Unlock with Face ID';
 
 /// On the lock screen when the unlock has turned itself off.
 const unlockTurnedOff =
@@ -185,8 +212,7 @@ class _AppLockState extends ConsumerState<AppLock> with WidgetsBindingObserver {
 
   void _backToCall() {
     final calls = ref.read(callEngineProvider).activeCalls;
-    // From Transfer, back to its own call: that takes the caller off hold
-    // (routes.dart, `_OffHoldOnLeaving`).
+    // From Transfer to its own call, which leaving Transfer takes off hold.
     final transferring = transferringCall(widget.location());
     final router = ref.read(routerProvider);
     if (calls.any((c) => c.id == transferring)) {
@@ -289,38 +315,43 @@ class _LockScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: context.vp.canvas,
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Each its own stop for a screen reader, not one long name.
-              Semantics(container: true, child: const Center(child: VpLogo())),
-              const SizedBox(height: 32),
-              if (text case final t?) ...[
-                Text(t, textAlign: TextAlign.center, style: vpMuted(context)),
-                const SizedBox(height: 24),
-              ],
-              if (onBackToCall case final back?) ...[
+      child: PhoneWidth(
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Each its own stop for a screen reader, not one long name.
                 Semantics(
                   container: true,
-                  child: VpButton(label: 'Back to call', onPressed: back),
+                  child: const Center(child: VpLogo()),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 32),
+                if (text case final t?) ...[
+                  Text(t, textAlign: TextAlign.center, style: vpMuted(context)),
+                  const SizedBox(height: 24),
+                ],
+                if (onBackToCall case final back?) ...[
+                  Semantics(
+                    container: true,
+                    child: VpButton(label: 'Back to call', onPressed: back),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                Semantics(
+                  container: true,
+                  child: VpButton(
+                    label: label,
+                    kind: onBackToCall == null
+                        ? VpButtonKind.primary
+                        : VpButtonKind.outline,
+                    onPressed: onPressed,
+                  ),
+                ),
               ],
-              Semantics(
-                container: true,
-                child: VpButton(
-                  label: label,
-                  kind: onBackToCall == null
-                      ? VpButtonKind.primary
-                      : VpButtonKind.outline,
-                  onPressed: onPressed,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

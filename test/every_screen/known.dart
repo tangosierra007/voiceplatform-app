@@ -1,8 +1,11 @@
 // Faults the walk finds that are not fixed: each with why. A new one fails.
-import 'checks.dart' show Fault, Finding;
+import 'package:flutter/foundation.dart';
+
+import '../ios_layout/ios_checks.dart' show Finding;
+import 'checks.dart' show Fault;
 
 class KnownFault {
-  const KnownFault(this.kind, this.what, this.why, {this.screen = ''});
+  const KnownFault(this.kind, this.what, this.why, {this.screen = '', this.on});
   final String kind;
 
   /// Patterns for what is found and the screen's name.
@@ -10,13 +13,28 @@ class KnownFault {
   final String why;
   final String screen;
 
-  bool covers(String name, Finding f) =>
+  /// Null: both.
+  final TargetPlatform? on;
+
+  bool covers(TargetPlatform p, String name, Finding f) =>
       f.kind == kind &&
+      (on == null || on == p) &&
       RegExp(what).hasMatch(f.what) &&
       RegExp(screen).hasMatch(name);
 }
 
+const _long =
+    'One long word in running text at 310% on a 320 wide phone: broken, and '
+    'all of it there.';
+
 const knownFaults = <KnownFault>[
+  KnownFault(
+    Fault.broken,
+    '^(VoicePlatform|Microphone|notification|emergency|phonebook|COMMERCIAL|'
+    'MANAGEMENT|message)',
+    _long,
+    on: TargetPlatform.iOS,
+  ),
   KnownFault(
     Fault.broken,
     '^VoicePlatform',
@@ -27,6 +45,19 @@ const knownFaults = <KnownFault>[
     Fault.broken,
     '^Konstantinopoulos',
     'A 17 letter name: broken rather than smaller than ordinary text.',
+  ),
+  KnownFault(
+    Fault.short,
+    '^Name, extension or number',
+    "The search box's hint at 310% on 320. A screen reader says it whole.",
+    on: TargetPlatform.iOS,
+  ),
+  KnownFault(
+    Fault.broken,
+    '^(Westgate|Supplies|Alexandria)',
+    'The same, in the panel beside a call on an unfolded iPhone.',
+    screen: '^In call',
+    on: TargetPlatform.iOS,
   ),
   KnownFault(
     Fault.short,
@@ -43,6 +74,7 @@ const knownFaults = <KnownFault>[
     Fault.order,
     '^(For 000|Mine only > Greeting|Service mobile > New message)',
     'Side by side on a wide window: one is read before what is beside it.',
+    on: TargetPlatform.android,
   ),
   KnownFault(
     Fault.order,

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,6 +12,10 @@ import '../../widgets/vp_icons.dart';
 
 /// AppBasic: the extension is on Basic. Says what keeps working, then
 /// "Ask my admin to upgrade" (A6) or "Use a different email".
+///
+/// iPhone says the same with no licence, price or upgrade in it: an app
+/// there may not ask people to buy outside it (App Review 3.1.3). The
+/// request it sends is the same.
 class BasicScreen extends ConsumerStatefulWidget {
   const BasicScreen({super.key});
 
@@ -47,6 +52,7 @@ class _BasicScreenState extends ConsumerState<BasicScreen> {
       refusal?.extensionValue,
       refusal?.extensionName,
     ].whereType<String>().join(' ');
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
     final tick = VpSvgIcon(VpIcon.check, size: 18, colour: c.statusOk);
     final row = VpType.body.copyWith(
       fontSize: 14,
@@ -88,15 +94,21 @@ class _BasicScreenState extends ConsumerState<BasicScreen> {
               Semantics(
                 header: true,
                 child: VpWordSafeText(
-                  'This app needs an Advanced licence',
+                  ios
+                      ? "This app isn't available on your extension"
+                      : 'This app needs an Advanced licence',
                   style: vpTitle(context),
                 ),
               ),
               const SizedBox(height: 16),
               Text(
-                'Your extension${ext.isEmpty ? '' : ', $ext,'} is on Basic. '
-                'Basic covers a desk phone with calls charged as they go. '
-                'The mobile and desktop app comes with Advanced.',
+                ios
+                    ? 'Your admin looks after '
+                          '${ext.isEmpty ? 'your extension' : 'extension $ext'}'
+                          ' and can tell you more.'
+                    : 'Your extension${ext.isEmpty ? '' : ', $ext,'} is on Basic. '
+                          'Basic covers a desk phone with calls charged as they go. '
+                          'The mobile and desktop app comes with Advanced.',
                 style: vpMuted(context),
               ),
               const SizedBox(height: 16),
@@ -149,14 +161,16 @@ class _BasicScreenState extends ConsumerState<BasicScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      "We've asked your admin. They'll get a notification and an email.",
+                      ios
+                          ? "We've contacted your admin. They'll get a notification and an email."
+                          : "We've asked your admin. They'll get a notification and an email.",
                       style: VpType.bodyStrong.copyWith(color: c.text),
                     ),
                   ),
                 )
               else
                 VpButton(
-                  label: 'Ask my admin to upgrade',
+                  label: ios ? 'Contact my admin' : 'Ask my admin to upgrade',
                   busy: _busy,
                   onPressed: _ask,
                 ),

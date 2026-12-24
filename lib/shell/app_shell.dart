@@ -18,6 +18,7 @@ import '../screens/signin/update_screen.dart';
 import 'full_screen_sheet.dart';
 import 'layout.dart';
 import 'me_failed_banner.dart';
+import 'phone_prompts.dart';
 import 'shell_status.dart';
 import 'vp_nav_rail.dart';
 import 'vp_tab_bar.dart';
@@ -174,7 +175,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             child: MediaQuery.removePadding(
               context: context,
               removeTop: updateBanner || meBanner,
-              child: shell,
+              child: PhonePromptsHost(tab: current, child: shell),
             ),
           ),
         ],

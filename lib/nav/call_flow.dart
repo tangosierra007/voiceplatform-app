@@ -1,22 +1,29 @@
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:vp_linphone/vp_linphone.dart' show VpUiRequest, VpUiRequestKind;
+import 'package:vp_linphone/vp_linphone.dart'
+    show VpCommandFailure, VpUiRequest, VpUiRequestKind;
 
+import '../auth/auth.dart';
 import '../calls/call_actions.dart';
 import '../emergency/emergency.dart' show emergencyOpenProvider;
 import '../engine/engine_provider.dart';
 import '../engine/phone_extras.dart';
-import '../features/recents/recents_data.dart' show returnFromCallProvider;
+import '../features/recents/recents_data.dart';
+import '../screens/calls/call_widgets.dart' show callNoticeProvider;
+import '../screens/calls/in_call_screen.dart' show lateFailureText;
 import 'routes.dart';
 
 /// Moves between the tabs and the call screens as the engine's calls change:
 /// ringing here opens Incoming, connecting or dialling opens In call, and the
 /// last call ending goes back to where the user was: the tab they were on or,
 /// for a call opened from its notification over another app or the lock
-/// screen, that app or the lock screen (B989).
+/// screen, that app or the lock screen (B989). Also opens the tab a tapped
+/// notice is about (iPhone), and says when a hold, resume, transfer or merge
+/// fails after its tap was accepted, wherever the user is by then.
 class CallFlow extends ConsumerStatefulWidget {
   const CallFlow({super.key, required this.child});
 
@@ -32,12 +39,28 @@ class _CallFlowState extends ConsumerState<CallFlow> {
   late final AppLifecycleListener _lifecycle;
   String? _returnTo;
 
+  late final StreamSubscription<VpCommandFailure> _failures;
+  final _failureWaits = <Timer>{};
+
+  /// One that came while the app was in the background: said on return.
+  VpCommandFailure? _unsaid;
+
+  /// The engine sends a failure ahead of the call's new state, or of the end
+  /// that caused it. What to say, and where, depends on that.
+  static const _stateFollows = Duration(milliseconds: 200);
+
   @override
   void initState() {
     super.initState();
     // Back in front (perhaps unlocked now): a Bluetooth ask held while the
     // phone was locked goes ahead if its call is still up.
-    _lifecycle = AppLifecycleListener(onResume: _askHeldBluetooth);
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        _askHeldBluetooth();
+        _sayUnsaid();
+      },
+    );
+    _failures = ref.read(commandFailuresProvider).listen(_onFailure);
     _sub = ref.read(callEngineProvider).calls.listen(_onCall);
     // The incoming-call notification and full-screen intent (WS3 3.2): a
     // cold start brings one request; a running app gets them as a stream.
@@ -45,6 +68,11 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     _ui = ui.requests.listen(_onUiRequest);
     ui.take().then((r) {
       if (r != null && mounted) _onUiRequest(r);
+    });
+    // A tap that started the app waits for the stored sign-in to be read.
+    ref.listenManual<AuthState>(authProvider, (_, _) {
+      // After the router's own move away from the start screen.
+      if (_tapped != null) scheduleMicrotask(_openTapped);
     });
     ref.listenManual<bool>(emergencyOpenProvider, (_, open) {
       if (!open && mounted) _afterEmergency();
@@ -76,6 +104,7 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     } else {
       _backFrom(here);
     }
+    _openTapped();
     _askHeldBluetooth();
   }
 
@@ -84,10 +113,111 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     _lifecycle.dispose();
     _sub?.cancel();
     _ui?.cancel();
+    _failures.cancel();
+    for (final t in _failureWaits) {
+      t.cancel();
+    }
+    _snackGone?.call();
     super.dispose();
   }
 
+  void _onFailure(VpCommandFailure f) {
+    late final Timer t;
+    t = Timer(_stateFollows, () {
+      _failureWaits.remove(t);
+      switch (WidgetsBinding.instance.lifecycleState) {
+        case AppLifecycleState.hidden ||
+            AppLifecycleState.paused ||
+            AppLifecycleState.detached:
+          _unsaid = f;
+        default:
+          _sayFailed(f);
+      }
+    });
+    _failureWaits.add(t);
+  }
+
+  void _sayUnsaid() {
+    final f = _unsaid;
+    _unsaid = null;
+    if (f != null) _sayFailed(f);
+  }
+
+  /// On a call screen its own notice, and on a tab a snack bar. Both are live
+  /// regions, so VoiceOver says them.
+  void _sayFailed(VpCommandFailure f) {
+    if (!mounted) return;
+    final router = ref.read(routerProvider).routerDelegate;
+    Uri here() => router.currentConfiguration.uri;
+    final onCall = isCallRoute(here().path);
+    final text = lateFailureText(
+      f,
+      ref.read(callEngineProvider).activeCalls,
+      onScreen: onCall ? here().pathSegments[1] : null,
+    );
+    if (text == null) return;
+    if (onCall) return ref.read(callNoticeProvider.notifier).say(text);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final bar = messenger.showSnackBar(SnackBar(content: Text(text)));
+    // It would follow the user back to the call and cover Hang up there.
+    void moved() {
+      if (!isCallRoute(here().path)) return;
+      _snackGone?.call();
+      messenger.clearSnackBars();
+    }
+
+    _snackGone?.call();
+    router.addListener(moved);
+    void gone() {
+      router.removeListener(moved);
+      if (_snackGone == gone) _snackGone = null;
+    }
+
+    _snackGone = gone;
+    bar.closed.then((_) => gone());
+  }
+
+  /// Stops watching for the way back to the call.
+  VoidCallback? _snackGone;
+
+  /// The tapped notice's tab, until the app can open it.
+  VpUiRequestKind? _tapped;
+
+  /// Signed out it is dropped: the sign-in screens come first. With a call on
+  /// the screen it waits until the call ends: nothing takes the place of
+  /// Answer or Hang up.
+  void _openTapped() {
+    final kind = _tapped;
+    if (!mounted || kind == null) return;
+    final auth = ref.read(authProvider);
+    if (auth is AuthStarting || _emergencyOpen) return;
+    _tapped = null;
+    if (auth is! SignedIn) return;
+    if (kind == VpUiRequestKind.showVoicemail) {
+      ref.read(recentsFilterProvider.notifier).set(RecentsFilter.voicemail);
+    }
+    final to = kind == VpUiRequestKind.showVoicemail
+        ? Routes.recents
+        : Routes.messages;
+    final router = ref.read(routerProvider);
+    final here = router.routerDelegate.currentConfiguration.uri.path;
+    final call = liveCallRoute(ref.read(callEngineProvider).activeCalls);
+    if (isCallRoute(here) || (here == Routes.starting && call != null)) {
+      _returnTo = to;
+    } else {
+      router.go(to);
+    }
+  }
+
   void _onUiRequest(VpUiRequest r) {
+    switch (r.kind) {
+      case VpUiRequestKind.showVoicemail || VpUiRequestKind.showMessages:
+        _tapped = r.kind;
+        return _openTapped();
+      case VpUiRequestKind.showIncoming || VpUiRequestKind.showCall:
+        break;
+    }
     // Over before the app had started: its screen would stay for good, empty and
     // with nothing to tap. A call the engine still has is known here by now.
     final calls = ref.read(callEngineProvider).activeCalls;
@@ -95,9 +225,13 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     final router = ref.read(routerProvider);
     final here = router.routerDelegate.currentConfiguration.uri.path;
     _returnTo ??= isCallRoute(here) ? null : here;
-    // With the emergency sheet open too: this is a tap on the call's
-    // notification, or its call over the lock screen, where nothing behind the
-    // sheet may show.
+    // An iPhone's comes with an answer on iOS's own screen. Android's is a tap on
+    // the call's notification, or its call over the lock screen, where nothing
+    // behind the sheet may show.
+    if (_emergencyOpen && defaultTargetPlatform == TargetPlatform.iOS) {
+      _waiting.add(r.callId);
+      return;
+    }
     router.go(
       r.kind == VpUiRequestKind.showIncoming
           ? Routes.incoming(r.callId)

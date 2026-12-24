@@ -10,6 +10,7 @@ import '../../calls/numbers.dart';
 import '../../emergency/emergency.dart';
 import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
+import '../../shell/edge_swipe_back.dart';
 import '../../shell/layout.dart';
 import '../../shell/list_detail.dart';
 import '../../theme/app_theme.dart';
@@ -58,8 +59,16 @@ class OpenTeamsNotifier extends Notifier<Set<String>> {
 /// Phone contacts tab opens; never from anywhere else.
 const contactsAskedKey = 'contacts.permission_asked';
 
-/// The Phone contacts tab's view of the permission.
-enum PhoneAccess { unknown, granted, refused }
+/// The Phone contacts tab's view of the permission. [limited] is iPhone only:
+/// the person picked which contacts the app sees.
+enum PhoneAccess {
+  unknown,
+  granted,
+  limited,
+  refused;
+
+  bool get canRead => this == granted || this == limited;
+}
 
 final phoneAccessProvider = NotifierProvider<PhoneAccessNotifier, PhoneAccess>(
   PhoneAccessNotifier.new,
@@ -69,12 +78,17 @@ class PhoneAccessNotifier extends Notifier<PhoneAccess> {
   @override
   PhoneAccess build() => PhoneAccess.unknown;
 
+  Future<PhoneAccess> _allowed() async =>
+      await ref.read(phoneContactsSourceProvider).isLimited()
+      ? PhoneAccess.limited
+      : PhoneAccess.granted;
+
   /// On opening the Phone contacts tab: granted already, or ask the first
   /// time only. Refusing leaves everything else working.
   Future<void> onTabOpened() async {
     final source = ref.read(phoneContactsSourceProvider);
     if (await source.isGranted()) {
-      state = PhoneAccess.granted;
+      state = await _allowed();
       ref.invalidate(phoneContactsProvider);
       return;
     }
@@ -85,18 +99,30 @@ class PhoneAccessNotifier extends Notifier<PhoneAccess> {
     }
     await prefs.setBool(contactsAskedKey, true);
     final ok = await source.request();
-    state = ok ? PhoneAccess.granted : PhoneAccess.refused;
+    state = ok ? await _allowed() : PhoneAccess.refused;
     if (ok) ref.invalidate(phoneContactsProvider);
   }
 
   /// Back in the foreground (B988): Contacts allowed in Settings while away
   /// shows the list straight away. Only a refusal is rechecked, and never
-  /// with a dialog; still refused keeps "aren't shown".
+  /// with a dialog; still refused keeps "aren't shown". Limited access is
+  /// rechecked too: the note goes once everything is allowed (the shell reads
+  /// the list again on each resume, so a changed selection shows).
   Future<void> recheck() async {
+    if (state == PhoneAccess.limited) {
+      final source = ref.read(phoneContactsSourceProvider);
+      final now = await source.isGranted()
+          ? await _allowed()
+          : PhoneAccess.refused;
+      if (ref.mounted && state == PhoneAccess.limited) state = now;
+      return;
+    }
     if (state != PhoneAccess.refused) return;
     final granted = await ref.read(phoneContactsSourceProvider).isGranted();
     if (!ref.mounted || !granted || state != PhoneAccess.refused) return;
-    state = PhoneAccess.granted;
+    final now = await _allowed();
+    if (!ref.mounted) return;
+    state = now;
     ref.invalidate(phoneContactsProvider);
   }
 }
@@ -197,8 +223,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
   );
 
   /// The phone's contacts, when the person allowed them.
-  List<PhoneContact> _phoneContacts() =>
-      ref.watch(phoneAccessProvider) == PhoneAccess.granted
+  List<PhoneContact> _phoneContacts() => ref.watch(phoneAccessProvider).canRead
       ? ref.watch(phoneContactsProvider).value ?? const <PhoneContact>[]
       : const <PhoneContact>[];
 
@@ -395,33 +420,45 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) back();
         },
-        child: SafeArea(bottom: false, child: page),
+        child: EdgeSwipeBack(
+          onBack: back,
+          behind: (context) => _phoneList(context, tab, q, me?.tenantName),
+          child: SafeArea(bottom: false, child: page),
+        ),
       );
     }
-    return SafeArea(
-      bottom: false,
-      child: VpFitPage.list(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // As tall as Recents' and Messages' title rows, so the title
-                // doesn't jump between tabs.
-                const VpPageTitle('Contacts', trailing: SizedBox(height: 48)),
-                const SizedBox(height: 12),
-                _search(context, me?.tenantName),
-                const SizedBox(height: 12),
-                _tabs(tab),
-              ],
-            ),
-          ),
-          VpFit.list(child: _tabList(tab, q, wide: false)),
-        ],
-      ),
-    );
+    return _phoneList(context, tab, q, me?.tenantName);
   }
+
+  /// The phone's list, full width under the title.
+  Widget _phoneList(
+    BuildContext context,
+    ContactsTab tab,
+    String q,
+    String? tenant,
+  ) => SafeArea(
+    bottom: false,
+    child: VpFitPage.list(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // As tall as Recents' and Messages' title rows, so the title
+              // doesn't jump between tabs.
+              const VpPageTitle('Contacts', trailing: SizedBox(height: 48)),
+              const SizedBox(height: 12),
+              _search(context, tenant),
+              const SizedBox(height: 12),
+              _tabs(tab),
+            ],
+          ),
+        ),
+        VpFit.list(child: _tabList(tab, q, wide: false)),
+      ],
+    ),
+  );
 }
 
 /// What a tab has picked: a colleague (Colleagues, Teams), or a phone
@@ -910,7 +947,7 @@ class _PhoneContacts extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final access = ref.watch(phoneAccessProvider);
     final shared = ref.watch(sharedContactsProvider).value ?? const [];
-    final phone = access == PhoneAccess.granted
+    final phone = access.canRead
         ? ref.watch(phoneContactsProvider).value ?? const <PhoneContact>[]
         : const <PhoneContact>[];
     final sharedShown = [
@@ -948,13 +985,16 @@ class _PhoneContacts extends ConsumerWidget {
               ),
         ],
         const VpBand('On this phone'),
+        if (access == PhoneAccess.limited) const _LimitedAccess(),
         switch (access) {
           PhoneAccess.unknown => const SizedBox(height: 48),
           PhoneAccess.refused => const _NoAccess(),
-          PhoneAccess.granted when phoneShown.isEmpty => VpEmpty(
+          // The note above says why.
+          PhoneAccess.limited when phone.isEmpty => const SizedBox.shrink(),
+          _ when phoneShown.isEmpty => VpEmpty(
             query.isEmpty ? 'No contacts on this phone.' : 'No one matches.',
           ),
-          PhoneAccess.granted => Column(
+          _ => Column(
             children: [
               for (final p in phoneShown)
                 _NumberRow(
@@ -970,6 +1010,32 @@ class _PhoneContacts extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// iPhone, limited access: the list is only what the person picked, and the
+/// app's page in Settings (Contacts) is where they change it.
+class _LimitedAccess extends ConsumerWidget {
+  const _LimitedAccess();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Only the contacts you picked are shown. To change them, open '
+          'Settings, then Contacts.',
+          style: vpMuted(context, size: 14, line: 20),
+        ),
+        const SizedBox(height: 4),
+        VpLink(
+          'Open Settings',
+          onTap: () => ref.read(micPermissionProvider).openSettings(),
+        ),
+      ],
+    ),
+  );
 }
 
 class _NoAccess extends ConsumerWidget {

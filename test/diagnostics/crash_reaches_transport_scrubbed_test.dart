@@ -300,6 +300,15 @@ void main() {
     expect(o.enableNativeCrashHandling, isFalse);
     expect(o.anrEnabled, isFalse);
     expect(o.enableAutoNativeBreadcrumbs, isFalse);
+    // The iPhone's native SDK: its own events never pass the Dart scrubber.
+    expect(o.enableAppHangTracking, isFalse);
+    expect(o.enableWatchdogTerminationTracking, isFalse);
+    expect(o.captureNativeFailedRequests, isFalse);
+    expect(o.recordHttpBreadcrumbs, isFalse);
+    // A session carries the installation's id (SentrySession.swift, "did").
+    expect(o.enableAutoSessionTracking, isFalse);
+    expect(o.replay.sessionSampleRate ?? 0, 0);
+    expect(o.replay.onErrorSampleRate ?? 0, 0);
   });
 
   test('off without a DSN (debug and test builds)', () {

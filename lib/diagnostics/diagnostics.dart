@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'scrubber.dart';
@@ -18,8 +19,11 @@ export 'scrubber.dart';
 /// Everything leaving the device is scrubbed by [DiagnosticsScrubber] twice:
 /// in `beforeSend` / `beforeBreadcrumb`, and again on the finished envelope in
 /// [ScrubbingTransport] (which also covers attachments added to the scope).
-/// Native (Kotlin and C) crash capture is off: those events would bypass the
-/// Dart scrubber.
+/// Native crash capture (Kotlin and C, or Swift and C on iPhone) is off:
+/// those events would bypass the Dart scrubber. On iPhone every other native
+/// source of events and sessions is off too, and Apple's side sends the finished
+/// envelope as it is: it adds nothing without a session of its own
+/// (SentryHub.updateSessionState, sentry-cocoa 9.37.1).
 abstract final class Diagnostics {
   static const dsn = String.fromEnvironment('SENTRY_DSN');
   static const _env = String.fromEnvironment('VP_ENV', defaultValue: 'dev');
@@ -103,6 +107,16 @@ abstract final class Diagnostics {
     o.enableNdkScopeSync = false;
     o.anrEnabled = false;
     o.enableTombstone = false;
+    // Only the iPhone's native SDK reads these three (sentry_flutter 10.9.0);
+    // the first two are on by default there, and anrEnabled doesn't cover
+    // them. A hang or a kill by the system would be reported natively, past
+    // the Dart scrubber, and breadcrumbs kept on disk for it.
+    o.enableAppHangTracking = false;
+    o.enableWatchdogTerminationTracking = false;
+    o.captureNativeFailedRequests = false;
+    // The native SDK's own notes of each URL; the app has no Sentry HTTP
+    // client on the Dart side.
+    o.recordHttpBreadcrumbs = false;
     o.enableAutoSessionTracking = false;
     o.enableAutoPerformanceTracing = false;
     o.enableFramesTracking = false;
@@ -123,6 +137,29 @@ abstract final class Diagnostics {
     hint.attachments.removeWhere((a) => DiagnosticsScrubber.addressBookKey.hasMatch(a.filename));
   }
 }
+
+/// Set by `tool/ios/release` in the iPhone builds that stay inside the company:
+/// those put on a phone by cable, and internal TestFlight. It refuses the
+/// define in a build for outside testers or the App Store.
+const internalBuildDefine = 'VP_INTERNAL';
+
+/// Whether holding a row in Me sends a test error. Nothing on the screen says
+/// so, and App Review wants no hidden features (guideline 2.5.19): an iPhone
+/// release build has it only when it says that it is internal, so one made any
+/// other way goes without. Android keeps it.
+bool offersTestError({
+  required TargetPlatform platform,
+  required bool release,
+  required bool internal,
+}) => platform != TargetPlatform.iOS || !release || internal;
+
+final testErrorProvider = Provider<bool>(
+  (_) => offersTestError(
+    platform: defaultTargetPlatform,
+    release: kReleaseMode,
+    internal: const bool.fromEnvironment(internalBuildDefine),
+  ),
+);
 
 /// The last gate before the SDK's own transport (HTTP, or the native SDK's
 /// on-disk queue): events are scrubbed again as JSON, text attachments are

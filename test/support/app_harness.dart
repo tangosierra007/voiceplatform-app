@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voiceplatform_app/app.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
+import 'package:voiceplatform_app/calls/dial_only.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/calls/me_state.dart';
 import 'package:voiceplatform_app/auth/app_lock.dart';
@@ -15,9 +16,11 @@ import 'package:voiceplatform_app/auth/links.dart';
 import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/auth/version.dart';
+import 'package:voiceplatform_app/diagnostics/diagnostics.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/platform/device_keys.dart';
 import 'package:voiceplatform_app/platform/phone.dart';
+import 'package:voiceplatform_app/engine/alerts.dart';
 import 'package:voiceplatform_app/engine/engine_provider.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
@@ -32,6 +35,7 @@ import 'package:voiceplatform_app/net/events.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
 import 'package:voiceplatform_app/shell/shell_status.dart';
 import 'package:voiceplatform_app/theme/theme_preference.dart';
+import 'package:vp_linphone/vp_linphone.dart' show VpCommandFailure;
 
 import '../../tool/mock_server/fixtures.dart' as fx;
 import 'call_fakes.dart';
@@ -88,6 +92,12 @@ Future<Widget> appUnderTest({
   RegisterNow? registerNow,
   DeskPhoneCall? deskPhone,
   EngineUi? ui,
+
+  /// iPhone: commands that fail after they were accepted.
+  Stream<VpCommandFailure>? failures,
+
+  /// iPhone: ordinary notifications, over a faked channel.
+  VpAlerts? alerts,
   StatusStatus? myStatus = StatusStatus.available,
   FakeMediaPlayer? player,
   FixedPhoneContacts? phoneSource,
@@ -101,6 +111,7 @@ Future<Widget> appUnderTest({
   FakeExtras? extras,
   PresetStatus? statusController,
   Future<String?> Function()? sendCallLogs,
+  String platform = 'android',
 
   /// Recents in place of the fixture calls.
   List<HistoryEntry>? history,
@@ -132,8 +143,14 @@ Future<Widget> appUnderTest({
   List<Message> Function(String id)? threadMessages,
   List<SmsLine> Function()? smsLines,
 
+  /// A lab build's list (dial_only.dart).
+  Set<String>? dialOnly,
+
   /// How long the lists wait once the stream is back (auto_refresh.dart).
   Duration refreshSpread = Duration.zero,
+
+  /// False as in an iPhone build for outside testers or the App Store.
+  bool? testError,
 }) async {
   SharedPreferences.setMockInitialValues({
     if (theme != ThemePreference.system)
@@ -151,6 +168,8 @@ Future<Widget> appUnderTest({
       sharedPreferencesProvider.overrideWithValue(sp),
       if (status != null) shellStatusProvider.overrideWithValue(status),
       callEngineProvider.overrideWithValue(e),
+      dialOnlyProvider.overrideWithValue(dialOnly),
+      if (testError != null) testErrorProvider.overrideWithValue(testError),
       liveEventsProvider.overrideWithValue(live ?? quietLiveEvents()),
       refreshSpreadProvider.overrideWithValue(() => refreshSpread),
       if (!realAuth)
@@ -171,7 +190,7 @@ Future<Widget> appUnderTest({
       apiConfigProvider.overrideWithValue(
         ApiConfig(
           baseUrl: 'http://127.0.0.1:9/app/v1',
-          platform: 'android',
+          platform: platform,
           appVersion: appVersion,
           appBuild: appBuild,
           deviceModel: 'Pixel 8',
@@ -193,7 +212,9 @@ Future<Widget> appUnderTest({
         accessTokenProvider.overrideWith(() => _PresetToken(accessToken)),
       micPermissionProvider.overrideWithValue(mic ?? FakeMic()),
       if (ui != null) engineUiProvider.overrideWithValue(ui),
+      if (failures != null) commandFailuresProvider.overrideWithValue(failures),
       if (comings != null) callsComingProvider.overrideWithValue(comings),
+      if (alerts != null) alertsProvider.overrideWithValue(alerts),
       deskPhoneCallProvider.overrideWithValue(
         deskPhone ?? (n, id) async => 'Desk phone 202',
       ),

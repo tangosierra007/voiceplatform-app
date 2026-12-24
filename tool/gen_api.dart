@@ -33,6 +33,7 @@ Future<void> main() async {
   await _run(['run', 'swagger_parser', '-f', configPath]);
   await _run(['run', 'build_runner', 'build', '--delete-conflicting-outputs']);
   _silenceGeneratorWarnings(api);
+  _passErrorLogger(api);
   await _readEachEntry(api);
 }
 
@@ -86,6 +87,43 @@ Future<void> _readEachEntry(Directory api) async {
     exit(1);
   }
   await _run(['format', ...changed]);
+}
+
+/// Retrofit's clients tell a [ParseErrorLogger] of an answer they can't read,
+/// but swagger_parser's factories and root client have no way to give them one
+/// (lib/net/api_log.dart).
+void _passErrorLogger(Directory api) {
+  const type = 'ParseErrorLogger? errorLogger';
+  for (final f in api.listSync(recursive: true).whereType<File>()) {
+    if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
+    final src = f.readAsStringSync();
+    final out = f.path.endsWith('app_api.dart')
+        ? src
+              .replaceFirst(
+                "import 'package:dio/dio.dart';\n",
+                "import 'package:dio/dio.dart';\n"
+                    "import 'package:retrofit/retrofit.dart';\n",
+              )
+              .replaceFirst(
+                '    String? baseUrl,\n  })  : _dio = dio,\n',
+                '    String? baseUrl,\n    $type,\n  })  : _dio = dio,\n'
+                    '        _errorLogger = errorLogger,\n',
+              )
+              .replaceFirst(
+                '  final String? _baseUrl;\n',
+                '  final String? _baseUrl;\n'
+                    '  final ParseErrorLogger? _errorLogger;\n',
+              )
+              .replaceAll(
+                'baseUrl: _baseUrl)',
+                'baseUrl: _baseUrl, errorLogger: _errorLogger)',
+              )
+        : src.replaceAllMapped(
+            RegExp(r'(factory \w+Client\(Dio dio, \{String\? baseUrl)\}'),
+            (m) => '${m[1]}, $type}',
+          );
+    if (out != src) f.writeAsStringSync(out);
+  }
 }
 
 /// swagger_parser names an inline enum parameter after the parameter alone,

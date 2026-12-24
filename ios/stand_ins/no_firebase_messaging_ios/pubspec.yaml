@@ -1,0 +1,21 @@
+name: no_firebase_messaging_ios
+description: >-
+  Keeps Firebase Messaging, and its notification delegate, out of the iPhone app.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.7
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    implements: firebase_messaging
+    platforms:
+      ios:
+        # Nothing to build or register: no class, no Package.swift, no podspec.
+        ffiPlugin: true
