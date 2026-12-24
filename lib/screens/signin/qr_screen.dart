@@ -61,6 +61,10 @@ class _QrScreenState extends ConsumerState<QrScreen> {
     if (mounted) setState(() => _noCamera = error != null);
   }
 
+  /// The code the platform has refused. The camera reads it again every second
+  /// for as long as it's in view.
+  String? _refused;
+
   Future<void> _onScan(Code code) async {
     if (_busy) return;
     final token = qrSignInToken(code.text ?? '');
@@ -68,6 +72,7 @@ class _QrScreenState extends ConsumerState<QrScreen> {
       setState(() => _message = "That isn't a VoicePlatform sign-in code.");
       return;
     }
+    if (token == _refused) return;
     setState(() {
       _busy = true;
       _message = null;
@@ -75,6 +80,9 @@ class _QrScreenState extends ConsumerState<QrScreen> {
     try {
       await ref.read(authProvider.notifier).completeWithQr(token);
     } on SignInFailure catch (e) {
+      // With no answer, or one that isn't the platform's, it may still be good:
+      // tried again.
+      if (e.message != SignInFailure.offline) _refused = token;
       if (mounted && e.message.isNotEmpty) setState(() => _message = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -84,6 +92,11 @@ class _QrScreenState extends ConsumerState<QrScreen> {
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewPaddingOf(context);
+    // An email's link that failed, tapped with this page open.
+    ref.listen(authProvider, (_, s) {
+      final notice = s is NotSignedIn ? s.notice : null;
+      if (notice != null) setState(() => _message = notice);
+    });
     return Theme(
       data: AppTheme.callScreen(),
       child: Scaffold(
@@ -144,7 +157,7 @@ class _QrScreenState extends ConsumerState<QrScreen> {
                             _busy
                                 ? 'Signing in'
                                 : _noCamera
-                                ? _cameraOff
+                                ? [?_message, _cameraOff].join('\n\n')
                                 : _message ?? 'In the portal, open "Sign in the VoicePlatform app" and point the camera at the code.',
                             style: VpType.body.copyWith(
                               color: VpPalette.grey100,

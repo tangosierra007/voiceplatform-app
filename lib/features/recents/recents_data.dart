@@ -177,6 +177,23 @@ final markHistorySeenProvider = Provider<Future<void> Function()>(
       () => markHistorySeen(ref),
 );
 
+/// Recents comes back on the screen because a call ended, not because somebody
+/// opened it: the phone may be in a pocket, and the call just missed isn't seen.
+class ReturnFromCall {
+  bool _due = false;
+
+  void toRecents() => _due = true;
+
+  /// Whether this showing is one, asked once per showing.
+  bool take() {
+    final due = _due;
+    _due = false;
+    return due;
+  }
+}
+
+final returnFromCallProvider = Provider((_) => ReturnFromCall());
+
 /// Voicemail boxes the user may open: Mine and shared ones, with counts.
 final voicemailBoxesProvider = FutureProvider.autoDispose<List<VoicemailBox>>((
   ref,

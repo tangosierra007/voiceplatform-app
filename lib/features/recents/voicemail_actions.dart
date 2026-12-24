@@ -36,7 +36,11 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
 
   MediaPlayer get _player => ref.read(mediaPlayerProvider);
 
-  /// Play or pause [m]. A fresh signed URL each time it is loaded: the URL
+  /// The message asked for last, while it loads; null once nobody waits for it.
+  VoicemailMessage? _wanted;
+
+  /// Play or pause [m]. Throws when it can't be played, unless by then nobody
+  /// waits for it: Recents was left, or another one asked for. A fresh signed URL each time it is loaded: the URL
   /// lasts 5 minutes and the audio is streamed, never kept (APP8).
   Future<void> toggle(VoicemailMessage m) async {
     final p = _player;
@@ -46,16 +50,32 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
       if (p.state.playing) return p.pause();
       return p.play();
     }
+    _wanted = m;
+    try {
+      await _load(m);
+    } catch (_) {
+      if (_wanted == m) rethrow;
+    }
+  }
+
+  Future<void> _load(VoicemailMessage m) async {
+    final p = _player;
     final api = ref.read(appApiProvider);
     final signed = await api.voicemail.postVoicemailMessagesIdMediaUrl(
       id: m.id,
     );
+    // Recents was left, or another was asked for, before the answer.
+    if (_wanted != m) return;
     final (url, headers) = mediaRequest(
       signed.url,
       ref.read(apiConfigProvider),
       ref.read(accessTokenProvider),
     );
     await p.open(url, headers);
+    if (_wanted != m) {
+      if (_wanted == null) await p.stop();
+      return;
+    }
     ref.read(mediaOwnerProvider.notifier).set('voicemail:${m.id}');
     state = VoicemailPlayerState(loadedId: m.id, speaker: state.speaker);
     await p.setSpeaker(state.speaker);
@@ -97,6 +117,7 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
   /// Delete [m]; a new one takes one off the counts at once. Throws when
   /// the server refused it (the counts are back as the server has them).
   Future<void> delete(VoicemailMessage m) async {
+    if (_wanted?.id == m.id) _wanted = null;
     if (state.loadedId == m.id) {
       await _player.stop();
       state = VoicemailPlayerState(speaker: state.speaker);
@@ -114,7 +135,7 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
   /// Applies [delta] to the new counts at once, sends [change], then reads
   /// every count again (history, boxes, messages, `/me`) and drops the
   /// local change: from then on the counts are the server's. Rethrows the
-  /// server's refusal once that is done.
+  /// server's refusal, with the local change dropped already.
   Future<void> _counted(
     VoicemailMessage m,
     int delta,
@@ -130,6 +151,7 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
     } catch (e, s) {
       failed = e;
       trace = s;
+      pending.remove(m.id);
     }
     // What the reads below will include: this change and any other the
     // server took before them (two changes in flight).
@@ -142,6 +164,9 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
     ref.invalidate(callsWithProvider);
     ref.read(liveBadgesProvider.notifier).forget();
     ref.invalidate(meProvider);
+    // Said at once: with no network the reads below are tried for 40 seconds.
+    // (The API's own Error model hides dart:core's here.)
+    if (failed != null) return Future<void>.error(failed, trace);
     await Future.wait<Object?>([
       for (final f in [
         ref.read(historyProvider(RecentsFilter.all).future),
@@ -154,12 +179,11 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
       ..settle(VoicemailCount.history, upTo: upTo)
       ..settle(VoicemailCount.boxes, upTo: upTo)
       ..remove(m.id);
-    // (The API's own Error model hides dart:core's here.)
-    if (failed != null) await Future<void>.error(failed, trace);
   }
 
   /// Leaving Recents stops playback.
   Future<void> stop() async {
+    _wanted = null;
     if (state.loadedId == null) return;
     await _player.stop();
     state = VoicemailPlayerState(speaker: state.speaker);

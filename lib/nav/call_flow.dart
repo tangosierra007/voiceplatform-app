@@ -8,6 +8,7 @@ import 'package:vp_linphone/vp_linphone.dart' show VpUiRequest, VpUiRequestKind;
 import '../calls/call_actions.dart';
 import '../engine/engine_provider.dart';
 import '../engine/phone_extras.dart';
+import '../features/recents/recents_data.dart' show returnFromCallProvider;
 import 'routes.dart';
 
 /// Moves between the tabs and the call screens as the engine's calls change:
@@ -201,6 +202,9 @@ class _CallFlowState extends ConsumerState<CallFlow> {
           final to = _returnTo ?? Routes.keypad;
           _returnTo = null;
           if (!isCallRoute(here)) return;
+          if (Uri.parse(to).path == Routes.recents) {
+            ref.read(returnFromCallProvider).toRecents();
+          }
           router.go(to);
           // B989: a call opened from its notification over another app or
           // the lock screen hands the phone back there, as the phone's own

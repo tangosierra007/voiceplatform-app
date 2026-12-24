@@ -198,10 +198,11 @@ class PhoneEngine implements CallEngine {
   void farRings(String id) =>
       _farEnd(id, {CallState.dialling}, (c) => _set(c, CallState.ringing));
 
-  void farAnswers(String id) => _farEnd(id, {
-    CallState.dialling,
-    CallState.ringing,
-  }, (c) => _set(c, CallState.connected));
+  void farAnswers(String id) =>
+      _farEnd(id, {CallState.dialling, CallState.ringing}, (c) {
+        _holdOthers(c);
+        _set(c, CallState.connected);
+      });
 
   void farHolds(String id) => _farEnd(id, {
     CallState.connected,

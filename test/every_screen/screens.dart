@@ -314,6 +314,13 @@ final appScreens = <AppScreen>[
     }
     expect(find.text('Open Settings'), findsOneWidget);
   }),
+  AppScreen("The app couldn't finish opening", (s) async {
+    await s.start(
+      (e) =>
+          appUnderTest(engine: e, auth: const AuthStarting(unreadable: true)),
+    );
+    expect(find.text('Try again'), findsOneWidget);
+  }),
   AppScreen('Basic licence', (s) async {
     await s.start(
       (e) =>

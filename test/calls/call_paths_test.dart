@@ -325,6 +325,24 @@ void main() {
     }, variant: _phones);
   }
 
+  testWidgets('Talk first, and back with the caller meanwhile: the caller is '
+      'not said to be on hold', (t) async {
+    final e = await _open(t);
+    final caller = await _answered(t, e, '+61491570006');
+    await t.tap(find.bySemanticsLabel('Transfer'));
+    await _settle(t);
+    await t.tap(find.bySemanticsLabel(RegExp('^Mia Rossi')));
+    await t.pump();
+    await t.tap(find.text('Talk to Mia first'));
+    await _settle(t);
+    expect(find.textContaining('· on hold, to transfer'), findsOneWidget);
+    await e.resume(caller);
+    await _settle(t);
+    expect(find.textContaining('· on hold'), findsNothing);
+    expect(find.textContaining('· connected'), findsOneWidget);
+    await _close(t, e);
+  }, variant: _phones);
+
   testWidgets('Talk first, and the caller hangs up as it goes out: nobody to '
       'transfer', (t) async {
     final e = await _open(t);
