@@ -113,12 +113,13 @@ class CallNotice extends Notifier<String?> {
     } on NoSuchCall {
       return false;
     } on CallEngineError {
-      if (ref.mounted) say(refused);
+      say(refused);
       return false;
     }
   }
 
   void say(String text) {
+    if (!ref.mounted) return;
     state = text;
     _clear?.cancel();
     _clear = Timer(shownFor, () => state = null);

@@ -105,7 +105,9 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           iconSize: 30,
           background: VpCallColours.hangUp,
           iconColour: VpCallColours.onControl,
-          onPressed: () => _engine.hangup(call.id),
+          onPressed: () => ref
+              .read(callNoticeProvider.notifier)
+              .guard(() => _engine.hangup(call.id), _hangUpRefused),
         ),
       ),
       children: [
@@ -115,6 +117,8 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
             call: o,
             matcher: matcher,
             isTransfer: isConsult && o.id == transfer.$1,
+            // Only a merge has two live calls.
+            isMerged: connected,
           ),
           const VpFit.gap(10, least: 6),
         ],
@@ -416,9 +420,9 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     ];
   }
 
-  /// A refused key is said. With the call connected there is nothing to say:
-  /// that is Android's engine, which refuses a key pressed within 200 ms of the
-  /// last (LinphoneEngine.kt, "DTMF failed"), and the user can only press on.
+  /// A refused key is said. Not when the call is connected: whatever refused it
+  /// has passed, and the user can only press on. Both engines queue the keys, so
+  /// a key pressed soon after another isn't refused (`EngineTones`).
   Future<void> _sendKey(String callId, String key) async {
     try {
       await _engine.sendDtmf(callId, key);
@@ -479,6 +483,7 @@ const transferRefused =
 const transferNotYet =
     "The transfer hasn't gone through yet. The caller is still on hold.";
 const _routeRefused = "Couldn't change where the call plays.";
+const _hangUpRefused = "Couldn't hang up. Try again.";
 const _keyRefused = "Couldn't send that key.";
 
 /// Where the call plays, in words.
@@ -509,7 +514,10 @@ Future<void> showAudioRouteSheet(
           for (final r in AudioRoute.values)
             if (routes.contains(r))
               ListTile(
-                title: Text(audioRouteName(r)),
+                title: VpWordSafeText(
+                  audioRouteName(r),
+                  style: const TextStyle(),
+                ),
                 trailing: r == current ? const Icon(Icons.check) : null,
                 selected: r == current,
                 onTap: () {
@@ -528,27 +536,43 @@ Future<void> showAudioRouteSheet(
   ),
 );
 
-/// The other call: on hold, with a tap to swap to it.
+/// The other call: on hold, with a tap to swap to it. Merged, both are connected,
+/// and a tap only shows it, as it does a live call from the screen of the one on
+/// hold.
 class _HeldBar extends ConsumerWidget {
   const _HeldBar({
     required this.call,
     required this.matcher,
     required this.isTransfer,
+    required this.isMerged,
   });
   final CallSnapshot call;
   final ContactMatcher matcher;
   final bool isTransfer;
 
+  /// With the call on the screen, if this one is live.
+  final bool isMerged;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final name = callTitle(call, callerName(call, matcher));
 
+    final live = call.state == CallState.connected;
+    final calling =
+        call.state == CallState.dialling || call.state == CallState.ringing;
     final text = isTransfer
         ? '$name · on hold, to transfer'
+        : live
+        ? isMerged
+              ? '$name · on this call'
+              : '$name · connected'
+        : calling
+        ? '$name · calling'
         : '$name · on hold';
+    final action = live ? 'Show' : 'Swap';
     return Semantics(
       button: true,
-      label: '$text. Swap to this call',
+      label: live ? '$text. Show this call' : '$text. Swap to this call',
       excludeSemantics: true,
       onTap: () => _swap(context, ref),
       child: Material(
@@ -563,7 +587,11 @@ class _HeldBar extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
               children: [
-                VpSvgIcon(VpIcon.hold, size: 18, colour: VpCallColours.muted),
+                VpSvgIcon(
+                  live || calling ? VpIcon.phone : VpIcon.hold,
+                  size: 18,
+                  colour: VpCallColours.muted,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -574,7 +602,7 @@ class _HeldBar extends ConsumerWidget {
                   ),
                 ),
                 Text(
-                  'Swap',
+                  action,
                   style: callText(
                     13,
                     weight: FontWeight.w700,
@@ -590,7 +618,13 @@ class _HeldBar extends ConsumerWidget {
   }
 
   Future<void> _swap(BuildContext context, WidgetRef ref) async {
+    // Holding one of two merged calls holds both.
+    if (call.state == CallState.connected) {
+      return backToCall(context, ref, call.id);
+    }
     final engine = ref.read(callEngineProvider);
+    // It has just ended: nothing to put this one on hold for.
+    if (!engine.activeCalls.any((c) => c.id == call.id)) return;
     final swapped = await ref.read(callNoticeProvider.notifier).guard(() async {
       for (final c in engine.activeCalls) {
         if (c.id != call.id && c.state == CallState.connected) {
@@ -599,7 +633,7 @@ class _HeldBar extends ConsumerWidget {
       }
       if (call.state == CallState.heldByMe) await engine.resume(call.id);
     }, "Couldn't swap calls. Try again.");
-    if (swapped && context.mounted) context.go(Routes.inCall(call.id));
+    if (swapped && context.mounted) backToCall(context, ref, call.id);
   }
 }
 

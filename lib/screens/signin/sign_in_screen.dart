@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -90,8 +92,12 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                       const SizedBox(height: 18 + 30),
                       Semantics(
                         header: true,
-                        child: Text(
+                        child: VpWordSafeText(
                           'Sign in with your work email',
+                          // Its sides are 28, and it is measured before it is laid out.
+                          width:
+                              math.min(420, MediaQuery.sizeOf(context).width) -
+                              2 * 28,
                           style: vpTitle(context, size: 32, line: 38),
                         ),
                       ),

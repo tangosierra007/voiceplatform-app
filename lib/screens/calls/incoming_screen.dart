@@ -14,6 +14,49 @@ import '../../widgets/vp_icons.dart';
 import 'call_widgets.dart';
 import 'microphone_sheet.dart';
 
+/// What [CallNotice] says when one of the three buttons is refused.
+const answerRefused = "Couldn't answer. Try again.";
+const _notRefused = "Couldn't decline the call. Try again.";
+const _notSent = "Couldn't send the call to voicemail. Try again.";
+
+/// The taps the engine has taken, or not answered yet: by call and by what a
+/// refusal would say, and when.
+final _tapsProvider = Provider<Map<(String, String), DateTime>>((ref) => {});
+
+/// How long a call may take to stop ringing once the engine has taken the tap.
+const _slowest = Duration(seconds: 5);
+
+/// Runs [action] for [callId], and says [refusal] if the call still rings a
+/// moment later. Not for the second half of a double tap, which is refused as
+/// well: the first goes through, however long the phone takes over it.
+Future<void> _whileRinging(
+  ProviderRead read,
+  String callId,
+  Future<void> Function() action,
+  String refusal,
+) async {
+  final engine = read(callEngineProvider);
+  final notice = read(callNoticeProvider.notifier);
+  final taps = read(_tapsProvider);
+  final now = read(clockProvider);
+  final tap = (callId, refusal);
+  bool isTaken() =>
+      taps[tap] != null && now().difference(taps[tap]!) < _slowest;
+  final isFirst = !isTaken();
+  if (isFirst) taps[tap] = now();
+  try {
+    await action();
+  } on CallEngineError catch (e) {
+    if (isFirst) taps.remove(tap);
+    if (e is MicrophoneDenied) rethrow;
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final rings = engine.activeCalls.any(
+      (c) => c.id == callId && c.state == CallState.incoming,
+    );
+    if (rings && !isTaken()) notice.say(refusal);
+  }
+}
+
 /// AppIncoming: which number or group was called, who else is ringing, the
 /// repeat-caller pill and "Last answered by", then Decline, To voicemail and
 /// Answer. Ink in both themes. A phone contact's name shows on the device
@@ -34,6 +77,8 @@ class IncomingScreen extends ConsumerWidget {
     final call = ref.watch(callSnapshotProvider(callId)).value;
     if (call == null) return const CallScaffold(child: SizedBox.expand());
     final engine = ref.read(callEngineProvider);
+    Future<void> ask(Future<void> Function(String) action, String refusal) =>
+        _whileRinging(ref.read, callId, () => action(callId), refusal);
     final local = callerName(call, ref.watch(contactMatcherProvider));
 
     final info = call.incoming;
@@ -90,7 +135,7 @@ class IncomingScreen extends ConsumerWidget {
                     iconSize: 30,
                     background: VpCallColours.hangUp,
                     iconColour: VpCallColours.onControl,
-                    onPressed: () => engine.decline(callId),
+                    onPressed: () => ask(engine.decline, _notRefused),
                   ),
                 ),
                 Flexible(
@@ -98,7 +143,7 @@ class IncomingScreen extends ConsumerWidget {
                     label: 'To voicemail',
                     icon: VpIcon.voicemail,
                     iconSize: 28,
-                    onPressed: () => engine.toVoicemail(callId),
+                    onPressed: () => ask(engine.toVoicemail, _notSent),
                   ),
                 ),
                 Flexible(
@@ -183,10 +228,11 @@ class IncomingScreen extends ConsumerWidget {
   /// for an incoming call); back with it on, the call is answered.
   Future<void> _answer(BuildContext context, WidgetRef ref) async {
     final mic = ref.read(micPermissionProvider);
+    final engine = ref.read(callEngineProvider);
+    // The screen may go while the phone asks for the microphone.
+    final read = ProviderScope.containerOf(context, listen: false).read;
     final number =
-        ref
-            .read(callEngineProvider)
-            .activeCalls
+        engine.activeCalls
             .where((c) => c.id == callId)
             .firstOrNull
             ?.remoteNumber ??
@@ -205,7 +251,12 @@ class IncomingScreen extends ConsumerWidget {
     // BLUETOOTH_CONNECT is asked by CallFlow once the call connects, so no
     // system dialog stands between Answer and the caller.
     try {
-      await ref.read(callEngineProvider).answer(callId);
+      await _whileRinging(
+        read,
+        callId,
+        () => engine.answer(callId),
+        answerRefused,
+      );
     } on MicrophoneDenied {
       await refused();
     }

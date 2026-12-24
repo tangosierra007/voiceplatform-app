@@ -31,6 +31,57 @@ TextStyle vpMuted(BuildContext context, {double size = 15, double line = 22}) =>
 double vpBottomInset(BuildContext context) =>
     math.max(34, MediaQuery.viewPaddingOf(context).bottom);
 
+/// The accessibility text sizes of an iPhone, over 200% and up to 310%, where
+/// a row has no room for two things side by side. Android stops at 200%.
+bool vpLargestText(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(10) > 20;
+
+/// Headings and the words on buttons grow to twice their size and no further,
+/// as iOS's own do: they are large already, and at 310% one word fills the
+/// screen. What there is to read keeps growing.
+TextScaler vpHeadScaler(BuildContext context) =>
+    MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2);
+
+/// A question with its answers. The words scroll when they don't fit, with the
+/// answers under them in view, and grow to twice their size at the most.
+Future<bool?> vpAsk(
+  BuildContext context, {
+  required String title,
+  required String text,
+  required String yes,
+  String no = 'Cancel',
+}) => showDialog<bool>(
+  context: context,
+  builder: (d) => MediaQuery.withClampedTextScaling(
+    maxScaleFactor: 2,
+    child: AlertDialog(
+      scrollable: true,
+      title: Semantics(
+        header: true,
+        child: VpWordSafeText(
+          title,
+          // The dialog's sides, and its own padding.
+          width: math.min(560, MediaQuery.sizeOf(d).width) - 2 * (40 + 24),
+          style:
+              DialogTheme.of(d).titleTextStyle ??
+              Theme.of(d).textTheme.headlineSmall!,
+        ),
+      ),
+      content: Text(text),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(d).pop(false),
+          child: Text(no),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(d).pop(true),
+          child: Text(yes),
+        ),
+      ],
+    ),
+  ),
+);
+
 enum VpButtonKind { primary, outline, ghost }
 
 /// `.vp-btn`: Unbounded 700, 8 px radius, 2 px border. `--lg` is 15 px text;
@@ -151,21 +202,29 @@ class VpButton extends StatelessWidget {
                       VpSvgIcon(icon!, size: dense ? 16 : 20, colour: fg),
                     if (busy || icon != null) const SizedBox(width: VpSpace.s2),
                     Flexible(
-                      // At large text one word ("Speaker") shrinks rather
-                      // than breaks in a narrow button; otherwise, and with
-                      // several words, it wraps between words as before.
+                      // On a narrow phone or at large text, one word
+                      // ("Speaker") shrinks rather than breaks; otherwise, and
+                      // with several words, it wraps between words as before.
                       child:
                           label.contains(' ') ||
-                              MediaQuery.textScalerOf(context).scale(10) <= 13
+                              (MediaQuery.textScalerOf(context).scale(10) <=
+                                      13 &&
+                                  MediaQuery.sizeOf(context).width >= 360)
                           ? Text(
                               label,
                               style: text,
                               textAlign: TextAlign.center,
+                              textScaler: vpHeadScaler(context),
                               softWrap: true,
                             )
                           : FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: Text(label, style: text, maxLines: 1),
+                              child: Text(
+                                label,
+                                style: text,
+                                textScaler: vpHeadScaler(context),
+                                maxLines: 1,
+                              ),
                             ),
                     ),
                   ],
@@ -180,7 +239,7 @@ class VpButton extends StatelessWidget {
 }
 
 /// Text that wraps between words but never inside one (not for intrinsic
-/// sizing: it measures its box): at large text in a narrow box, a word wider
+/// sizing, as it measures its box, unless given its [width]): at large text in a narrow box, a word wider
 /// than the box ("Speaker", "Westgate") shrinks to fit instead of breaking
 /// ("Speake / r"). At sizes where every word fits, it is plain [Text]. A
 /// double-barrelled name may still wrap after its hyphen.
@@ -191,6 +250,8 @@ class VpWordSafeText extends StatelessWidget {
     required this.style,
     this.textAlign,
     this.maxLines,
+    this.width,
+    this.heading = true,
   });
 
   final String text;
@@ -198,45 +259,59 @@ class VpWordSafeText extends StatelessWidget {
   final TextAlign? textAlign;
   final int? maxLines;
 
+  /// The room it has, where a parent asks for its size before giving it any.
+  final double? width;
+
+  /// Stops growing at twice its size ([vpHeadScaler]). Other text isn't made
+  /// smaller than its ordinary size: a word too wide for that breaks, and the
+  /// others stay as large as they can.
+  final bool heading;
+
   @override
   Widget build(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context);
+    final scaler = heading
+        ? vpHeadScaler(context)
+        : MediaQuery.textScalerOf(context);
     final dir = Directionality.of(context);
     final merged = DefaultTextStyle.of(context).style.merge(style);
-    return LayoutBuilder(
-      builder: (context, box) {
-        var fit = 1.0;
-        if (box.maxWidth.isFinite) {
-          for (final word in text.split(RegExp(r'\s+|(?<=-)'))) {
-            if (word.isEmpty) continue;
-            final p = TextPainter(
-              text: TextSpan(text: word, style: merged),
-              textDirection: dir,
-              textScaler: scaler,
-              maxLines: 1,
-            )..layout();
-            if (p.width > box.maxWidth) {
-              fit = math.min(fit, box.maxWidth / p.width);
-            }
-            p.dispose();
+    final size = merged.fontSize ?? 14;
+    final scale = scaler.scale(size) / size;
+    // In a list, not below ordinary size: a word that doesn't fit there either
+    // is broken all the same, so it doesn't make the rest smaller.
+    final least = heading ? 0.0 : math.min(1, scale) / scale;
+    Widget fitted(double room) {
+      var fit = 1.0;
+      if (room.isFinite) {
+        for (final word in text.split(RegExp(r'\s+|(?<=-)'))) {
+          if (word.isEmpty) continue;
+          final p = TextPainter(
+            text: TextSpan(text: word, style: merged),
+            textDirection: dir,
+            textScaler: scaler,
+            maxLines: 1,
+          )..layout();
+          final fits = room / p.width;
+          if (fits < 1 && fits >= least) {
+            // A little less, so that rounding never tips it over.
+            fit = math.min(fit, math.max(least, fits * 0.98));
           }
+          p.dispose();
         }
-        final size = merged.fontSize ?? 14;
-        return Text(
-          text,
-          style: style,
-          textAlign: textAlign,
-          maxLines: maxLines,
-          overflow: maxLines == null ? null : TextOverflow.ellipsis,
-          softWrap: true,
-          // Shrunk just enough for the widest word to fit (floored a little
-          // so rounding never tips it over).
-          textScaler: fit >= 1
-              ? scaler
-              : TextScaler.linear(scaler.scale(size) / size * fit * 0.98),
-        );
-      },
-    );
+      }
+      return Text(
+        text,
+        style: style,
+        textAlign: textAlign,
+        maxLines: maxLines,
+        overflow: maxLines == null ? null : TextOverflow.ellipsis,
+        softWrap: true,
+        // Shrunk just enough for the widest word to fit.
+        textScaler: fit >= 1 ? scaler : TextScaler.linear(scale * fit),
+      );
+    }
+
+    if (width case final w?) return fitted(w);
+    return LayoutBuilder(builder: (context, box) => fitted(box.maxWidth));
   }
 }
 

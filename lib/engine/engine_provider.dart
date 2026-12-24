@@ -579,6 +579,10 @@ final engineSessionProvider = Provider<void>((ref) {
     apply(ref.read(authProvider), ref.read(accessTokenProvider));
   };
 
+  ref.listen<bool>(updateRequiredProvider.select((c) => c != null), (_, yes) {
+    // The timer stopped below the minimum, and the app may stay open.
+    if (!yes && !registered && ref.read(authProvider) is SignedIn) tryLater();
+  });
   ref.listen<AuthState>(
     authProvider,
     (_, s) => apply(s, ref.read(accessTokenProvider)),
