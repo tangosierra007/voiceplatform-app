@@ -268,8 +268,8 @@ class _Card extends StatelessWidget {
 bool _large(BuildContext context) =>
     MediaQuery.textScalerOf(context).scale(10) > 13;
 
-/// `.kv`: the label muted on the left, the value bold on the right, one
-/// line each; at large text the value under the label.
+/// `.kv`: the label muted on the left, the value bold on the right. A value
+/// too wide for what the label leaves goes under it, as all do at large text.
 class _Row extends StatelessWidget {
   const _Row({required this.label, required this.value});
   final String label;
@@ -287,7 +287,7 @@ class _Row extends StatelessWidget {
     );
     final what = Text(
       value,
-      maxLines: large ? 3 : 1,
+      maxLines: large ? 3 : 2,
       overflow: TextOverflow.ellipsis,
       textAlign: large ? TextAlign.left : TextAlign.right,
       textScaler: vpHeadScaler(context),
@@ -303,13 +303,10 @@ class _Row extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [name, what],
               )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Flexible(child: name),
-                  const SizedBox(width: 12),
-                  Flexible(child: what),
-                ],
+            : Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 12,
+                children: [name, what],
               ),
       ),
     );
