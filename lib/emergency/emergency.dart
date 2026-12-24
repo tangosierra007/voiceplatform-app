@@ -31,9 +31,33 @@ Future<String?> dialNumber(
   CallerId? callerId,
 }) => startCall(context, ref, number, callerId: callerId);
 
+/// Whether AppEmergency is open. A call that comes meanwhile rings on, and its
+/// screen waits until the person has closed the sheet (`CallFlow`): somebody may
+/// be about to tap Call.
+final emergencyOpenProvider = NotifierProvider<EmergencyOpen, bool>(
+  EmergencyOpen.new,
+);
+
+class EmergencyOpen extends Notifier<bool> {
+  int _sheets = 0;
+
+  @override
+  bool build() => false;
+
+  /// Until [sheet] is over, however it closed.
+  Future<void> during(Future<void> sheet) {
+    _sheets++;
+    state = true;
+    return sheet.whenComplete(() {
+      _sheets--;
+      if (ref.mounted) state = _sheets > 0;
+    });
+  }
+}
+
 /// AppEmergency, over the screen the number was dialled from.
 Future<void> showEmergencySheet(BuildContext context, String dialled) {
-  return showModalBottomSheet<void>(
+  final sheet = showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     // Over the whole screen, tab bar included, as the artboard draws it.
@@ -45,6 +69,15 @@ Future<void> showEmergencySheet(BuildContext context, String dialled) {
     elevation: 0,
     builder: (_) => EmergencySheet(dialled: dialled),
   );
+  // The sheet comes first: nothing here may keep it from opening.
+  try {
+    return ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(emergencyOpenProvider.notifier).during(sheet);
+  } catch (_) {
+    return sheet;
+  }
 }
 
 class EmergencySheet extends ConsumerStatefulWidget {
