@@ -16,7 +16,7 @@ part 'device_client.g.dart';
 
 @RestApi()
 abstract class DeviceClient {
-  factory DeviceClient(Dio dio, {String? baseUrl}) = _DeviceClient;
+  factory DeviceClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _DeviceClient;
 
   /// Signed-in devices and desk phones (AppMe, DeskDevices)
   @GET('/me/devices')

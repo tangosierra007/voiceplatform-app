@@ -20,14 +20,17 @@ import 'package:vp_linphone/vp_linphone.dart' show VpUiRequest, VpUiRequestKind;
 import '../support/app_harness.dart';
 import '../support/phone.dart';
 
-final _phones = TargetPlatformVariant.only(TargetPlatform.android);
+final _both = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
 
 class _Engine extends FakeCallEngine {
   _Engine()
     : super(outgoing: OutgoingScript.manual, registerAfter: Duration.zero);
 
-  /// Not null: [call] answers only once this is done. The app has heard of the
-  /// call by then, and shows it.
+  /// iPhone: [call] answers once CallKit has let the call out. The app has heard
+  /// of the call by then, and shows it.
   Completer<void>? sent;
   int called = 0;
   bool refuses = false;
@@ -173,7 +176,7 @@ void main() {
       CallState.heldByMe,
     );
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('Talk first: Complete transfer is there', (t) async {
     final e = await _open(t);
@@ -191,7 +194,7 @@ void main() {
     await _settle(t);
     expect(find.bySemanticsLabel('Complete transfer'), findsOneWidget);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('a double tap on Call makes one call, and says nothing', (
     t,
@@ -215,7 +218,7 @@ void main() {
     await _settle(t);
     expect(e.called, 2);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('a call comes as one is being made: it can be answered', (
     t,
@@ -228,7 +231,7 @@ void main() {
     expect(e.activeCalls, hasLength(2));
     expect(_here(t), Routes.incoming(second));
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('a third caller refused: back to the one being talked to, not to '
       'the one on hold', (t) async {
@@ -243,7 +246,7 @@ void main() {
     await _settle(t);
     expect(_here(t), Routes.inCall(talking));
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('merged calls: the other is not said to be on hold, and a tap on '
       'it holds nobody', (t) async {
@@ -262,7 +265,7 @@ void main() {
       (second, CallState.connected),
     ]);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('a call that ended on a tab: the next one goes back to where it '
       'found the user', (t) async {
@@ -281,7 +284,7 @@ void main() {
     await _settle(t);
     expect(_here(t), Routes.contacts);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('Answer that is refused is said', (t) async {
     final e = await _open(t);
@@ -293,7 +296,7 @@ void main() {
     await _settle(t);
     expect(find.text(answerRefused), findsOneWidget);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('a double tap on Answer says nothing', (t) async {
     final e = await _open(t);
@@ -306,7 +309,7 @@ void main() {
     expect(find.textContaining("Couldn't"), findsNothing);
     expect(e.activeCalls.single.state, CallState.connected);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   for (final button in ['Answer', 'Decline', 'To voicemail', 'Hang up']) {
     testWidgets('$button as the call ends is no error', (t) async {
@@ -322,7 +325,7 @@ void main() {
       await _settle(t);
       expect(_here(t), Routes.keypad);
       await _close(t, e);
-    }, variant: _phones);
+    }, variant: _both);
   }
 
   testWidgets('Talk first, and back with the caller meanwhile: the caller is '
@@ -341,7 +344,7 @@ void main() {
     expect(find.textContaining('· on hold'), findsNothing);
     expect(find.textContaining('· connected'), findsOneWidget);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('Talk first, and the caller hangs up as it goes out: nobody to '
       'transfer', (t) async {
@@ -363,7 +366,7 @@ void main() {
     expect(find.bySemanticsLabel('Complete transfer'), findsNothing);
     expect(find.bySemanticsLabel('Transfer'), findsOneWidget);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('the far end holds and comes back: the user stays on the keypad '
       'of Add call', (t) async {
@@ -377,7 +380,7 @@ void main() {
     await _settle(t);
     expect(_here(t), Routes.keypad);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('opened from the notice of a call that is over: the tabs', (
     t,
@@ -388,7 +391,7 @@ void main() {
     );
     expect(_here(t), Routes.keypad);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('Back to call, tapped as the call ends, opens no empty screen', (
     t,
@@ -403,7 +406,7 @@ void main() {
     await _settle(t);
     expect(_here(t), Routes.keypad);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('Swap, tapped as the caller on hold hangs up, leaves the other '
       'call as it is', (t) async {
@@ -418,7 +421,7 @@ void main() {
     expect(_here(t), Routes.inCall(talking));
     expect(e.activeCalls.single.state, CallState.connected);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets(
     "the microphone's sheet goes when another call takes the screen",
@@ -444,7 +447,7 @@ void main() {
       expect(_here(t), Routes.keypad);
       await _close(t, e);
     },
-    variant: _phones,
+    variant: _both,
   );
 
   testWidgets('Cancel in Transfer as the caller hangs up is no error', (
@@ -462,7 +465,7 @@ void main() {
     await _settle(t);
     expect(_here(t), Routes.keypad);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('Call, and the engine never answers: the next call can be made', (
     t,
@@ -482,7 +485,7 @@ void main() {
     expect(e.called, 2);
     expect(e.activeCalls.single.remoteNumber, '0491570156');
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   // Set, never typed.
   testWidgets('an emergency number while another call goes out: its sheet, at '
@@ -503,7 +506,7 @@ void main() {
     await _settle(t);
     expect(find.byType(EmergencySheet), findsOneWidget);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   for (final granted in [true, false]) {
     testWidgets(
@@ -538,7 +541,7 @@ void main() {
         expect(e.called, 1);
         await _close(t, e);
       },
-      variant: _phones,
+      variant: _both,
     );
   }
 
@@ -560,7 +563,7 @@ void main() {
     await _settle(t);
     expect(e.activeCalls.single.state, CallState.connected);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('Answer that the engine took and that led to nothing: refused '
       'later, it is said', (t) async {
@@ -577,7 +580,7 @@ void main() {
     await _settle(t);
     expect(find.text(answerRefused), findsOneWidget);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('on the screen of the call on hold: the live one is not said to '
       'be on this call', (t) async {
@@ -600,5 +603,5 @@ void main() {
       CallState.connected,
     ]);
     await _close(t, e);
-  }, variant: _phones);
+  }, variant: _both);
 }

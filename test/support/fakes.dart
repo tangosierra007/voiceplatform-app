@@ -8,10 +8,19 @@ import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/platform/device_keys.dart';
 import 'package:voiceplatform_app/platform/phone.dart';
 
-/// A device key that records what it signed. Not a real key.
+import '../../tool/mock_server/es256.dart';
+
+/// A device key in software, that records what it signed.
 class FakeDeviceKeys implements DeviceKeys {
+  /// One key for every fake phone: the mock server checks what it signs.
+  static final key = Es256TestKey('fake phone');
+
   final signed = <String>[];
   int deletes = 0;
+
+  /// How [sign] signs, for a phone that does it wrong.
+  String Function(Es256TestKey key, String message) signs = (key, m) =>
+      key.sign(m);
 
   /// What [sign] throws, [signErrors] times, or for good when that is null.
   Object? signError;
@@ -21,8 +30,7 @@ class FakeDeviceKeys implements DeviceKeys {
   bool signHangs = false;
 
   @override
-  Future<String> publicKey() async =>
-      'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE-fake-spki';
+  Future<String> publicKey() async => key.publicKey;
 
   @override
   Future<String> sign(String message) async {
@@ -34,7 +42,7 @@ class FakeDeviceKeys implements DeviceKeys {
       throw error;
     }
     signed.add(message);
-    return 'MEUCIQ-fake-signature';
+    return signs(key, message);
   }
 
   @override
@@ -47,6 +55,10 @@ class FakePhone implements PhoneLauncher {
   final dialled = <String>[];
   final opened = <String>[];
 
+  /// The build came from TestFlight, and that app is here.
+  bool hasTestFlight = false;
+  int testFlightOpened = 0;
+
   @override
   Future<bool> canDial() async => hasDialler;
 
@@ -55,16 +67,26 @@ class FakePhone implements PhoneLauncher {
 
   @override
   Future<void> openUrl(String url) async => opened.add(url);
+
+  @override
+  Future<bool> openTestFlight() async {
+    if (hasTestFlight) testFlightOpened++;
+    return hasTestFlight;
+  }
 }
 
 class FakeBiometrics implements Biometrics {
   FakeBiometrics({this.available = true, this.pass = true});
   bool available;
   bool pass;
+  bool touchId = false;
   int asked = 0;
 
   /// The phone can't say whether it has a screen lock.
   Object? availableError;
+
+  @override
+  Future<bool> isTouchId() async => touchId;
 
   @override
   Future<bool> isAvailable() async =>

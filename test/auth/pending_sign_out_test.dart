@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,7 +27,7 @@ const _refresh = 'POST /auth/refresh';
 const _qr = 'POST /auth/qr/complete';
 
 const _device = '6f1c2b9e-3a4d-4e5f-8a9b-0c1d2e3f4a5b';
-const _token = 'held-refresh-token';
+const _token = 'held-refresh-token-0123456789abcdef0123456789';
 const _held = StoredSession(deviceId: _device, refreshToken: _token);
 const _newDevice = '7a2d3c0f-4b5e-4f60-9bac-1d2e3f4a5b6c';
 
@@ -42,7 +43,7 @@ Map<String, Object?> _tokens(String n) => {
   'accessToken': 'access-$n',
   'accessExpiresAt': '2099-01-01T00:00:00.000Z',
   'refreshExpiresAt': '2099-01-01T00:00:00.000Z',
-  'refreshToken': 'refresh-$n',
+  'refreshToken': 'refresh-$n-0123456789abcdef0123456789',
 };
 
 Map<String, Object?> _session(String deviceId) => {
@@ -170,6 +171,7 @@ void main() {
       expect(sent(_late), hasLength(1));
     });
 
+    // IOS-49.
     test("dropped on 204 and on the platform's own refusal; kept on anything "
         'else', () async {
       const code = {'error': 'refresh_invalid', 'message': 'x'};
@@ -188,7 +190,7 @@ void main() {
         (404, web, true),
         (404, {'error': 'not_found', 'message': 'x'}, true),
         (408, code, true),
-        (426, {'platform': 'android', 'minimumVersion': '2.0.0'}, true),
+        (426, {'platform': 'ios', 'minimumVersion': '2.0.0'}, true),
         (429, {'error': 'rate_limited', 'message': 'x'}, true),
         (500, code, true),
         (503, {'error': 'rate_limited', 'message': 'x'}, true),
@@ -492,11 +494,14 @@ void main() {
     );
     final messenger = TestWidgetsFlutterBinding.instance.defaultBinaryMessenger;
     late Map<String, String> disk;
+    late List<Map<Object?, Object?>> options;
 
     setUp(() {
       disk = {};
+      options = [];
       messenger.setMockMethodCallHandler(channel, (call) async {
         final a = call.arguments as Map;
+        options.add(a['options'] as Map);
         final key = a['key'] as String?;
         switch (call.method) {
           case 'read':
@@ -509,7 +514,10 @@ void main() {
         return null;
       });
     });
-    tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    tearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      debugDefaultTargetPlatformOverride = null;
+    });
 
     test('in one item, away from the session, so half a record is never left '
         'and no start reads it as a session', () async {
@@ -525,6 +533,18 @@ void main() {
       expect(await s.read(), hasLength(2));
       await s.write([]);
       expect(disk, isEmpty);
+    });
+
+    test('iPhone: this device only, readable after the first unlock', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final s = SecurePendingSignOutStore();
+      await s.write([_record(_device, now)]);
+      await s.read();
+      expect(options, isNotEmpty);
+      for (final o in options) {
+        expect(o['accessibility'], 'first_unlock_this_device');
+        expect(o['synchronizable'], 'false');
+      }
     });
 
     test("something that isn't a record is nothing", () async {

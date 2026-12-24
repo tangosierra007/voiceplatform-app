@@ -19,7 +19,7 @@ part 'me_client.g.dart';
 
 @RestApi()
 abstract class MeClient {
-  factory MeClient(Dio dio, {String? baseUrl}) = _MeClient;
+  factory MeClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _MeClient;
 
   /// Who is signed in, and what they may do (AppMe header, tab gating)
   @GET('/me')

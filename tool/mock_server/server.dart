@@ -1,5 +1,5 @@
 // A mock of the app API (contracts/app-api.openapi.yaml) for the app's
-// screens, widget tests and manual runs. dart:io only, no packages.
+// screens, widget tests and manual runs. dart:io only, and package:crypto.
 //
 //   dart run tool/mock_server/main.dart [--port 3000] [--presence-every 5]
 //
@@ -11,12 +11,16 @@
 // Like the real API it wants `X-VP-App` on every request, a bearer token on
 // authenticated routes (any non-empty value), and answers 426 below the
 // minimum version. Mock-only sign-in values are in SignInFixtures.
+//
+// The device key's signatures are really checked, as the contract words them
+// (es256.dart): a wrong one is a 401 `refresh_invalid`, which signs the app out.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'es256.dart';
 import 'fixtures.dart';
 import 'paging.dart';
 
@@ -32,6 +36,9 @@ class MockServer {
     this.now,
     this.resendAfter,
     this.accessLifetime,
+    this.allow,
+    this.sipAccount,
+    this.onSignature,
   );
 
   final HttpServer _server;
@@ -45,10 +52,23 @@ class MockServer {
   final Duration resendAfter;
   final Duration accessLifetime;
 
+  /// The one other address that gets an answer; null answers everyone. This
+  /// computer always gets one.
+  final InternetAddress? allow;
+
+  /// The account `POST /devices/me/sip-credentials` hands out, read afresh each
+  /// time; null hands out one that registers nowhere.
+  final Map<String, Object?> Function()? sipAccount;
+
+  /// Told how each signed request went, in words with no token in them.
+  final void Function(String line)? onSignature;
+
   static const basePath = '/app/v1';
 
-  Uri get baseUri =>
-      Uri.parse('http://${_server.address.address}:${_server.port}$basePath');
+  bool _secure = false;
+  Uri get baseUri => Uri.parse(
+    '${_secure ? 'https' : 'http'}://${_server.address.address}:${_server.port}$basePath',
+  );
   int get port => _server.port;
 
   // ----- state
@@ -84,11 +104,15 @@ class MockServer {
     DateTime Function()? now,
     Duration resendAfter = const Duration(seconds: 60),
     Duration accessLifetime = const Duration(minutes: 15),
+    SecurityContext? tls,
+    InternetAddress? allow,
+    Map<String, Object?> Function()? sipAccount,
+    void Function(String line)? onSignature,
   }) async {
-    final server = await HttpServer.bind(
-      address ?? InternetAddress.loopbackIPv4,
-      port,
-    );
+    final at = address ?? InternetAddress.loopbackIPv4;
+    final server = tls == null
+        ? await HttpServer.bind(at, port)
+        : await HttpServer.bindSecure(at, port, tls);
     final mock = MockServer._(
       server,
       presenceEvery,
@@ -98,7 +122,10 @@ class MockServer {
       now ?? DateTime.now,
       resendAfter,
       accessLifetime,
-    );
+      allow,
+      sipAccount,
+      onSignature,
+    ).._secure = tls != null;
     final started = mock.now().toUtc();
     for (final c in colleagues) {
       if (c['ago'] != null) {
@@ -202,7 +229,18 @@ class MockServer {
     '^$basePath${path.replaceAll(RegExp(r'\{[a-zA-Z]+\}'), '([^/]+)')}\$',
   );
 
+  bool _mayAsk(HttpRequest req) {
+    final from = req.connectionInfo?.remoteAddress;
+    return allow == null ||
+        from != null &&
+            (from.isLoopback || from == allow || from == _server.address);
+  }
+
   Future<void> _handle(HttpRequest req) async {
+    if (!_mayAsk(req)) {
+      (await req.response.detachSocket(writeHeaders: false)).destroy();
+      return;
+    }
     final r = _Req(req);
     try {
       final path = req.uri.path;
@@ -385,12 +423,12 @@ class MockServer {
     return r.json(202, _accepted(r.params[0]));
   }
 
-  Map<String, Object?> _session(String email) {
+  Map<String, Object?> _session(String email, Es256PublicKey key) {
     final at = now().toUtc();
     final access = _token();
     final refresh = _token();
     _accessTokens[access] = at.add(accessLifetime);
-    _refreshTokens[refresh] = _RefreshState(email);
+    _refreshTokens[refresh] = _RefreshState(email, key);
     return {
       'accessToken': access,
       'accessExpiresAt': at.add(accessLifetime).toIso8601String(),
@@ -420,11 +458,17 @@ class MockServer {
   );
 
   /// What the account behind [email] gets once the code or link is right.
-  Future<void> _finish(_Req r, String email) {
+  Future<void> _finish(_Req r, String email, Es256PublicKey key) {
     if (email == SignInFixtures.basicEmail) return r.json(403, _basicRefusal());
     if (email == SignInFixtures.deviceLimitEmail) return _deviceLimit(r);
-    return r.json(200, _session(email));
+    return r.json(200, _session(email, key));
   }
+
+  Es256PublicKey? _key(Map<String, Object?> body) =>
+      Es256PublicKey.parse('${body['devicePublicKey']}');
+
+  static const _keyWanted =
+      'devicePublicKey: P-256, SPKI DER, base64url without padding';
 
   Future<void> _complete(_Req r) async {
     final body = await r.body();
@@ -440,6 +484,8 @@ class MockServer {
         'Exactly one of code or linkToken, with the secret, key and device',
       );
     }
+    final key = _key(body);
+    if (key == null) return r.error(400, 'validation', _keyWanted);
     final req = _requests[r.params[0]];
     // Without the secret of the phone that asked, nothing completes (APP1).
     if (req == null || req.secret != body['requestSecret']) {
@@ -489,7 +535,7 @@ class MockServer {
       );
     }
     req.used = true;
-    return _finish(r, req.email);
+    return _finish(r, req.email, key);
   }
 
   Future<void> _qrComplete(_Req r) async {
@@ -502,6 +548,8 @@ class MockServer {
         'qrToken and devicePublicKey are required',
       );
     }
+    final key = _key(body);
+    if (key == null) return r.error(400, 'validation', _keyWanted);
     if (_usedQr.contains(token)) {
       return r.error(
         410,
@@ -522,24 +570,53 @@ class MockServer {
       );
     }
     _usedQr.add(token);
-    return _finish(r, email);
+    return _finish(r, email, key);
+  }
+
+  /// Contract: `date-time`, and all times are RFC 3339 UTC.
+  static final _utc = RegExp(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$');
+
+  static bool _signedBody(Map<String, Object?> body) =>
+      body['deviceId'] is String &&
+      body['refreshToken'] is String &&
+      body['signature'] is String &&
+      _utc.hasMatch('${body['timestamp']}') &&
+      DateTime.tryParse('${body['timestamp']}') != null;
+
+  /// What is wrong with a signed request about a session this mock gave out,
+  /// or null. The signature is over the timestamp exactly as it was sent.
+  String? _wrong(
+    _RefreshState state,
+    Map<String, Object?> body, {
+    String prefix = '',
+  }) {
+    if (body['deviceId'] != uid(0x6, 1)) return 'another device id';
+    final message =
+        '$prefix${body['deviceId']}.${body['refreshToken']}.${body['timestamp']}';
+    return state.key.verify(message, body['signature']! as String)
+        ? null
+        : 'the signature is wrong';
+  }
+
+  Future<void> _refreshInvalid(_Req r, String why, [String? message]) {
+    onSignature?.call('${r.req.uri.path}: refused, $why');
+    return r.json(401, {
+      'error': 'refresh_invalid',
+      'message': message ?? 'Sign in again.',
+    });
   }
 
   Future<void> _refresh(_Req r) async {
     final body = await r.body();
     final token = body['refreshToken'];
-    final ts = DateTime.tryParse('${body['timestamp']}');
-    if (token is! String ||
-        body['deviceId'] is! String ||
-        ts == null ||
-        body['signature'] is! String ||
-        (body['signature'] as String).isEmpty) {
+    if (!_signedBody(body)) {
       return r.error(
         400,
         'validation',
         'deviceId, refreshToken, timestamp and signature are required',
       );
     }
+    // The two fixtures below were never given to a device, so no key is known.
     if (token == SignInFixtures.revokedRefreshToken) {
       return r.json(401, {
         'error': 'device_revoked',
@@ -556,15 +633,18 @@ class MockServer {
     if (token == SignInFixtures.otherForbiddenRefreshToken) {
       return r.json(403, {'error': 'forbidden', 'message': 'Blocked'});
     }
-    if (ts.difference(now()).abs() > const Duration(minutes: 2)) {
-      return r.error(400, 'validation', 'timestamp must be within 2 minutes');
-    }
     final state = _refreshTokens[token];
-    if (state == null) {
-      return r.json(401, {
-        'error': 'refresh_invalid',
-        'message': 'Sign in again.',
-      });
+    if (state == null) return _refreshInvalid(r, 'no such refresh token');
+    // Before anything is done to the session: a stranger's words change nothing.
+    final wrong = _wrong(state, body);
+    if (wrong != null) return _refreshInvalid(r, wrong);
+    final ts = DateTime.parse(body['timestamp']! as String);
+    if (ts.difference(now()).abs() > const Duration(minutes: 2)) {
+      return _refreshInvalid(
+        r,
+        'the clock is more than 2 minutes out',
+        "Check this phone's date and time",
+      );
     }
     if (state.rotated) {
       // Reuse of an old refresh token revokes the device (theft signal).
@@ -577,7 +657,8 @@ class MockServer {
       });
     }
     state.rotated = true;
-    final s = _session(state.email)
+    onSignature?.call('${r.req.uri.path}: 200, the signature is right');
+    final s = _session(state.email, state.key)
       ..remove('me')
       ..remove('deviceId');
     return r.json(200, s);
@@ -598,15 +679,11 @@ class MockServer {
   /// Answers every sign-out made offline with a 503 (for tests).
   bool lateSignOutDown = false;
 
-  /// The revoked fixture's token answers 401, as a token the platform
-  /// doesn't know does; anything else well formed is signed out (204).
+  /// Signed over `sign-out.` and the rest, within 30 days. A token already
+  /// replaced is still taken, when the signature is right.
   Future<void> _lateSignOut(_Req r) async {
     final body = await r.body();
-    if (body['deviceId'] is! String ||
-        body['refreshToken'] is! String ||
-        DateTime.tryParse('${body['timestamp']}') == null ||
-        body['signature'] is! String ||
-        (body['signature'] as String).isEmpty) {
+    if (!_signedBody(body)) {
       return r.error(
         400,
         'validation',
@@ -617,17 +694,23 @@ class MockServer {
     if (lateSignOutDown) {
       return r.error(503, 'unavailable', 'Try again later');
     }
-    if (body['refreshToken'] == SignInFixtures.revokedRefreshToken) {
-      return r.json(401, {
-        'error': 'refresh_invalid',
-        'message': 'Sign in again.',
-      });
+    final state = _refreshTokens[body['refreshToken']];
+    if (state == null) return _refreshInvalid(r, 'no such refresh token');
+    final wrong = _wrong(state, body, prefix: 'sign-out.');
+    if (wrong != null) return _refreshInvalid(r, wrong);
+    final ts = DateTime.parse(body['timestamp']! as String);
+    if (now().difference(ts) > const Duration(days: 30)) {
+      return _refreshInvalid(r, 'older than 30 days');
     }
+    onSignature?.call('${r.req.uri.path}: 204, the signature is right');
     return r.empty(204);
   }
 
   /// The last FCM token the app stored (for tests).
   String? lastPushToken;
+
+  /// Each one that was stored, as it was sent.
+  final pushTokens = <Map<String, dynamic>>[];
 
   Future<void> _putPushToken(_Req r) async {
     final body = await r.body();
@@ -635,6 +718,17 @@ class MockServer {
         body['token'] is! String) {
       return r.error(400, 'validation', 'provider and token are required');
     }
+    final apns = body['provider'] == 'apns';
+    if (!apns && (body.containsKey('environment') || body.containsKey('kind'))) {
+      return r.error(400, 'validation', 'environment and kind are APNs only');
+    }
+    if (apns &&
+        !RegExp(
+          r'^[0-9a-fA-F]{64,200}$',
+        ).hasMatch(body['token'] as String)) {
+      return r.error(400, 'validation', 'not an APNs token');
+    }
+    pushTokens.add(body);
     lastPushToken = body['token'] as String;
     return r.empty(204);
   }
@@ -735,6 +829,13 @@ class MockServer {
   Future<void> _sipCredentials(_Req r) {
     sipCredentialPosts++;
     r.req.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    if (sipAccount case final account?) {
+      return r.json(200, {
+        'pushParam': 'voiceplatform-app',
+        'instanceId': 'urn:uuid:${uid(0x6, 1)}',
+        ...account(),
+      });
+    }
     return r.json(200, {
       'authUsername': 'mock-202-pixel8',
       // Random per call, as the real route rotates it. Mock only.
@@ -1159,8 +1260,9 @@ class _SignInRequest {
 }
 
 class _RefreshState {
-  _RefreshState(this.email);
+  _RefreshState(this.email, this.key);
   final String email;
+  final Es256PublicKey key;
   bool rotated = false;
 }
 

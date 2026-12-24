@@ -369,6 +369,44 @@ void main() {
     expect(player.state.playing, isFalse);
   });
 
+  testWidgets('Back from New message as the text goes: the tabs are still '
+      'there', (t) async {
+    usePhone(t);
+    final answer = Completer<Object?>();
+    await t.pumpWidget(
+      await appUnderTest(
+        platform: 'ios',
+        api: FakeApi({'POST /messages/send': (_) => answer.future}),
+      ),
+    );
+    await settle(t);
+    await go(t, tab('Messages'));
+    await go(t, button('New message'));
+    await settle(t);
+    await t.enterText(find.byType(TextField).first, '0491 570 006');
+    await t.enterText(find.byType(TextField).last, 'On my way');
+    await settle(t);
+    await go(t, find.text('Send'));
+    await t.tap(button('Back'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    answer.complete((
+      202,
+      {
+        'id': 'm',
+        'threadId': 'd0000000-0000-4000-8000-000000000001',
+        'direction': 'out',
+        'at': '2026-10-27T04:00:00Z',
+        'kind': 'text',
+        'text': 'On my way',
+        'status': 'queued',
+      },
+    ));
+    await settle(t);
+    await settle(t);
+    expect(find.byType(VpTabBar).hitTestable(), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('Back on a conversation with nothing under it opens Messages', (
     t,
   ) async {

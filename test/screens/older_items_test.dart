@@ -15,7 +15,10 @@ import '../support/phone.dart';
 Finder _tab(String name) =>
     find.descendant(of: find.byType(VpTabBar), matching: find.text(name));
 
-final _phones = TargetPlatformVariant.only(TargetPlatform.android);
+final _phones = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
 
 void main() {
   setUpAll(loadAppFonts);

@@ -310,9 +310,15 @@ enum class PushTypeMsg(val raw: Int) {
   }
 }
 
+/**
+ * [showVoicemail] and [showMessages] are for a tapped notice on an iPhone;
+ * Android never sends them. They name no call: `callId` is empty.
+ */
 enum class UiRequestKindMsg(val raw: Int) {
   SHOW_INCOMING(0),
-  SHOW_CALL(1);
+  SHOW_CALL(1),
+  SHOW_VOICEMAIL(2),
+  SHOW_MESSAGES(3);
 
   companion object {
     private val pigeonValues = values()

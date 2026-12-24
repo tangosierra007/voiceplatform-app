@@ -17,7 +17,7 @@ part 'messages_client.g.dart';
 
 @RestApi()
 abstract class MessagesClient {
-  factory MessagesClient(Dio dio, {String? baseUrl}) = _MessagesClient;
+  factory MessagesClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _MessagesClient;
 
   /// Mobile lines this user may text from (filter chips; Messages tab hidden if empty)
   @GET('/messages/lines')

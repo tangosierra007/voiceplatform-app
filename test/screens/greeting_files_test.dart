@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:record/record.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
+import 'package:voiceplatform_app/engine/fake_call_engine.dart';
+import 'package:voiceplatform_app/features/recents/call_safe_audio.dart';
 import 'package:voiceplatform_app/features/recents/greetings.dart';
 
 /// The plugin's recorder, writing a real file.
@@ -94,6 +96,49 @@ void main() {
       await r.dispose();
       expect(f!.existsSync(), isTrue);
       expect(rec.log, ['start', 'stop', 'dispose']);
+    });
+  });
+
+  group('the iPhone recorder', () {
+    late FakeCallEngine engine;
+    setUp(() async {
+      engine = FakeCallEngine(registerAfter: Duration.zero);
+      await engine.start();
+    });
+    tearDown(() => engine.dispose());
+
+    CallSafeGreetingRecorder make(_Rec rec, {Future<void> Function()? take}) =>
+        CallSafeGreetingRecorder(
+          DeviceGreetingRecorder(recorder: rec, cacheDir: dir),
+          engine,
+          take: take ?? () async {},
+          release: () async {},
+        );
+
+    test('cut by a call, then closed: the file goes', () async {
+      final rec = _Rec()..holdStop = Completer<void>();
+      final r = make(rec);
+      await r.start();
+      engine.simulateIncoming(remoteNumber: '+61355501200');
+      await pumpEventQueue();
+      // With the stop still on its way.
+      final closed = r.dispose();
+      rec.holdStop!.complete();
+      await closed;
+      expect(left(), isEmpty);
+      expect(rec.log, ['start', 'stop', 'dispose']);
+    });
+
+    test('closed while taking the session: never records', () async {
+      final rec = _Rec();
+      final taken = Completer<void>();
+      final r = make(rec, take: () => taken.future);
+      final start = expectLater(r.start(), throwsStateError);
+      await pumpEventQueue();
+      await r.dispose();
+      taken.complete();
+      await start;
+      expect(rec.log, ['dispose']);
     });
   });
 

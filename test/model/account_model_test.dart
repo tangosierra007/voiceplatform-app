@@ -39,7 +39,10 @@ import 'platform.dart';
 final _runs = int.tryParse(Platform.environment['VP_MODEL_RUNS'] ?? '') ?? 5;
 final _from = int.tryParse(Platform.environment['VP_MODEL_FROM'] ?? '') ?? 1;
 
-final _phones = TargetPlatformVariant.only(TargetPlatform.android);
+final _bothPhones = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
 
 class _Broken implements Exception {
   _Broken(this.rule);
@@ -83,6 +86,7 @@ class _Phone {
         callEngineProvider.overrideWithValue(e),
         keptSipAccountProvider.overrideWithValue(ios ? null : PhoneKept(e)),
         phoneExtrasProvider.overrideWithValue(extras),
+        refuseNewCallsProvider.overrideWithValue(e.refuseNewCalls),
         liveEventsProvider.overrideWithValue(quietLiveEvents()),
         appConfigProvider.overrideWith(NoConfigCheck.new),
         deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
@@ -358,7 +362,7 @@ void main() {
       });
       fail('$b');
     },
-    variant: _phones,
+    variant: _bothPhones,
     timeout: const Timeout(Duration(minutes: 30)),
   );
 }

@@ -1,12 +1,12 @@
-// The typed channel to the device key in Android Keystore (spec 22, Sign-in
-// item 6). Regenerate with:
+// The typed channel to the device key: Android Keystore, or the iPhone's
+// Secure Enclave (spec 22, Sign-in item 6). Regenerate with:
 //
 //   dart run pigeon --input tool/pigeons/device_keys.dart
 //
 // (Not .g.dart: build_runner would take that for its own output.)
 //
-// The key never leaves the Keystore: Dart sees only the public key and
-// signatures.
+// The key never leaves the Keystore or the Secure Enclave: Dart sees only the
+// public key and signatures. On iOS `strongBox` means the Secure Enclave.
 import 'package:pigeon/pigeon.dart';
 
 @ConfigurePigeon(

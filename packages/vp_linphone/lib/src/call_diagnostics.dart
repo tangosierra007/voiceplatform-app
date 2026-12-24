@@ -56,7 +56,9 @@ final class NoCallLog implements Exception {
 /// decision 140; APP9). The log is the engine's last call, scrubbed on the
 /// platform side as it was written, again on export, and again in Dart, then
 /// gzipped to at most 2 MB. Nothing from the address book is ever in it
-/// (APP12): the engine never sees it.
+/// (APP12): the engine never sees it. On iPhone the app adds its failed
+/// requests (`VpLinphoneEngine.addToCallLog`): what was asked and how it
+/// failed, nothing of what was sent or answered.
 final class CallDiagnostics {
   CallDiagnostics({required this.engine, required this.upload});
 

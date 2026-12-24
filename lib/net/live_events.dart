@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth.dart';
 import 'api.dart';
+import 'api_log.dart';
 import 'events.dart';
 import 'read_each.dart';
 
@@ -226,7 +227,7 @@ class LiveEvents {
 
 /// `GET /presence` through Dio, keeping the ETag (the generated client hides
 /// both the header and the 304).
-Future<PresencePoll> pollPresence(Dio dio, String? etag) async {
+Future<PresencePoll> pollPresence(Dio dio, String? etag, {ApiLog? log}) async {
   final res = await dio.get<List<Object?>>(
     '/presence',
     options: Options(
@@ -236,14 +237,19 @@ Future<PresencePoll> pollPresence(Dio dio, String? etag) async {
   );
   final tag = res.headers.value('etag');
   if (res.statusCode == 304) return (items: null, etag: tag ?? etag);
-  return (
-    // Tried here, so that one that can't be read is left out here.
-    items: readEach(res.data ?? const [], (i) {
-      PresenceEntry.fromJson(i);
-      return i;
-    }),
-    etag: tag,
-  );
+  try {
+    return (
+      // Tried here, so that one that can't be read is left out here.
+      items: readEach(res.data ?? const [], (i) {
+        PresenceEntry.fromJson(i);
+        return i;
+      }),
+      etag: tag,
+    );
+  } catch (e, s) {
+    log?.logError(e, s, res.requestOptions, response: res);
+    rethrow;
+  }
 }
 
 /// The event stream through Dio, closed (request cancelled) on cancel.
@@ -279,7 +285,7 @@ final liveEventsProvider = Provider<LiveEvents>((ref) {
   final dio = ref.watch(dioProvider);
   final live = LiveEvents(
     connect: () => connectEvents(dio),
-    poll: (etag) => pollPresence(dio, etag),
+    poll: (etag) => pollPresence(dio, etag, log: ref.read(apiLogProvider)),
     // `reauth`: a new access token with the device key, then reopen.
     refreshToken: () => ref.read(authProvider.notifier).refresh(),
   );

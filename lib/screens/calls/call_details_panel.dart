@@ -1,4 +1,5 @@
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,15 +16,16 @@ import 'in_call_screen.dart' show audioRouteName;
 import 'incoming_screen.dart' show RepeatCallerPill;
 
 /// "Not shown yet": FoldInCall draws something the platform doesn't send
-/// yet. Said plainly, never a dead button.
+/// yet. Said plainly, never a dead button. Android only: on an iPhone the row
+/// is left out, as App Review takes it for an unfinished app (2.1).
 const notShownYet = 'Not shown yet';
 
 /// FoldInCall's side panel beside the call, on ink in both themes: the
 /// repeat caller tag and who answered last (from the incoming call's push,
 /// when it carried them), about the caller, their voicemail, call quality,
-/// and the note on folding. Only what the app has: call quality per call
-/// (A8) and calls this month (no number filter on `GET /history` yet)
-/// read [notShownYet].
+/// and the note on folding (not on iPhone or iPad). Only what the app has:
+/// call quality per call (A8) and calls this month (no number filter on
+/// `GET /history` yet) read [notShownYet], or aren't there on an iPhone.
 class CallDetailsPanel extends ConsumerWidget {
   const CallDetailsPanel({
     super.key,
@@ -41,6 +43,7 @@ class CallDetailsPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = ref.watch(clockProvider)();
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
     final number = call.remoteNumber;
     final private = isPrivateNumber(number);
     final digits = nationalDigits(number);
@@ -106,7 +109,7 @@ class CallDetailsPanel extends ConsumerWidget {
         )
       else if (contact != null)
         ('Phonebook', contact.company ?? contact.name),
-      if (!private) ('Calls this month', notShownYet),
+      if (!private && !ios) ('Calls this month', notShownYet),
       if (last != null) ('Last call', _lastCall(last, now)),
     ];
 
@@ -181,28 +184,31 @@ class CallDetailsPanel extends ConsumerWidget {
                     const SizedBox(height: 14),
                   ],
                   _Card(
-                    title: 'Call quality',
+                    title: ios ? 'Audio' : 'Call quality',
                     children: [
-                      const _Row(label: 'Now', value: notShownYet),
+                      if (!ios) const _Row(label: 'Now', value: notShownYet),
                       _Row(
-                        label: 'Audio',
+                        label: ios ? 'Now' : 'Audio',
                         value: audioRouteName(
                           audio?.route ?? AudioRoute.earpiece,
                         ),
                       ),
                     ],
                   ),
-                  const Spacer(),
-                  const SizedBox(height: 14),
-                  Text(
-                    'Fold the phone and the call carries on on the cover '
-                    'screen, in the normal layout.',
-                    style: callText(
-                      12,
-                      colour: VpCallColours.muted,
-                      height: 17 / 12,
+                  // An iPad or a wide iPhone has nothing to fold.
+                  if (!ios) ...[
+                    const Spacer(),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Fold the phone and the call carries on on the cover '
+                      'screen, in the normal layout.',
+                      style: callText(
+                        12,
+                        colour: VpCallColours.muted,
+                        height: 17 / 12,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

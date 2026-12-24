@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:io' as io;
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,12 +26,14 @@ import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/auth/version.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
+import 'package:voiceplatform_app/engine/alerts.dart';
 import 'package:voiceplatform_app/engine/engine_provider.dart';
 import 'package:voiceplatform_app/engine/kept_account.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
 import 'package:voiceplatform_app/features/recents/greetings.dart';
 import 'package:voiceplatform_app/features/recents/media_player.dart';
 import 'package:voiceplatform_app/net/api.dart';
+import 'package:voiceplatform_app/net/api_log.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
 import 'package:voiceplatform_app/platform/device_keys.dart';
 import 'package:voiceplatform_app/platform/phone.dart';
@@ -54,7 +57,10 @@ final _runs =
     int.tryParse(io.Platform.environment['VP_MODEL_RUNS'] ?? '') ?? 10;
 final _from = int.tryParse(io.Platform.environment['VP_MODEL_FROM'] ?? '') ?? 1;
 
-final _phones = TargetPlatformVariant.only(TargetPlatform.android);
+final _bothPhones = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
 
 class _Broken implements Exception {
   _Broken(this.rule);
@@ -85,6 +91,9 @@ class _Store extends MemorySessionStore {
     _may();
     session = null;
   }
+
+  @override
+  Future<void> checkOpen() async => _may();
 }
 
 /// Android's token, from Firebase.
@@ -109,16 +118,19 @@ const _general = [
 ];
 
 class _Phone {
-  _Phone(this.t, int seed)
+  _Phone(this.t, int seed, {required this.ios})
     : random = Random(seed),
       platform = MemoryPlatform(Random(seed ^ 0x5bd1e995)) {
     platform
       ..now = now
-      ..pushParam = 'voiceplatform-app'
+      ..pushParam = ios
+          ? 'ABCDE12345.com.example.app.voip'
+          : 'voiceplatform-app'
       ..onRequest = _seen;
   }
 
   final WidgetTester t;
+  final bool ios;
   final Random random;
   final MemoryPlatform platform;
   final List<String> done = [];
@@ -127,9 +139,7 @@ class _Phone {
   final signOuts = MemoryPendingSignOutStore();
   final fcm = _Fcm();
   final links = StreamController<Uri>.broadcast();
-
-  /// What the app has printed.
-  static final log = <String>[];
+  final log = <String>[];
   late SharedPreferences sp;
   PhoneEngine? _engine;
   PhoneEngine get engine => _engine!;
@@ -143,15 +153,50 @@ class _Phone {
 
   // --------------------------------------------------------- push tokens
 
-  /// The phone's, by kind.
+  /// The phone's, by kind; an iPhone has two.
   final tokens = <String, String>{};
   int _tokens = 0;
 
+  String _newToken() =>
+      ios ? 'abc${++_tokens}'.padRight(64, '0') : 'fcm-token-${++_tokens}';
+
+  static const _channel = MethodChannel(PushKitTokenSource.channelName);
+
+  Map<String, Object?>? _apns(String kind) => switch (tokens[kind]) {
+    final token? => {'token': token, 'environment': 'production', 'kind': kind},
+    null => null,
+  };
+
+  Future<Object?> _native(MethodCall call) async => switch (call.method) {
+    'voipToken' => _apns('voip'),
+    'alertToken' => _apns('alert'),
+    'alertStatus' => 'allowed',
+    'alertStep' => 'nothing',
+    'takeMicrophoneRequest' => false,
+    _ => null,
+  };
+
   void newToken() {
-    final token = tokens['fcm'] = 'fcm-token-${++_tokens}';
-    say('a new push token');
-    fcm.token = token;
-    fcm._new.add(token);
+    final kind = ios ? pick(['voip', 'alert']) : 'fcm';
+    final token = tokens[kind] = _newToken();
+    say('a new push token ($kind)');
+    if (!ios) {
+      fcm.token = token;
+      fcm._new.add(token);
+      return;
+    }
+    unawaited(
+      t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        _channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall(
+            kind == 'voip' ? 'onVoipToken' : 'onAlertToken',
+            _apns(kind),
+          ),
+        ),
+        (_) {},
+      ),
+    );
   }
 
   // ------------------------------------------------------- the requests
@@ -188,12 +233,15 @@ class _Phone {
 
   Future<void> open() async {
     final before = _engine;
-    final e = _engine = PhoneEngine(random, now, ios: false)
+    final e = _engine = PhoneEngine(random, now, ios: ios)
       ..kept = before?.kept
       ..keptAt = before?.keptAt
       ..network = platform.network
       ..accepts = platform.accepts;
     extras = FakeExtras();
+    t.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(_channel, _native)
+      ..setMockMethodCallHandler(VpAlerts.microphoneChannel, _native);
     _was = null;
     await t.pumpWidget(
       ProviderScope(
@@ -202,12 +250,20 @@ class _Phone {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(sp),
           callEngineProvider.overrideWithValue(e),
-          keptSipAccountProvider.overrideWithValue(PhoneKept(e)),
+          keptSipAccountProvider.overrideWithValue(ios ? null : PhoneKept(e)),
+          refuseNewCallsProvider.overrideWithValue(e.refuseNewCalls),
           pushTokensProvider.overrideWith((ref) {
-            final p = VpPushTokens(engine: e, source: fcm);
+            final p = VpPushTokens(
+              engine: e,
+              source: ios ? PushKitTokenSource() : fcm,
+            );
             ref.onDispose(p.dispose);
             return p;
           }),
+          alertsProvider.overrideWithValue(ios ? VpAlerts() : null),
+          apiLogProvider.overrideWithValue(
+            ApiLog((line, {required signingIn}) => log.add(line)),
+          ),
           liveEventsProvider.overrideWithValue(quietLiveEvents()),
           appConfigProvider.overrideWith(NoConfigCheck.new),
           phoneLauncherProvider.overrideWithValue(FakePhone()),
@@ -220,7 +276,7 @@ class _Phone {
           apiConfigProvider.overrideWithValue(
             ApiConfig(
               baseUrl: 'http://127.0.0.1:9/app/v1',
-              platform: 'android',
+              platform: ios ? 'ios' : 'android',
               appVersion: '1.0.0',
             ),
           ),
@@ -731,13 +787,17 @@ void main() {
       usePhone(t);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final broken = <String, List<String>>{};
-      _Phone.log.clear();
+      final said = <String>[];
       final print = debugPrint;
-      debugPrint = (s, {wrapWidth}) => _Phone.log.add('$s');
+      debugPrint = (s, {wrapWidth}) => said.add('$s');
       addTearDown(() => debugPrint = print);
       for (var seed = _from; seed < _from + _runs; seed++) {
         SharedPreferences.setMockInitialValues({});
-        final p = _Phone(t, seed)..sp = await SharedPreferences.getInstance();
+        final p = _Phone(
+          t,
+          seed,
+          ios: defaultTargetPlatform == TargetPlatform.iOS,
+        )..sp = await SharedPreferences.getInstance();
         await p.sp.clear();
         if (seed.isEven) p.newToken();
         await p.open();
@@ -772,7 +832,7 @@ void main() {
       });
       fail('$b');
     },
-    variant: _phones,
+    variant: _bothPhones,
     timeout: const Timeout(Duration(minutes: 30)),
   );
 }

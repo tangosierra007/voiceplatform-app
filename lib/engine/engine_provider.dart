@@ -10,11 +10,14 @@ import 'package:vp_linphone/vp_linphone.dart';
 import '../auth/auth.dart';
 import '../auth/version.dart';
 import '../calls/call_actions.dart';
+import '../calls/dial_only.dart';
+import '../calls/me_state.dart';
 import '../net/api.dart';
 import '../theme/theme_preference.dart';
 import 'fake_call_engine.dart';
 import 'full_screen_access.dart';
 import 'kept_account.dart';
+import 'push_token_input.dart';
 import 'sign_out_order.dart';
 import 'sip_retry.dart';
 
@@ -68,6 +71,30 @@ final appResumesProvider = Provider<Stream<void>>((ref) {
     resumes.close();
   });
   return resumes.stream;
+});
+
+/// Completes once every call the native side holds has reached
+/// [CallEngine.activeCalls]. A push may have started the engine before
+/// Flutter ran, and then the app hears of its calls a moment late. The engine
+/// asked for them when it was made, and the channel answers in order.
+final engineCaughtUpProvider = Provider<Future<void> Function()>((ref) {
+  final engine = ref.watch(callEngineProvider);
+  return () async {
+    if (engine is! VpLinphoneEngine) return;
+    try {
+      await engine.isKeyguardLocked();
+    } catch (_) {}
+  };
+});
+
+/// Has the engine refuse new calls, so none shows or starts while the last ones
+/// finish. Only the iPhone's can; elsewhere [engineSessionProvider] declines a
+/// new call when it hears of it.
+final refuseNewCallsProvider = Provider<Future<void> Function(bool)>((ref) {
+  final engine = ref.watch(callEngineProvider);
+  return (on) async {
+    if (engine is VpLinphoneEngine) await engine.refuseNewCalls(on);
+  };
 });
 
 /// Among the settings: when the platform refused the SIP account of
@@ -130,6 +157,10 @@ final registerNowProvider = Provider<RegisterNow>((ref) {
 /// ([SipRetry]); until then only the copy the native side keeps for push wakes
 /// registers. A refused account, kept or fresh, gets new credentials the same
 /// way, whether or not the engine goes on sending the refused ones.
+///
+/// iPhone: below the minimum version (APP7) it unregisters and stops too,
+/// whoever is signed in, but only once the calls already up have ended; a new
+/// one is refused meanwhile. Android goes on registering there.
 ///
 /// Not re-run otherwise: each POST rotates the password and drops the binding.
 /// A resume asks for a new one only once the account in use is 7 days old, with
@@ -212,6 +243,11 @@ final engineSessionProvider = Provider<void>((ref) {
 
   final iosApp = defaultTargetPlatform == TargetPlatform.iOS;
 
+  bool updateRequired() => ref.read(updateRequiredProvider) != null;
+
+  /// iPhone: this version may not register any more.
+  bool retired() => iosApp && updateRequired();
+
   /// One that can't be read is none, and [SipRetry] drops one later than now.
   List<DateTime> keptRefusals() {
     final List<String> kept;
@@ -263,7 +299,7 @@ final engineSessionProvider = Provider<void>((ref) {
     again?.cancel();
     again = Timer(retry.next, () {
       if (registered || appIsAway()) return;
-      if (ref.read(updateRequiredProvider) != null) return;
+      if (updateRequired()) return;
       if (engine.activeCalls.isNotEmpty) return tryLater();
       // A run that goes on, perhaps sending the push token, takes no new one.
       if (running != null) return tryLater();
@@ -276,7 +312,7 @@ final engineSessionProvider = Provider<void>((ref) {
   Future<void> waitForToken() async {
     final mine = session;
     if (await ref.read(authProvider.notifier).refresh()) return;
-    if (!ref.mounted || mine != session) return;
+    if (!ref.mounted || mine != session || retired()) return;
     if (ref.read(authProvider) is! SignedIn) return;
     if (ref.read(accessTokenProvider) != null) return;
     missing(true);
@@ -294,6 +330,10 @@ final engineSessionProvider = Provider<void>((ref) {
     tryLater();
   }
 
+  /// iPhone: the calls that were up when an update became required, while they
+  /// last.
+  Set<String>? finishing;
+
   /// The [down] in progress: a new sign-in waits for its unregister.
   Future<void>? stopping;
 
@@ -303,24 +343,59 @@ final engineSessionProvider = Provider<void>((ref) {
   /// check, so an offline sign-out isn't held up by an HTTP timeout.
   var inLocalStep = false;
 
+  final push = ref.read(pushTokensProvider);
+  final isIphone = push?.isApns ?? false;
+
+  /// iPhone: a token the API hasn't taken yet, sent again at the next resume.
+  /// Android's goes with the next token or sign-in, as before.
+  String? owedToken;
+
+  /// iPhone: a token the API refused as it is ([isRefusedPushToken]).
+  String? refusedToken;
+
   /// True when the API took it; the native "not yet sent" flag is cleared then.
   Future<bool> putPushToken(String token) async {
+    // Null on an iPhone until the platform can send through APNs.
+    final t = ref.read(pushTokensProvider)?.forApi(token);
+    if (t == null) return false;
+    if (isIphone) {
+      if (token == refusedToken) return false;
+      owedToken = token;
+    }
+    final mine = session;
     try {
       await ref
           .read(appApiProvider)
           .device
-          .putDevicesMePushToken(
-            body: PushTokenInput(
-              provider: PushTokenInputProvider.fcm,
-              token: token,
-            ),
-          );
-    } catch (_) {
+          .putDevicesMePushToken(body: pushTokenInput(t));
+    } catch (e) {
+      if (isIphone && mine == session && isRefusedPushToken(e)) {
+        refusedToken = token;
+        if (owedToken == token) owedToken = null;
+      }
       // Sent again with the next token or sign-in.
       return false;
     }
+    // For the sign-in before this one: the platform has a new device now.
+    if (isIphone && mine != session) return false;
+    if (owedToken == token) owedToken = null;
     await ref.read(pushTokensProvider)?.markTokenSent();
     return true;
+  }
+
+  /// iPhone: how many numbers the user has, for the system's call screen, which
+  /// then says which line was called (IOS-29). Caller IDs are the nearest thing
+  /// the platform tells. Not known: nothing is said, and no line is shown.
+  void tellLines() {
+    if (!isIphone || engine is! VpLinphoneEngine) return;
+    if (ref.read(authProvider) is! SignedIn) return;
+    final ids = ref.read(callerIdsProvider).value;
+    if (ids == null || ids.isEmpty) return;
+    final numbers = {
+      for (final c in ids)
+        if (c.value != 'withheld') c.value,
+    };
+    unawaited(engine.userHasLines(numbers.length));
   }
 
   /// Every `POST /devices/me/sip-credentials` rotates the device's SIP
@@ -334,7 +409,7 @@ final engineSessionProvider = Provider<void>((ref) {
     // A sign-out moves [SignInCount] on as it begins and [session] only as it
     // ends. A register in between would put back the account just wiped.
     final under = signIn();
-    bool gone() => mine != session || under != signIn();
+    bool gone() => mine != session || under != signIn() || retired();
     registered = false;
     try {
       final wait = stopping;
@@ -350,7 +425,9 @@ final engineSessionProvider = Provider<void>((ref) {
         }
         started = true;
         if (gone()) return;
-        if (!askedNotifications) {
+        // Not on an iPhone: CallKit shows calls without it, so asking waits
+        // for the first visit to Recents or Messages.
+        if (!askedNotifications && !iosApp) {
           askedNotifications = true;
           // Incoming-call notifications need it on Android 13+ (WS3 3.2):
           // asked once signed in, when the app can start ringing.
@@ -374,8 +451,9 @@ final engineSessionProvider = Provider<void>((ref) {
       }
       // The FCM token for RFC 8599 (pn-provider fcm, pn-param
       // voiceplatform-app) and for the API; null without push (fake engine).
+      // On an iPhone, PushKit's token: null when it hasn't come yet.
       final push = ref.read(pushTokensProvider);
-      final token = await push?.start();
+      var token = await push?.start();
       if (gone()) return;
       // A token the background registration (after a restart or an update)
       // put in the SIP contact while the app wasn't running: the API sends
@@ -384,7 +462,6 @@ final engineSessionProvider = Provider<void>((ref) {
       if (token != null && push != null && await push.tokenUnsent()) {
         await putPushToken(token);
       }
-      final pushParams = token == null ? null : VpPushTokens.paramsFor(token);
       // Q356-1: the kept account while it is under 7 days old and not
       // refused; no POST, so no rotation and no dropped contacts.
       final kept = ref.read(keptSipAccountProvider);
@@ -399,7 +476,7 @@ final engineSessionProvider = Provider<void>((ref) {
           onKept = true;
           inLocalStep = true;
           try {
-            used = await kept.register(push: pushParams);
+            used = await kept.register(push: push?.registerParams(token));
           } catch (_) {
             // Unreadable or not registrable: ask the API below.
           } finally {
@@ -422,6 +499,12 @@ final engineSessionProvider = Provider<void>((ref) {
         }
       }
       onKept = false;
+      // A push started the app for a call before Flutter ran: its account is in
+      // use, and a new password would drop this phone's contacts under it.
+      if (iosApp) {
+        await ref.read(engineCaughtUpProvider)();
+        if (!gone() && engine.activeCalls.isNotEmpty) return tryLater();
+      }
       // Last stop before the POST (it rotates the credentials).
       if (gone()) return;
       registered = false;
@@ -433,6 +516,9 @@ final engineSessionProvider = Provider<void>((ref) {
       // Signed out meanwhile: no register; [down] is unregistering, which
       // clears the account the native side keeps.
       if (gone()) return;
+      push?.usePlatformParam(c.pushParam);
+      // PushKit may have answered during the POST.
+      if (push != null && push.isApns) token = push.current;
       refused = false;
       inLocalStep = true;
       registering = mine;
@@ -446,7 +532,7 @@ final engineSessionProvider = Provider<void>((ref) {
             displayName: c.displayName,
             expiresSeconds: c.expiresSeconds,
             instanceId: c.instanceId,
-            push: pushParams,
+            push: push?.registerParams(token),
           ),
         );
       } finally {
@@ -463,6 +549,8 @@ final engineSessionProvider = Provider<void>((ref) {
         again?.cancel();
         missing(false);
       }
+      // Again each time: a sign-out by push has the engine forget it.
+      tellLines();
       if (token != null) await putPushToken(token);
     } catch (_) {
       // Offline or refused (Android may refuse the engine's service while
@@ -475,7 +563,8 @@ final engineSessionProvider = Provider<void>((ref) {
     }
   }
 
-  Future<void> up() {
+  Future<void> up() async {
+    if (retired()) return;
     final now = running;
     if (now != null && runningSession == session && runningSignIn == signIn()) {
       return now;
@@ -495,7 +584,6 @@ final engineSessionProvider = Provider<void>((ref) {
 
   // A refreshed token: VpPushTokens has already updated the engine's
   // contact; the API gets it too.
-  final push = ref.read(pushTokensProvider);
   if (push != null) {
     final sub = push.tokens.listen((t) {
       if (ref.read(authProvider) is SignedIn) unawaited(putPushToken(t));
@@ -519,8 +607,11 @@ final engineSessionProvider = Provider<void>((ref) {
     again?.cancel();
     retry.worked();
     missing(false);
+    finishing = null;
     registered = false;
     refused = false;
+    owedToken = null;
+    refusedToken = null;
     onKept = false;
     forceFresh = false;
     refusalPending = false;
@@ -567,7 +658,7 @@ final engineSessionProvider = Provider<void>((ref) {
       }
       unawaited(up());
     } else if (s is SignedIn) {
-      unawaited(waitForToken());
+      if (!retired()) unawaited(waitForToken());
     } else if (s is! AuthStarting) {
       unawaited(down());
     }
@@ -579,9 +670,45 @@ final engineSessionProvider = Provider<void>((ref) {
     apply(ref.read(authProvider), ref.read(accessTokenProvider));
   };
 
+  /// iPhone, with an update required: unregister, after the calls that are up.
+  Future<void> retire() async {
+    unawaited(ref.read(refuseNewCallsProvider)(true));
+    await ref.read(engineCaughtUpProvider)();
+    if (!ref.mounted || !retired()) return;
+    final up = {for (final c in engine.activeCalls) c.id};
+    if (up.isEmpty) return unawaited(down());
+    finishing = up;
+  }
+
+  final callsUp = engine.calls.listen((c) {
+    final last = finishing;
+    if (last == null) return;
+    if (engine.activeCalls.isEmpty) {
+      unawaited(down());
+    } else if (c.state == CallState.incoming && !last.contains(c.id)) {
+      // 486 for this phone only: the user's others go on ringing.
+      unawaited(engine.decline(c.id).catchError((Object _) {}));
+    }
+  });
+  ref.onDispose(callsUp.cancel);
+
   ref.listen<bool>(updateRequiredProvider.select((c) => c != null), (_, yes) {
-    // The timer stopped below the minimum, and the app may stay open.
-    if (!yes && !registered && ref.read(authProvider) is SignedIn) tryLater();
+    if (!iosApp) {
+      // The timer stopped below the minimum, and the app may stay open.
+      if (!yes && !registered && ref.read(authProvider) is SignedIn) tryLater();
+      return;
+    }
+    if (yes) {
+      unawaited(retire());
+    } else {
+      finishing = null;
+      unawaited(ref.read(refuseNewCallsProvider)(false));
+      // Still registered while a call was finishing: a new POST would drop it.
+      if (registered) return;
+      // Refused under a call: new credentials wait for its end here too.
+      if (refused && engine.activeCalls.isNotEmpty) return tryLater();
+      apply(ref.read(authProvider), ref.read(accessTokenProvider));
+    }
   });
   ref.listen<AuthState>(
     authProvider,
@@ -590,6 +717,22 @@ final engineSessionProvider = Provider<void>((ref) {
   ref.listen<String?>(accessTokenProvider, (before, t) {
     if (before == null && t != null) apply(ref.read(authProvider), t);
   });
+
+  /// iPhone: the engine stopped while somebody is signed in, which there means a
+  /// `signed_out` push. It may be an old one, for the sign-in before this. The
+  /// server knows: a good session starts and registers again now, not when the
+  /// user next leaves the app and comes back.
+  Future<void> recover() async {
+    final mine = session;
+    bool signedIn() =>
+        ref.mounted && mine == session && ref.read(authProvider) is SignedIn;
+    if (!signedIn()) return;
+    await ref.read(authProvider.notifier).onSignedOutPush();
+    // A run that was on its way to register found the engine stopped.
+    await running;
+    if (signedIn() && !registered) await up();
+  }
+
   // Registration cleared: an unregister, or the engine's service stopped
   // with an account (the native side reports `cleared` then). The next
   // resume starts the engine (a no-op when it runs) and registers again if
@@ -660,6 +803,7 @@ final engineSessionProvider = Provider<void>((ref) {
     registered = false;
     refused = false;
     started = false;
+    if (isIphone) unawaited(recover());
   });
   ref.onDispose(cleared.cancel);
 
@@ -669,15 +813,22 @@ final engineSessionProvider = Provider<void>((ref) {
   final resumes = ref.read(appResumesProvider).listen((_) {
     // Perhaps on a network again: an old sign-out goes first.
     unawaited(ref.read(authProvider.notifier).sendPendingSignOut());
-    final updateRequired = ref.read(updateRequiredProvider) != null;
-    if (updateRequired) {
+    if (updateRequired()) {
       // The platform may have lowered the minimum since.
       unawaited(ref.read(appConfigProvider.notifier).check());
     }
+    if (retired()) return;
     if (registered) {
+      // No token yet, or one the API hasn't heard of: the phone can't ring in
+      // the background until both are right.
+      if (isIphone) {
+        unawaited(push!.askAgain());
+        final owed = owedToken;
+        if (owed != null) unawaited(putPushToken(owed));
+      }
       // Below the minimum the phone keeps the registration it has: the
       // platform would refuse a request for a new password.
-      if (updateRequired) return;
+      if (updateRequired()) return;
       final issued = inUseIssuedAt;
       if (issued == null || engine.activeCalls.isNotEmpty) return;
       if (!retry.mayTry) return;
@@ -700,18 +851,26 @@ final engineSessionProvider = Provider<void>((ref) {
   // The engine may fail with an account it has taken ([registered]): that one
   // is tried again as well.
   final asked = ref.read(registerNowProvider).asked.listen((_) {
-    if (ref.read(updateRequiredProvider) != null) return;
+    if (updateRequired()) return;
     if (engine.activeCalls.isNotEmpty || !retry.mayTry) return;
     tryNow();
   });
   ref.onDispose(asked.cancel);
-  apply(ref.read(authProvider), ref.read(accessTokenProvider));
+  if (isIphone) ref.listen(callerIdsProvider, (_, _) => tellLines());
+  if (retired()) {
+    unawaited(retire());
+  } else {
+    apply(ref.read(authProvider), ref.read(accessTokenProvider));
+  }
 });
 
-/// The FCM token (VpPushTokens) with the real engine; none with the fake.
+/// The push token (VpPushTokens: FCM, or PushKit on iPhone) with the real
+/// engine; none with the fake.
 final pushTokensProvider = Provider<VpPushTokens?>((ref) {
   final engine = ref.watch(callEngineProvider);
   if (engine is! VpLinphoneEngine) return null;
+  // A lab session registers without push.
+  if (ref.watch(dialOnlyProvider) != null) return null;
   final p = VpPushTokens(engine: engine);
   ref.onDispose(p.dispose);
   return p;

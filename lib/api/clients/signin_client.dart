@@ -21,7 +21,7 @@ part 'signin_client.g.dart';
 
 @RestApi()
 abstract class SigninClient {
-  factory SigninClient(Dio dio, {String? baseUrl}) = _SigninClient;
+  factory SigninClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _SigninClient;
 
   /// Minimum and recommended app versions (AppUpdate)
   @GET('/config')

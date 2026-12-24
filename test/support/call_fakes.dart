@@ -22,6 +22,12 @@ class FakeMic implements MicPermission {
   @override
   Future<bool> isGranted() async => granted;
 
+  /// iPhone: the person said no, so only Settings can turn it on.
+  bool refused = false;
+
+  @override
+  Future<bool> isRefused() async => refused;
+
   @override
   Future<bool> request() async {
     requests++;
@@ -54,8 +60,14 @@ class FixedPhoneContacts implements PhoneContactsSource {
   int requests = 0;
   int reads = 0;
 
+  /// iPhone: only the contacts the person picked.
+  bool limited = false;
+
   @override
   Future<bool> isGranted() async => granted;
+
+  @override
+  Future<bool> isLimited() async => granted && limited;
 
   @override
   Future<bool> request() async {

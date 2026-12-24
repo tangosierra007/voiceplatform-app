@@ -568,7 +568,8 @@ void main() {
     }
   }
 
-  // Low and narrow windows: no key may be lost under Call.
+  // An iPhone app in a low window. The layout before the short one lost Star, 0
+  // and Hash under Call at 375 x 486.
   for (final height in [486.0, 443.0, 411.0, 360.0, 320.0]) {
     for (final text in [1.0, 2.0, 3.1]) {
       testWidgets('375 x ${height.toInt()} at ${(text * 100).round()} %: '
@@ -610,7 +611,7 @@ void main() {
           }
         }
         semantics.dispose();
-      });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
     }
   }
 

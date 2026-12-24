@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -117,7 +118,9 @@ class _PhoneMessages extends ConsumerWidget {
                     when: recentsWhen(t.lastAt, now),
                   );
                 },
-                footer: [if (items != null) const _WhatsAppCard()],
+                footer: [
+                  if (items != null && _showWhatsApp) const _WhatsAppCard(),
+                ],
               ),
             ),
           ),
@@ -155,7 +158,7 @@ class _ThreadRow extends StatelessWidget {
     return VpRow(
       onTap: () => context.push(MessagesScreen.threadPath(t.id)),
       semanticLabel:
-          '${unread ? 'Unread. ' : ''}$title, ${t.lastText}, $when, '
+          '${unread ? 'Unread. ' : ''}$title, ${lastTextShown(t)}, $when, '
           '${t.lineLabel}',
       children: [
         ExcludeSemantics(
@@ -213,7 +216,7 @@ class _ThreadRow extends StatelessWidget {
                     ],
                   ),
                 Text(
-                  t.lastText,
+                  lastTextShown(t),
                   maxLines: largest ? 2 : 1,
                   overflow: TextOverflow.ellipsis,
                   style: VpType.body.copyWith(
@@ -249,6 +252,9 @@ class _ThreadRow extends StatelessWidget {
     );
   }
 }
+
+/// Not on iPhone: Apple's review doesn't take a feature that isn't there yet.
+bool get _showWhatsApp => defaultTargetPlatform != TargetPlatform.iOS;
 
 class _WhatsAppCard extends StatelessWidget {
   const _WhatsAppCard();
@@ -417,7 +423,9 @@ class _WideMessagesState extends ConsumerState<_WideMessages> {
                           ref.read(pickedThreadProvider.notifier).pick(t.id),
                     );
                   },
-                  footer: [if (items != null) const _WhatsAppCard()],
+                  footer: [
+                    if (items != null && _showWhatsApp) const _WhatsAppCard(),
+                  ],
                 ),
               ),
             ),
@@ -464,7 +472,7 @@ class _WideThreadRow extends StatelessWidget {
       selected: selected,
       onTap: onTap,
       semanticLabel:
-          '${unread ? '${t.unread} unread. ' : ''}$title, ${t.lastText}, '
+          '${unread ? '${t.unread} unread. ' : ''}$title, ${lastTextShown(t)}, '
           '$when, ${t.lineLabel}',
       children: [
         ThreadAvatar(title: title),
@@ -508,7 +516,7 @@ class _WideThreadRow extends StatelessWidget {
                 },
               ),
               Text(
-                t.lastText,
+                lastTextShown(t),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: VpType.caption.copyWith(

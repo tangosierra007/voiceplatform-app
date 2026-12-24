@@ -5,6 +5,7 @@ import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:vp_linphone/vp_linphone.dart' show VpCommand, VpCommandFailure;
 
 import '../../calls/call_actions.dart';
 import '../../calls/directory.dart';
@@ -48,8 +49,10 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   /// notice over the page has gone after a few seconds.
   String? _problem;
   Timer? _giveUp;
+  late final StreamSubscription<VpCommandFailure> _failures;
 
-  /// Android's engine says nothing when the far end refuses a transfer.
+  /// The iPhone's engine says within 10 seconds that a transfer failed
+  /// (`EngineCalls.answerWait`). Android's says nothing.
   static const _sendLimit = Duration(seconds: 12);
 
   /// Where the call goes: the colleague's extension, or what was typed.
@@ -71,12 +74,19 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
     }
     // Presence polling (the stream's fallback) runs while Transfer is open.
     _live.presenceVisible = true;
+    // CallFlow says it. This only gives the button back.
+    _failures = ref.read(commandFailuresProvider).listen((f) {
+      if (f.command == VpCommand.transfer && f.callId == widget.callId) {
+        _notSent(transferRefused);
+      }
+    });
   }
 
   @override
   void dispose() {
     _live.presenceVisible = false;
     _giveUp?.cancel();
+    _failures.cancel();
     _query.dispose();
     super.dispose();
   }
@@ -122,6 +132,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
       await showEmergencySheet(context, target);
       return;
     }
+    if (refusedByTestBuild(context, ref.read, target)) return;
     final notice = ref.read(callNoticeProvider.notifier);
     setState(() {
       _sending = true;

@@ -12,6 +12,7 @@ import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/features/loaded_list.dart';
 import 'package:voiceplatform_app/features/messages/messages_data.dart';
+import 'package:voiceplatform_app/features/recents/call_safe_audio.dart';
 import 'package:voiceplatform_app/features/recents/recents_data.dart';
 import 'package:voiceplatform_app/features/recents/voicemail_actions.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
@@ -69,7 +70,9 @@ class ListsModel {
         random: Random(seed),
       ),
       retry: retryRequest,
-      player: (_) => sound,
+      player: (engine) => ios
+          ? CallSafeMediaPlayer(sound, engine, release: () async {})
+          : sound,
     );
   }
 

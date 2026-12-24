@@ -190,7 +190,7 @@ final class DiagnosticsScrubber {
 
   // What stands for one phone or one copy of the app, wherever the SDKs put it:
   // Apple's part hashes the phone's vendor id into device_app_hash
-  // (SentryScopeContextEnricher.swift, 9.31.0) and gives its own installation
+  // (SentryScopeContextEnricher.swift, 9.37.1) and gives its own installation
   // id. The start times and the exact storage tell one phone from the next
   // between reports.
   static final _installationKey = RegExp(
