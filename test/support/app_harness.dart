@@ -92,6 +92,9 @@ Future<Widget> appUnderTest({
   FakeMediaPlayer? player,
   FixedPhoneContacts? phoneSource,
   Future<void> Function()? onHistorySeen,
+
+  /// Marks the missed calls seen over [api], as the app does.
+  bool realHistorySeen = false,
   FakeApi? api,
   String? accessToken,
   void Function(Iterable<String>)? addressBook,
@@ -233,7 +236,11 @@ Future<Widget> appUnderTest({
                 mine: f == RecentsFilter.mine,
               ),
       ),
-      markHistorySeenProvider.overrideWithValue(onHistorySeen ?? () async {}),
+      if (!realHistorySeen)
+        markHistorySeenProvider.overrideWithValue(() async {
+          await onHistorySeen?.call();
+          return true;
+        }),
       voicemailBoxesProvider.overrideWith(
         (ref) async => voicemail?.boxes() ?? fixtureBoxes(),
       ),

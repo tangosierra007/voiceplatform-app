@@ -14,6 +14,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
+import '../../widgets/vp_long_list.dart';
 
 void _say(BuildContext context, String text) =>
     ScaffoldMessenger.maybeOf(context)
@@ -21,49 +22,53 @@ void _say(BuildContext context, String text) =>
 
 /// A page under Me: back, title, then [children], scrolling.
 class _MePage extends StatelessWidget {
-  const _MePage({required this.title, required this.children});
+  const _MePage({required this.title, required this.children, this.rows});
   final String title;
   final List<Widget> children;
+
+  /// In place of the plain list, one that grows: [children] are its header.
+  final VpLongList Function(List<Widget> header, EdgeInsets padding)? rows;
 
   @override
   Widget build(BuildContext context) {
     final c = context.vp;
+    const padding = EdgeInsets.only(bottom: 24);
+    final all = [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 20, 0),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Semantics(
+            button: true,
+            label: 'Back',
+            excludeSemantics: true,
+            onTap: () => context.pop(),
+            child: InkWell(
+              onTap: () => context.pop(),
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(
+                  child: VpSvgIcon(VpIcon.back, size: 22, colour: c.text),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+        child: VpPageTitle(title),
+      ),
+      ...children,
+    ];
     return Material(
       color: c.canvas,
       child: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 24),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 20, 0),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Semantics(
-                  button: true,
-                  label: 'Back',
-                  excludeSemantics: true,
-                  onTap: () => context.pop(),
-                  child: InkWell(
-                    onTap: () => context.pop(),
-                    child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: Center(
-                        child: VpSvgIcon(VpIcon.back, size: 22, colour: c.text),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: VpPageTitle(title),
-            ),
-            ...children,
-          ],
-        ),
+        child:
+            rows?.call(all, padding) ??
+            ListView(padding: padding, children: all),
       ),
     );
   }
@@ -387,24 +392,23 @@ class _RecordingsState extends ConsumerState<RecordingsScreen> {
     ref.watch(mediaOwnerProvider);
     final playback = ref.watch(playbackProvider).value;
     final now = ref.watch(clockProvider)();
-    final items = list.value;
+    final loaded = ref.watch(loadedRecordingsProvider);
+    final items = list.hasValue ? loaded.items : null;
     return _MePage(
       title: 'Recordings',
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-          child: Text(
-            'Your recorded calls from the last 90 days. They play here and '
-            'are never saved on this phone.',
-            style: vpMuted(context, size: 14, line: 20),
-          ),
-        ),
-        if (items == null && list.hasError)
-          const VpEmpty("Recordings didn't load. Try again in a moment.")
-        else if (items != null && items.isEmpty)
-          const VpEmpty('No recorded calls.'),
-        for (final r in items ?? const <Recording>[])
-          VpRow(
+      rows: (header, padding) => VpLongList(
+        padding: padding,
+        what: 'recordings',
+        more: loaded.more,
+        failed: loaded.failed,
+        full: loaded.full,
+        onMore: ref.read(loadedRecordingsProvider.notifier).load,
+        header: header,
+        count: items?.length ?? 0,
+        idOf: (i) => items![i].id,
+        row: (context, i) {
+          final r = items![i];
+          return VpRow(
             background: c.surface,
             children: [
               Expanded(
@@ -426,7 +430,22 @@ class _RecordingsState extends ConsumerState<RecordingsScreen> {
                 onPressed: () => _toggle(r),
               ),
             ],
+          );
+        },
+      ),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: Text(
+            'Your recorded calls from the last 90 days. They play here and '
+            'are never saved on this phone.',
+            style: vpMuted(context, size: 14, line: 20),
           ),
+        ),
+        if (items == null && list.hasError)
+          const VpEmpty("Recordings didn't load. Try again in a moment.")
+        else if (items != null && items.isEmpty)
+          const VpEmpty('No recorded calls.'),
       ],
     );
   }

@@ -112,7 +112,23 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
           id: m.id,
           body: VoicemailMessagesIdReadRequestBody(heard: heard),
         ),
+    heard: heard,
   );
+
+  /// Heard, new again or, with null, deleted: an older message isn't in the page
+  /// that is asked for again.
+  void _changedHere(VoicemailMessage m, bool? heard) {
+    for (final box in [null, m.boxId]) {
+      final p = loadedVoicemailProvider(box);
+      if (!ref.read(p.exists)) continue;
+      final list = ref.read(p.notifier);
+      heard == null
+          ? list.remove(m.id)
+          : list.put(
+              VoicemailMessage.fromJson({...m.toJson(), 'heard': heard}),
+            );
+    }
+  }
 
   /// Delete [m]; a new one takes one off the counts at once. Throws when
   /// the server refused it (the counts are back as the server has them).
@@ -139,8 +155,9 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
   Future<void> _counted(
     VoicemailMessage m,
     int delta,
-    Future<void> Function() change,
-  ) async {
+    Future<void> Function() change, {
+    bool? heard,
+  }) async {
     final pending = ref.read(voicemailPendingProvider.notifier);
     if (delta != 0) pending.add(m.id, m.boxId, delta);
     Object? failed;
@@ -148,6 +165,7 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
     try {
       await change();
       pending.ack(m.id);
+      _changedHere(m, heard);
     } catch (e, s) {
       failed = e;
       trace = s;

@@ -7,6 +7,7 @@ import 'package:dio/dio.dart' show DioException, RequestOptions;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:voiceplatform_app/features/recents/recents_data.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/net/events.dart';
@@ -37,18 +38,88 @@ Future<void> go(WidgetTester t, Finder f) async {
   await settle(t);
 }
 
+/// The fixture calls, with [missed] of them not seen yet.
+class _Missed extends VoicemailServer {
+  _Missed(this.missed);
+  final int Function() missed;
+
+  @override
+  HistoryPage history({String filter = 'all', bool mine = false}) {
+    final page = super.history(filter: filter, mine: mine);
+    return HistoryPage(
+      items: page.items,
+      counts: Counts(missed: missed(), voicemail: page.counts.voicemail),
+    );
+  }
+}
+
 void main() {
-  testWidgets('each opening of Recents marks the missed calls seen', (t) async {
+  testWidgets('missed calls are marked seen once, when a list shows them', (
+    t,
+  ) async {
     usePhone(t);
     var seen = 0;
-    await t.pumpWidget(await appUnderTest(onHistorySeen: () async => seen++));
+    var missed = 0;
+    await t.pumpWidget(
+      await appUnderTest(
+        voicemail: _Missed(() => missed),
+        onHistorySeen: () async => seen++,
+      ),
+    );
     await settle(t);
+    final c = ProviderScope.containerOf(t.element(find.byType(VpTabBar)));
+    final filters = c.read(recentsFilterProvider.notifier);
+    Future<void> fetched() async {
+      c.invalidate(historyProvider);
+      await settle(t);
+      await settle(t);
+    }
+
     await go(t, tab('Recents'));
-    expect(seen, 1);
+    expect(seen, 0, reason: 'nothing unseen');
     await go(t, tab('Contacts'));
-    expect(seen, 1);
+
+    missed = 1;
+    filters.set(RecentsFilter.voicemail);
+    await fetched();
     await go(t, tab('Recents'));
+    expect(seen, 0, reason: 'Voicemail lists no missed call');
+    await t.ensureVisible(find.text('Mine only'));
+    await go(t, find.text('Mine only'));
+    expect(seen, 0);
+    await t.ensureVisible(find.text('Missed 1'));
+    await go(t, find.text('Missed 1'));
+    await settle(t);
+    expect(seen, 1);
+
+    // The lists on the phone still count it.
+    await t.ensureVisible(find.text('All'));
+    await go(t, find.text('All'));
+    await go(t, tab('Contacts'));
+    await go(t, tab('Recents'));
+    expect(seen, 1);
+
+    // Another one, and a list that comes after Recents was opened.
+    await go(t, tab('Contacts'));
+    c.invalidate(historyProvider);
+    await go(t, tab('Recents'));
+    await settle(t);
     expect(seen, 2);
+  });
+
+  testWidgets('a mark that failed goes again at the next opening', (t) async {
+    usePhone(t);
+    final api = FakeApi({'POST /history/seen': (_) => (503, null)});
+    await t.pumpWidget(await appUnderTest(api: api, realHistorySeen: true));
+    await settle(t);
+    int sent() => api.requests.where((r) => r.path == '/history/seen').length;
+    await go(t, tab('Recents'));
+    await settle(t);
+    expect(sent(), 1);
+    await go(t, tab('Contacts'));
+    await go(t, tab('Recents'));
+    await settle(t);
+    expect(sent(), 2);
   });
 
   testWidgets('leaving Recents for another tab stops the voicemail', (t) async {
@@ -121,7 +192,7 @@ void main() {
     await t.pump(const Duration(seconds: 3));
     final before = asked;
     streams.single.addError(StateError('lost'));
-    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 3));
     streams.last.add(snapshot);
     await t.pump(const Duration(seconds: 3));
     await t.pump();

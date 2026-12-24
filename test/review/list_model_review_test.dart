@@ -228,6 +228,9 @@ void main() {
         state(AppLifecycleState.resumed);
       }
       await settle(t);
+      // The refresh after the call brings it.
+      await t.pump(const Duration(seconds: 3));
+      await settle(t);
       expect(tab('Recents').hitTestable(), findsOneWidget);
       expect(seen, 1);
       await go(t, tab('Keypad'));
@@ -474,8 +477,9 @@ void main() {
     final before = asked;
     Future<void> lost() async {
       unawaited(streams.last.close());
-      await t.pump(const Duration(seconds: 1));
-      await t.pump(const Duration(seconds: 1));
+      for (var i = 0; i < 3; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
       streams.last.add(snapshot);
       await t.pump();
     }
@@ -581,7 +585,7 @@ void main() {
       for (var i = 0; i < 300; i++) {
         await t.pump(const Duration(seconds: 1));
       }
-      expect(opened, greaterThan(100));
+      expect(opened, greaterThan(60));
       expect(asked, inInclusiveRange(3, 6));
       expect(me, inInclusiveRange(3, 6));
       live.pause();

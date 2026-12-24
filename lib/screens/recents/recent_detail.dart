@@ -157,9 +157,11 @@ class RecentDetail extends ConsumerWidget {
     VoicemailMessage? voicemail;
     final vmId = h.voicemailId;
     if (vmId != null) {
-      voicemail = (ref.watch(voicemailMessagesProvider(null)).value ?? const [])
-          .where((m) => m.id == vmId)
-          .firstOrNull;
+      final loaded = ref.watch(loadedVoicemailProvider(null));
+      voicemail = loaded.items.where((m) => m.id == vmId).firstOrNull;
+      if (voicemail == null && loaded.more) {
+        ref.watch(callVoicemailProvider((id: vmId, call: h.at)));
+      }
     }
 
     final avatar = Container(

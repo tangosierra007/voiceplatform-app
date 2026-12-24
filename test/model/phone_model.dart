@@ -263,17 +263,34 @@ class PhoneModel {
 
   /// A quick touch, with what it leads to in a zone of its own, as an error
   /// nobody catches is one to know about.
-  void touch(Offset at) => runZonedGuarded(
-    () {
+  void touch(Offset at) {
+    void tap() {
       final p = _pointer++;
       final b = GestureBinding.instance;
       b.handlePointerEvent(PointerDownEvent(pointer: p, position: at));
       b.handlePointerEvent(PointerUpEvent(pointer: p, position: at));
-    },
-    (e, s) => loose.add(
-      '$e, from ${from(s)}, after ${done.skip(max(0, done.length - 4)).join(', ')}',
-    ),
+    }
+
+    Zone.current[this] == true ? tap() : runZonedGuarded(tap, _uncaught);
+  }
+
+  void _uncaught(Object e, StackTrace s) => loose.add(
+    '$e, from ${from(s)}, after ${done.skip(max(0, done.length - 4)).join(', ')}',
   );
+
+  /// All of [body] in one zone, as the app itself runs. With a zone for each
+  /// touch, a request asked for in one and waited for in another fails to
+  /// nobody: an error never crosses from one zone to another, not even to a
+  /// `catch` that waits for it.
+  Future<void> inOneZone(Future<void> Function() body) {
+    final ends = Completer<void>();
+    runZonedGuarded(
+      () => body().then(ends.complete, onError: ends.completeError),
+      _uncaught,
+      zoneValues: {this: true},
+    );
+    return ends.future;
+  }
 
   static String from(StackTrace s) => '$s'
       .split('\n')

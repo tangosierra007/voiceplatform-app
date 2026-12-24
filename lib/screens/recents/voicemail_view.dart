@@ -18,6 +18,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
+import '../../widgets/vp_long_list.dart';
 
 /// AppVoicemail, inside Recents: the boxes (All boxes, Mine and the shared
 /// ones, with new counts), the open message in the player, the rest below.
@@ -41,7 +42,9 @@ class _VoicemailViewState extends ConsumerState<VoicemailView> {
     final openId = ref.watch(openVoicemailProvider);
     final matcher = ref.watch(contactMatcherProvider);
     final now = ref.watch(clockProvider)();
-    final items = messages.value;
+    final loaded = ref.watch(loadedVoicemailProvider(box));
+    final list = ref.read(loadedVoicemailProvider(box).notifier);
+    final items = messages.hasValue ? loaded.items : null;
     final open = items == null || items.isEmpty
         ? null
         : items.where((m) => m.id == openId).firstOrNull ??
@@ -56,19 +59,23 @@ class _VoicemailViewState extends ConsumerState<VoicemailView> {
       return n > 0 ? '$name $n' : name;
     }
 
+    final rows = [
+      for (final m in items ?? const <VoicemailMessage>[])
+        if (m.id != open?.id) m,
+    ];
     // One scrolling list, so large text never pushes the player off screen.
     return RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(voicemailBoxesProvider);
-        ref.invalidate(voicemailMessagesProvider(box));
-        try {
-          await ref.read(voicemailMessagesProvider(box).future);
-        } catch (_) {}
+        await list.startOver();
       },
-      child: ListView(
-        padding: EdgeInsets.zero,
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
+      child: VpLongList(
+        what: 'voicemail',
+        more: loaded.more,
+        failed: loaded.failed,
+        full: loaded.full,
+        onMore: list.load,
+        header: [
           if (boxes.length > 1)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
@@ -100,16 +107,15 @@ class _VoicemailViewState extends ConsumerState<VoicemailView> {
           if (items == null && messages.hasError)
             const VpEmpty("Voicemail didn't load. Pull down to try again.")
           else if (items != null && items.isEmpty)
-            const VpEmpty('No voicemail.')
-          else if (items != null)
-            for (final m in items)
-              if (m.id != open?.id)
-                _VoicemailRow(
-                  message: m,
-                  title: voicemailTitle(m, matcher),
-                  when: recentsWhen(m.at, now),
-                ),
+            const VpEmpty('No voicemail.'),
         ],
+        count: rows.length,
+        idOf: (i) => rows[i].id,
+        row: (_, i) => _VoicemailRow(
+          message: rows[i],
+          title: voicemailTitle(rows[i], matcher),
+          when: recentsWhen(rows[i].at, now),
+        ),
       ),
     );
   }
