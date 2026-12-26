@@ -17,6 +17,7 @@ Branch `feat/linphone-plugin` from `main` at `0524434`. One PR, not merged.
   - Pure helpers for JVM tests: `Mapping`, `Rules`, `LogScrubber`, `CallLogFile`.
 - **Core set-up:**
   - The config has no file (`createConfigFromString("")`), so liblinphone writes no auth info to disk.
+  - liblinphone still keeps its call history in SQLite at `files/linphone.db` (no `[storage] uri` is set). Every sign-out path clears it: a running Core runs `clearCallLogs()` and deletes its conference information and chat rooms, and the database files are deleted once that Core stops (so a call that ends after the clear goes too); with no Core the database files are deleted at once (`CoreHistory`, task 3433 from 3423 item 3, and task 3492).
   - Client TLS only: UDP and TCP listeners off, a random TLS port. Server certificate and CN verified.
   - SRTP SDES offered and never mandatory. *(Superseded: SRTP is mandatory, APP13; see "SRTP mandatory" below.)*
   - Video off, chat off, liblinphone's own push handling off.
