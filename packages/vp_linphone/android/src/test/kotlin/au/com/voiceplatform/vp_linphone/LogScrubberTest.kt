@@ -64,6 +64,50 @@ class LogScrubberTest {
         assertEquals("Authorisation Bearer [scrubbed] ok", s.scrub("Authorisation Bearer abc.def-ghi_jkl ok"))
     }
 
+    // iOS review, finding 2: an APNs pn-prid holds two tokens joined by "&"
+    // (remote and VoIP). Fake, low-entropy values.
+    @Test
+    fun aTwoPartPushTokenGoesWhole() {
+        val out = LogScrubber().scrub(
+            "Contact: <sip:app-x@192.0.2.10;transport=tls;pn-provider=apns;" +
+                "pn-prid=FAKEAPNSREMOTEAAAA:remote&FAKEAPNSVOIPBBBB:voip;pn-param=ABCD.app.remote&voip>",
+        )
+        assertFalse("FAKEAPNS" in out, out)
+        assertEquals(
+            "Contact: <sip:app-x@192.0.2.10;transport=tls;pn-provider=apns;" +
+                "pn-prid=[scrubbed];pn-param=ABCD.app.remote&voip>",
+            out,
+        )
+    }
+
+    // iOS review, finding 3: the digit rule on an extremely long run of digits.
+    @Test
+    fun anExtremelyLongRunOfDigitsIsStillRemoved() {
+        val s = LogScrubber()
+        assertEquals("a [n] b", s.scrub("a ${"5".repeat(100_000)} b"))
+        assertEquals("a [n] b", s.scrub("a ${List(50_000) { "05" }.joinToString(" ")} b"))
+    }
+
+    // The one-pass digit scan gives what the regex it replaced gave (the Dart
+    // rule still), on short random lines of digits, separators, "+" and "x".
+    @Test
+    fun theDigitScanMatchesTheRegexItReplaced() {
+        val regex = Regex("""\+?\d(?:[ ()\-./]{0,2}\d){5,}""")
+        val ipv4 = Regex("""^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$""")
+        val alphabet = "0123456789 ()-./+x"
+        val random = java.util.Random(3311)
+        val s = LogScrubber()
+        repeat(50_000) {
+            val line = buildString { repeat(random.nextInt(40)) { append(alphabet[random.nextInt(alphabet.length)]) } }
+            val expected = regex.replace(line) { m -> if (ipv4.matches(m.value)) m.value else "[n]" }
+            assertEquals(expected, s.scrub(line), line)
+        }
+        for (line in listOf("+61491570737", "198.51.100.200","1.2.3.4.5.6", "12+345678", "0491 570 737+0491 570 737", "1  2  3  4  5  6", "1   2   3   4   5   6")) {
+            val expected = regex.replace(line) { m -> if (ipv4.matches(m.value)) m.value else "[n]" }
+            assertEquals(expected, s.scrub(line), line)
+        }
+    }
+
     @Test
     fun fullPhoneNumbersAreRemoved() {
         val s = LogScrubber()

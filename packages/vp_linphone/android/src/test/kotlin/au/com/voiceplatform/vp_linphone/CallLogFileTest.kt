@@ -91,6 +91,61 @@ class CallLogFileTest {
     }
 
     @Test
+    fun aCallStartingInThePreviousCallsTailKeepsItsWholeLog() {
+        // iOS review, finding 1. The engine's order: the first call ends and its
+        // log stays open 3 s for the teardown; the next call starts inside those
+        // 3 s; then the first call's delayed end comes.
+        val log = CallLogFile(dir(), LogScrubber(), clock = ticking())
+        log.beginCall() // onFirstCallStarted
+        log.write("ENGINE", "first call talking")
+        val first = log.beginTail() // onLastCallEnded; endTail(first) is posted 3 s later
+        log.write("ENGINE", "first call teardown")
+        log.beginCall() // onFirstCallStarted, 1 s later
+        log.write("ENGINE", "second call ringing")
+        log.endTail(first) // the first call's delayed end, 3 s after it ended
+        log.write("ENGINE", "second call connected")
+        log.write("ENGINE", "second call hung up")
+        val text = log.export().toString(Charsets.UTF_8)
+        assertTrue("second call ringing" in text, text)
+        assertTrue("second call connected" in text, text)
+        assertTrue("second call hung up" in text, text)
+        assertFalse("first call" in text, "the export is the second call only")
+        val kept = log.keptFiles()
+        assertEquals(2, kept.size)
+        assertTrue("first call teardown" in kept[0].readText(), "the first call keeps its teardown")
+    }
+
+    @Test
+    fun theTailEndsTheCallsLogAfterItsTeardown() {
+        val log = CallLogFile(dir(), LogScrubber(), clock = ticking())
+        log.beginCall()
+        log.write("ENGINE", "the call")
+        val key = log.beginTail()
+        log.write("ENGINE", "the teardown")
+        assertTrue(log.inCall)
+        log.endTail(key)
+        assertFalse(log.inCall)
+        log.write("ENGINE", "after the tail")
+        val text = log.export().toString(Charsets.UTF_8)
+        assertTrue("the teardown" in text)
+        assertFalse("after the tail" in text)
+        // No call being logged: nothing to end.
+        assertEquals(null, log.beginTail())
+        log.endTail(null)
+    }
+
+    @Test
+    fun theEngineEndsTheLogThroughTheTail() {
+        // The engine's last-call-ended hook ends the log only through endTail,
+        // so a delayed end can't cut a newer call short (iOS review, finding 1).
+        val engine = File("src/main/kotlin/au/com/voiceplatform/vp_linphone/LinphoneEngine.kt").readText()
+        val hook = engine.substringAfter("override fun onLastCallEnded").substringBefore("override fun ")
+        assertTrue("logFile?.beginTail()" in hook, hook)
+        assertTrue("logFile?.endTail(ending)" in hook, hook)
+        assertFalse("endCall()" in hook, hook)
+    }
+
+    @Test
     fun aVeryLongCallLosesItsStartAndSaysSo() {
         val log = CallLogFile(dir(), LogScrubber(), segmentBytes = 1000, maxTotalBytes = 3000, clock = ticking())
         log.beginCall()

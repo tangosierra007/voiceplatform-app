@@ -30,6 +30,9 @@ final class LogScrubber {
       RegExp(r'\b(password|passwd|pass|pwd|ha1|secret)("?\s*[=:]\s*)("[^"]*"|[^\s,;&>"}]+)', caseSensitive: false),
       (m) => '${m[1]}${m[2]}$redacted',
     ),
+    // RFC 8599 push token. An APNs pn-prid holds two tokens joined by "&"
+    // (remote and VoIP), so "&" doesn't end its value (iOS review).
+    (RegExp(r'\b(pn-prid)("?\s*[=:]\s*)("[^"]*"|[^;,\s>"}]+)', caseSensitive: false), (m) => '${m[1]}${m[2]}$redacted'),
     (
       RegExp(
         r'\b(pn-prid|prid|token|access_token|refresh_token)("?\s*[=:]\s*)("[^"]*"|[^;,\s>&"}]+)',

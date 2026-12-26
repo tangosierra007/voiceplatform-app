@@ -15,7 +15,9 @@ import java.util.TimeZone
  *   this is the only writer.
  * - Lines outside a call go to a small in-memory ring (the lead-in: REGISTER
  *   and set-up just before the call). [beginCall] starts the call's files with
- *   that lead-in; lines go to them until [endCall].
+ *   that lead-in; lines go to them until [endCall]. When the last call ends,
+ *   [beginTail] keeps its log open a little longer for the teardown; a call
+ *   that starts in that tail ends it and gets its own log.
  * - A call's log is a series of segments `calls/<call>-<n>.log` (calls numbered
  *   in order, not by the clock) of at most
  *   [segmentBytes]. The logs of the last [maxCalls] calls are kept, within
@@ -42,6 +44,7 @@ class CallLogFile(
     private var segment = 0
     private var currentFile: File? = null
     private var sealed = false
+    private var tailing = false
 
     // "2026 Oct 27 03:15:00.123Z": no run of 6 digits, so scrubbing the whole
     // line again (on export, and in Dart) leaves the timestamp intact.
@@ -71,7 +74,14 @@ class CallLogFile(
 
     @Synchronized
     fun beginCall() {
-        if (sealed || currentCall != null) return
+        if (sealed) return
+        if (currentCall != null) {
+            // Still logging a call: a new call starting in the last call's
+            // tail ends that tail now and gets its own log (iOS review,
+            // finding 1). Otherwise it's the same call.
+            if (!tailing) return
+            endCall()
+        }
         callsDir.mkdirs()
         // Numbered, not timed: a clock that goes back or two starts in the same
         // millisecond must not reorder or overwrite calls.
@@ -88,6 +98,24 @@ class CallLogFile(
     fun endCall() {
         currentCall = null
         currentFile = null
+        tailing = false
+    }
+
+    /**
+     * The last call ended. Its log stays open for the teardown (the tail)
+     * until [endTail] with the key returned here, or until the next call's
+     * [beginCall], whichever comes first. Null when no call is being logged.
+     */
+    @Synchronized
+    fun beginTail(): String? {
+        if (currentCall != null) tailing = true
+        return currentCall
+    }
+
+    /** Ends the tail of the call [key], if that call's log is still open and in its tail. */
+    @Synchronized
+    fun endTail(key: String?) {
+        if (key != null && key == currentCall && tailing) endCall()
     }
 
     /**
@@ -112,8 +140,7 @@ class CallLogFile(
     @Synchronized
     fun clear() {
         sealed = true
-        currentCall = null
-        currentFile = null
+        endCall()
         ring.clear()
         callsDir.listFiles()?.forEach { it.delete() }
     }
