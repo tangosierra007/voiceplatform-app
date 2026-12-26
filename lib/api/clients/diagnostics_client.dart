@@ -13,7 +13,7 @@ part 'diagnostics_client.g.dart';
 
 @RestApi()
 abstract class DiagnosticsClient {
-  factory DiagnosticsClient(Dio dio, {String? baseUrl}) = _DiagnosticsClient;
+  factory DiagnosticsClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _DiagnosticsClient;
 
   /// "Send call logs to support": the scrubbed engine log for the last call.
   ///

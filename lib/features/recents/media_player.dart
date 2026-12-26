@@ -5,7 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../../engine/engine_provider.dart';
 import '../../net/api.dart';
+import 'call_safe_audio.dart';
+import 'greetings.dart' show callsComingProvider;
 
 /// Where playback is and whether it plays.
 @immutable
@@ -91,7 +94,12 @@ class JustAudioMediaPlayer implements MediaPlayer {
   JustAudioMediaPlayer()
     // Headers go straight to ExoPlayer and AVPlayer rather than through
     // just_audio's local proxy: one less copy of the stream on the device.
-    : _player = AudioPlayer(useProxyForRequestHeaders: false) {
+    : _player = AudioPlayer(
+        useProxyForRequestHeaders: false,
+        // iPhone: see [_pauseOnInterruption].
+        handleInterruptions: !_ios,
+      ) {
+    if (_ios) unawaited(_pauseOnInterruption());
     _subs.addAll([
       _player.playerStateStream.listen((s) {
         final done = s.processingState == ProcessingState.completed;
@@ -111,6 +119,27 @@ class JustAudioMediaPlayer implements MediaPlayer {
       _player.positionStream.listen((p) => _set(_state.copyWith(position: p))),
       _player.durationStream.listen((d) => _set(_state.copyWith(duration: d))),
     ]);
+  }
+
+  static bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// iPhone: an interruption (a call, Siri) or headphones pulled out pauses,
+  /// and only the person starts it again. just_audio would start by itself
+  /// when the interruption ends, which can be the moment a call is answered,
+  /// and take the audio session from CallKit.
+  Future<void> _pauseOnInterruption() async {
+    try {
+      final s = await AudioSession.instance;
+      _subs
+        ..add(
+          s.interruptionEventStream.listen((e) {
+            if (e.begin) unawaited(_player.pause());
+          }),
+        )
+        ..add(
+          s.becomingNoisyEventStream.listen((_) => unawaited(_player.pause())),
+        );
+    } catch (_) {}
   }
 
   final AudioPlayer _player;
@@ -156,6 +185,11 @@ class JustAudioMediaPlayer implements MediaPlayer {
   /// ordinary media playback. Only while nothing else holds the call audio.
   @override
   Future<void> setSpeaker(bool on) async {
+    if (_ios) {
+      // Only ever called with no call up ([CallSafeMediaPlayer]).
+      final s = await AudioSession.instance;
+      return s.configure(iosPlaybackSession(speaker: on));
+    }
     if (defaultTargetPlatform != TargetPlatform.android) return;
     final am = AndroidAudioManager();
     await _player.setAndroidAudioAttributes(
@@ -203,7 +237,13 @@ class JustAudioMediaPlayer implements MediaPlayer {
 
 /// One player for Recents (voicemail) and Me (recordings), made on first use.
 final mediaPlayerProvider = Provider<MediaPlayer>((ref) {
-  final p = JustAudioMediaPlayer();
+  final MediaPlayer p = defaultTargetPlatform == TargetPlatform.iOS
+      ? CallSafeMediaPlayer(
+          JustAudioMediaPlayer(),
+          ref.watch(callEngineProvider),
+          coming: ref.watch(callsComingProvider),
+        )
+      : JustAudioMediaPlayer();
   ref.onDispose(p.dispose);
   return p;
 });

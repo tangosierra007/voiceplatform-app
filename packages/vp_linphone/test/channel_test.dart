@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vp_linphone/vp_linphone.dart';
@@ -33,6 +36,59 @@ void main() {
     final engine = VpLinphoneEngine();
     expect(await engine.call('204', callerId: 'withheld'), 'call-7');
     expect(received['call'], ['204', 'withheld']);
+  });
+
+  group('an iPhone says when the call is out', () {
+    const iphone = MethodChannel('voiceplatform/microphone');
+    setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.iOS);
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(iphone, null);
+    });
+
+    test('call gives the id once CallKit has accepted it', () async {
+      final sent = Completer<void>();
+      final asked = <(String, Object?)>[];
+      messenger.setMockMethodCallHandler(iphone, (c) async {
+        asked.add((c.method, c.arguments));
+        await sent.future;
+        return null;
+      });
+      handle('call', (_) => ['call-7']);
+      String? id;
+      final done = VpLinphoneEngine().call('204').then((v) => id = v);
+      await pumpEventQueue();
+      expect(asked, [('whenSent', 'call-7')]);
+      expect(id, isNull);
+      sent.complete();
+      await done;
+      expect(id, 'call-7');
+    });
+
+    test('a refused call is an error like any other', () async {
+      handle('call', (_) => ['call-7']);
+      for (final (code, error) in [
+        ('invalid_state', isA<InvalidState>()),
+        ('not_registered', isA<NotRegistered>()),
+        ('microphone_denied', isA<MicrophoneDenied>()),
+      ]) {
+        messenger.setMockMethodCallHandler(iphone, (_) async => throw PlatformException(code: code));
+        await expectLater(VpLinphoneEngine().call('204'), throwsA(error));
+      }
+    });
+
+    test('with nobody there it is as before', () async {
+      handle('call', (_) => ['call-7']);
+      expect(await VpLinphoneEngine().call('204'), 'call-7');
+    });
+
+    test('an emergency number asks nothing at all', () async {
+      final asked = <String>[];
+      messenger.setMockMethodCallHandler(iphone, (c) async => asked.add(c.method));
+      await expectLater(VpLinphoneEngine().call('000'), throwsA(isA<EmergencyNumberUseDialler>()));
+      expect(asked, isEmpty);
+      expect(received, isEmpty);
+    });
   });
 
   test('register sends the fields in order, expiry as an int', () async {

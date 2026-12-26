@@ -12,7 +12,7 @@ part 'recordings_client.g.dart';
 
 @RestApi()
 abstract class RecordingsClient {
-  factory RecordingsClient(Dio dio, {String? baseUrl}) = _RecordingsClient;
+  factory RecordingsClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _RecordingsClient;
 
   /// My recorded calls, last 90 days, by permission (AppMe "Recordings")
   @GET('/recordings')

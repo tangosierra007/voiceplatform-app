@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -151,7 +152,7 @@ class _EmergencySheetState extends ConsumerState<EmergencySheet> {
         builder: (context, snap) {
           final can = snap.connectionState == ConnectionState.done
               ? snap.data == true
-              : null;
+              : canDialAtOnce;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -235,6 +236,14 @@ class _EmergencySheetState extends ConsumerState<EmergencySheet> {
             // The keypad's own words (offline).
             "For $number, use your phone's own dialler.\n"
             'It works without the app.',
+          ),
+        ] else if (defaultTargetPlatform == TargetPlatform.iOS) ...[
+          const SizedBox(height: 14),
+          // iOS asks before it calls, where Android opens the dialler:
+          // without this second tap there is no call.
+          Text(
+            'When your iPhone asks, tap Call.',
+            style: VpType.bodyStrong.copyWith(color: c.text),
           ),
         ],
       ],

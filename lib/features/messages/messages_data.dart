@@ -130,6 +130,25 @@ final threadMessagesProvider = FutureProvider.autoDispose
       return _textsPage(ref.watch(appApiProvider), threadId);
     });
 
+/// In a conversation, in place of a picture. On an iPhone it says what the app
+/// can't do, and not that something is still to come: App Review takes that for
+/// an unfinished app (2.1).
+String get pictureMessageText => defaultTargetPlatform == TargetPlatform.iOS
+    ? "Picture message. This app can't show pictures."
+    : 'Picture message (not shown yet)';
+
+/// The platform's words for a picture, in the contract's Thread.lastText.
+const _pictureLastText = 'Sent a picture message (not shown yet)';
+
+/// The last text in the list of conversations. A text somebody wrote is never
+/// changed, only the platform's own words, and only on an iPhone.
+String lastTextShown(Thread t) =>
+    defaultTargetPlatform == TargetPlatform.iOS &&
+        (t.lastText == _pictureLastText ||
+            t.lastText == 'You: $_pictureLastText')
+    ? t.lastText.replaceFirst(' (not shown yet)', '')
+    : t.lastText;
+
 Future<Paged<Message>> _textsPage(
   AppApi api,
   String threadId, {

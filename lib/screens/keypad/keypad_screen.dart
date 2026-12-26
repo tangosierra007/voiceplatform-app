@@ -334,8 +334,12 @@ class _KeypadPane extends ConsumerWidget {
   }
 }
 
-/// The wide layout's emergency note (FoldKeypad).
-const _emergencyNote = "For 000, 112 or 106 the phone's own dialler opens.";
+/// The wide layout's emergency note (FoldKeypad). No dialler opens on an iPhone,
+/// and an iPad, where this mostly shows, can't call at all. The offline words are
+/// true on both.
+String get _emergencyNote => defaultTargetPlatform == TargetPlatform.iOS
+    ? "For 000, 112 or 106, use your phone's own dialler."
+    : "For 000, 112 or 106 the phone's own dialler opens.";
 
 /// Offline, in the number's place.
 const _offlineNote =

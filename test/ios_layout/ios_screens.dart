@@ -18,15 +18,18 @@ import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/incoming_screen.dart';
+import 'package:voiceplatform_app/screens/calls/microphone_sheet.dart';
 import 'package:voiceplatform_app/screens/contacts/contacts_screen.dart';
 import 'package:voiceplatform_app/screens/keypad/keypad_screen.dart';
+import 'package:voiceplatform_app/screens/signin/update_screen.dart';
+import 'package:voiceplatform_app/shell/alerts_sheet.dart';
 import 'package:voiceplatform_app/shell/full_screen_sheet.dart';
 
 import '../../tool/mock_server/fixtures.dart' as fx;
 import '../support/app_harness.dart';
 
 const _account = SipAccount(
-  authUsername: 'mock-202-pixel8',
+  authUsername: 'mock-202-iphone',
   password: 'test-password',
   domain: 'sip.demo-co.example',
   outboundProxy: 'sip:sip.voiceplatform.example:5061;transport=tls',
@@ -35,7 +38,7 @@ const _account = SipAccount(
   instanceId: 'urn:uuid:60000000-0000-4000-8000-000000000001',
 );
 
-final sampleNow = DateTime.utc(2026, 10, 27, 4, 40);
+final iosNow = DateTime.utc(2026, 10, 27, 4, 40);
 
 /// Longer than any artboard's, as real directories have.
 const longName = 'Alexandria Konstantinopoulos-Featherstonehaugh';
@@ -177,7 +180,7 @@ final _westgate = IncomingInfo(
   alsoRinging: const ["Mia's desk phone"],
   repeatCount: 3,
   lastAnsweredBy: 'Tom Walsh',
-  lastAnsweredAt: sampleNow.subtract(const Duration(minutes: 30)),
+  lastAnsweredAt: iosNow.subtract(const Duration(minutes: 30)),
 );
 
 final _long = IncomingInfo(
@@ -190,13 +193,44 @@ final _long = IncomingInfo(
   ],
   repeatCount: 12,
   lastAnsweredBy: longName,
-  lastAnsweredAt: sampleNow.subtract(const Duration(days: 1)),
+  lastAnsweredAt: iosNow.subtract(const Duration(days: 1)),
 );
 
-class AppScreen {
-  const AppScreen(this.name, this.open);
+class IosScreen {
+  const IosScreen(
+    this.name,
+    this.open, {
+    this.ink = false,
+    this.phoneWidth = false,
+    this.atOnce = const [],
+    this.atOnceLarge = const [],
+    this.heading = true,
+    this.iosOnly = false,
+    this.androidOnly = false,
+  });
+
+  /// As the tables in docs/ios/SCREENS.md name it.
   final String name;
   final Future<void> Function(Stage s) open;
+
+  /// Always dark at the top, whatever the theme: light status bar text.
+  final bool ink;
+
+  /// No wide artboard: "centred at phone width" on an open
+  /// folding iPhone.
+  final bool phoneWidth;
+
+  /// What must be in view on every phone before any scrolling: at 100%, and
+  /// still at 200%.
+  final List<String> atOnce;
+  final List<String> atOnceLarge;
+
+  /// Has a heading for VoiceOver's rotor (sheets of choices needn't).
+  final bool heading;
+
+  /// Never shown on the other one (test/every_screen walks both).
+  final bool iosOnly;
+  final bool androidOnly;
 }
 
 final _phoneBook = [
@@ -222,7 +256,7 @@ Future<void> _signedIn(
 }) => s.start(
   (e) => appUnderTest(
     engine: e,
-    clock: () => sampleNow,
+    clock: () => iosNow,
     api: _api(),
     offline: offline,
     notConnected: notConnected,
@@ -246,15 +280,15 @@ PendingSignIn _pending() => PendingSignIn(
   email: 'ava.nguyen@democo.example',
   requestId: 'r1',
   secret: 's',
-  resendAt: sampleNow.subtract(const Duration(seconds: 1)),
-  expiresAt: sampleNow.add(const Duration(minutes: 9)),
+  resendAt: iosNow.subtract(const Duration(seconds: 1)),
+  expiresAt: iosNow.add(const Duration(minutes: 9)),
 );
 
 Future<void> _signIn(Stage s, {String? notice, PendingSignIn? pending}) =>
     s.start(
       (e) => appUnderTest(
         engine: e,
-        clock: () => sampleNow,
+        clock: () => iosNow,
         authController: ScriptedAuth(
           NotSignedIn(notice: notice),
           script: (call, _) => call == 'completeWithCode'
@@ -283,26 +317,39 @@ Future<void> _contacts(Stage s, ContactsTab tab) async {
   await s.settle();
 }
 
-final appScreens = <AppScreen>[
+const _controls = [
+  'Westgate Supplies',
+  'Mute',
+  'Keypad',
+  'Speaker',
+  'Hold',
+  'Transfer',
+  'Add call',
+  'Hang up',
+];
+
+final iosScreens = <IosScreen>[
   // Getting in.
-  AppScreen('Sign in', (s) async {
+  IosScreen('Sign in', atOnce: ['Email me a sign-in link'], phoneWidth: true, (
+    s,
+  ) async {
     await _signIn(s, notice: SignInFailure.notThisPhone);
     await s.tester.enterText(find.byType(TextField), 'ava');
     await s.tapLabel('Email me a sign-in link');
     FocusManager.instance.primaryFocus?.unfocus();
     await s.settle();
   }),
-  AppScreen('Check your email', (s) async {
+  IosScreen('Check your email', phoneWidth: true, (s) async {
     await _signIn(s, pending: _pending());
     await s.push(Routes.signInCode);
     await s.tester.enterText(find.byType(TextField), '481902');
     await s.settle();
   }),
-  AppScreen('Scan the QR code', (s) async {
+  IosScreen('Scan the QR code', ink: true, (s) async {
     await _signIn(s);
     await s.push(Routes.signInQr);
   }),
-  AppScreen('Scan the QR code, camera off', (s) async {
+  IosScreen('Scan the QR code, camera off', ink: true, (s) async {
     await _signIn(s);
     await s.push(Routes.signInQr);
     // The scanner takes a moment to say there is no camera.
@@ -314,31 +361,32 @@ final appScreens = <AppScreen>[
     }
     expect(find.text('Open Settings'), findsOneWidget);
   }),
-  AppScreen("The app couldn't finish opening", (s) async {
+  IosScreen("The app couldn't finish opening", phoneWidth: true, (s) async {
     await s.start(
       (e) =>
           appUnderTest(engine: e, auth: const AuthStarting(unreadable: true)),
     );
     expect(find.text('Try again'), findsOneWidget);
   }),
-  AppScreen('Basic licence', (s) async {
+  IosScreen('Basic licence', phoneWidth: true, (s) async {
     await s.start(
       (e) =>
           appUnderTest(engine: e, auth: const LicenceRefused(warehouseRefusal)),
     );
   }),
-  AppScreen('Basic licence, asked', (s) async {
+  IosScreen('Basic licence, asked', phoneWidth: true, (s) async {
     await s.start(
       (e) =>
           appUnderTest(engine: e, auth: const LicenceRefused(warehouseRefusal)),
     );
-    await s.tapLabel(RegExp('^Ask my admin'));
+    // iPhone's words, or Android's.
+    await s.tapLabel(RegExp('^(Contact|Ask) my admin'));
   }),
-  AppScreen('Signed out', (s) async {
+  IosScreen('Signed out', phoneWidth: true, (s) async {
     await s.start(
       (e) => appUnderTest(
         engine: e,
-        clock: () => sampleNow,
+        clock: () => iosNow,
         auth: SignedOutRemotely(
           SignedOut.fromJson({
             'error': 'device_revoked',
@@ -352,7 +400,7 @@ final appScreens = <AppScreen>[
       ),
     );
   }),
-  AppScreen('Update', (s) async {
+  IosScreen('Update', atOnce: ['Update now'], phoneWidth: true, (s) async {
     await s.start(
       (e) => appUnderTest(
         engine: e,
@@ -361,7 +409,18 @@ final appScreens = <AppScreen>[
       ),
     );
   }),
-  AppScreen('Unlock', (s) async {
+  IosScreen('Update, by hand', phoneWidth: true, iosOnly: true, (s) async {
+    await s.start(
+      (e) => appUnderTest(
+        engine: e,
+        updateRequired: configWithMinimum('1.0.2'),
+        appVersion: '1.0.1',
+      ),
+    );
+    await s.tapLabel('Update now');
+    expect(find.text(updateByHand), findsOneWidget);
+  }),
+  IosScreen('Unlock', heading: false, phoneWidth: true, (s) async {
     await s.start(
       (e) => appUnderTest(
         engine: e,
@@ -372,14 +431,24 @@ final appScreens = <AppScreen>[
   }),
 
   // Keypad.
-  AppScreen('Keypad', (s) async {
+  IosScreen('Keypad', heading: false, atOnce: ['Hash', 'Call', 'Delete'], (
+    s,
+  ) async {
     await _signedIn(s);
     s.container.read(dialledProvider.notifier).set('+61491570737');
     await s.settle();
   }),
-  AppScreen('Keypad, offline', (s) => _signedIn(s, offline: true)),
-  AppScreen('Keypad, not connected', (s) => _signedIn(s, notConnected: true)),
-  AppScreen('Keypad, update banner and Me failed', (s) async {
+  IosScreen(
+    'Keypad, offline',
+    heading: false,
+    (s) => _signedIn(s, offline: true),
+  ),
+  IosScreen(
+    'Keypad, not connected',
+    heading: false,
+    (s) => _signedIn(s, notConnected: true),
+  ),
+  IosScreen('Keypad, update banner and Me failed', heading: false, (s) async {
     await s.start(
       (e) => appUnderTest(
         engine: e,
@@ -389,11 +458,11 @@ final appScreens = <AppScreen>[
       ),
     );
   }),
-  AppScreen('Keypad, on a call', (s) async {
+  IosScreen('Keypad, on a call', heading: false, (s) async {
     await _call(s, name: longName);
     await s.go('${Routes.keypad}?add=1');
   }),
-  AppScreen('Status sheet', (s) async {
+  IosScreen('Status sheet', heading: false, (s) async {
     await _signedIn(s);
     unawaited(
       showStatusSheet(
@@ -404,21 +473,26 @@ final appScreens = <AppScreen>[
     );
     await s.settle();
   }),
-  AppScreen('Caller ID sheet', (s) async {
+  IosScreen('Caller ID sheet', heading: false, (s) async {
     await _signedIn(s);
     // On the short keypad it is under More.
     final change = find.bySemanticsLabel(RegExp('Change caller ID'));
     if (change.evaluate().isEmpty) await s.tapLabel('More');
     await s.tap(change);
   }),
-  AppScreen('Emergency', (s) async {
-    await _signedIn(s);
-    unawaited(
-      showEmergencySheet(s.tester.element(find.byType(KeypadScreen)), '000'),
-    );
-    await s.settle();
-  }),
-  AppScreen('Emergency, no dialler', (s) async {
+  IosScreen(
+    'Emergency',
+    atOnce: ['Call 000 now', 'Cancel'],
+    atOnceLarge: ['Call 000 now'],
+    (s) async {
+      await _signedIn(s);
+      unawaited(
+        showEmergencySheet(s.tester.element(find.byType(KeypadScreen)), '000'),
+      );
+      await s.settle();
+    },
+  ),
+  IosScreen('Emergency, no dialler', (s) async {
     await s.start(
       (e) => appUnderTest(engine: e, phone: FakePhone(hasDialler: false)),
     );
@@ -427,23 +501,33 @@ final appScreens = <AppScreen>[
     );
     await s.settle();
   }),
-  AppScreen('Keypad, matches', (s) async {
+  IosScreen('Keypad, matches', heading: false, (s) async {
     await _signedIn(s);
     s.container.read(dialledProvider.notifier).set('0491');
     await s.settle();
   }),
-  AppScreen('Keypad, More', (s) async {
+  IosScreen('Keypad, More', heading: false, (s) async {
     await _signedIn(s, notConnected: true);
     final more = find.bySemanticsLabel('More');
     // Only the short keypad has it.
     if (more.evaluate().isNotEmpty) await s.tap(more);
   }),
-  AppScreen('Full-screen calls', (s) async {
+  IosScreen('Full-screen calls', androidOnly: true, (s) async {
     await _signedIn(s);
     unawaited(showFullScreenSheet(s.tester.element(find.byType(KeypadScreen))));
     await s.settle();
   }),
-  AppScreen('Microphone', (s) async {
+  IosScreen('Turn on notifications', iosOnly: true, (s) async {
+    await _signedIn(s);
+    unawaited(showAlertsSheet(s.tester.element(find.byType(KeypadScreen))));
+    await s.settle();
+  }),
+  IosScreen('Microphone, an answer lost', iosOnly: true, (s) async {
+    await _signedIn(s);
+    unawaited(showLostAnswerSheet(s.tester.element(find.byType(KeypadScreen))));
+    await s.settle();
+  }),
+  IosScreen('Microphone', (s) async {
     await _signedIn(s, mic: FakeMic(granted: false, grantOnRequest: false));
     s.container.read(dialledProvider.notifier).set('0491570737');
     await s.settle();
@@ -452,31 +536,50 @@ final appScreens = <AppScreen>[
   }),
 
   // Calls.
-  AppScreen('Incoming', (s) async {
-    await _signedIn(s);
-    await s.incoming();
-  }),
-  AppScreen('Incoming, long names', (s) async {
+  IosScreen(
+    'Incoming',
+    atOnce: ['Westgate Supplies', 'Decline', 'To voicemail', 'Answer'],
+    atOnceLarge: ['Westgate Supplies', 'Decline', 'Answer'],
+    ink: true,
+    phoneWidth: true,
+    (s) async {
+      await _signedIn(s);
+      await s.incoming();
+    },
+  ),
+  IosScreen('Incoming, long names', ink: true, phoneWidth: true, (s) async {
     await _signedIn(s);
     await s.incoming(name: longName, info: _long);
   }),
-  AppScreen('In call, calling', (s) async {
+  IosScreen('In call, calling', ink: true, (s) async {
     await _signedIn(s);
     await s.tester.runAsync(() => s.engine!.call('0491570737'));
     await s.settle();
   }),
-  AppScreen('In call', _call),
-  AppScreen('In call, long names', (s) async {
+  IosScreen(
+    'In call',
+    atOnce: _controls,
+    atOnceLarge: ['Hang up'],
+    ink: true,
+    _call,
+  ),
+  IosScreen('In call, long names', ink: true, (s) async {
     await _call(s, name: longName, info: _long);
   }),
-  AppScreen('In call, keypad', (s) async {
-    await _call(s);
-    await s.tap(s.inCall('Keypad'));
-    for (final k in ['1', '9', 'Hash']) {
-      await s.tap(s.inCall(k));
-    }
-  }),
-  AppScreen('In call, two calls', (s) async {
+  IosScreen(
+    'In call, keypad',
+    atOnce: ['Hash', 'Hide keypad', 'Hang up'],
+    atOnceLarge: ['Hang up'],
+    ink: true,
+    (s) async {
+      await _call(s);
+      await s.tap(s.inCall('Keypad'));
+      for (final k in ['1', '9', 'Hash']) {
+        await s.tap(s.inCall(k));
+      }
+    },
+  ),
+  IosScreen('In call, two calls', ink: true, (s) async {
     await _call(s, name: longName);
     await s.tester.runAsync(() async {
       await s.engine!.hold(s.engine!.activeCalls.first.id);
@@ -484,7 +587,7 @@ final appScreens = <AppScreen>[
     });
     await s.settle();
   }),
-  AppScreen('Audio route sheet', (s) async {
+  IosScreen('Audio route sheet', heading: false, ink: true, (s) async {
     await _call(s);
     s.engine!.simulateAudioDevices({
       AudioRoute.earpiece,
@@ -494,18 +597,18 @@ final appScreens = <AppScreen>[
     await s.settle();
     await s.tap(s.inCall('Audio: Bluetooth'));
   }),
-  AppScreen('Transfer', (s) async {
+  IosScreen('Transfer', ink: true, phoneWidth: true, (s) async {
     await _call(s, name: longName);
     await s.tap(s.inCall('Transfer'));
     await s.tap(find.bySemanticsLabel(RegExp('^Mia Rossi, ')));
   }),
 
   // Recents.
-  AppScreen('Recents', (s) async {
+  IosScreen('Recents', (s) async {
     await _signedIn(s);
     await s.go(Routes.recents);
   }),
-  AppScreen('Call details', (s) async {
+  IosScreen('Call details', (s) async {
     await _signedIn(s);
     await s.go(Routes.recents);
     s.container
@@ -516,7 +619,7 @@ final appScreens = <AppScreen>[
         );
     await s.settle();
   }),
-  AppScreen('Voicemail', (s) async {
+  IosScreen('Voicemail', (s) async {
     await _signedIn(s);
     await s.go(Routes.recents);
     s.container
@@ -524,7 +627,7 @@ final appScreens = <AppScreen>[
         .set(RecentsFilter.voicemail);
     await s.settle();
   }),
-  AppScreen('Delete voicemail', (s) async {
+  IosScreen('Delete voicemail', (s) async {
     await _signedIn(s);
     await s.go(Routes.recents);
     s.container
@@ -533,11 +636,11 @@ final appScreens = <AppScreen>[
     await s.settle();
     await s.tapLabel('Delete');
   }),
-  AppScreen('Greeting', (s) async {
+  IosScreen('Greeting', phoneWidth: true, (s) async {
     await _signedIn(s);
     await s.go(Routes.greeting);
   }),
-  AppScreen('Record greeting', (s) async {
+  IosScreen('Record greeting', (s) async {
     await _signedIn(s);
     await s.go(Routes.greeting);
     await s.tapLabel(RegExp('^Record'));
@@ -545,20 +648,20 @@ final appScreens = <AppScreen>[
   }),
 
   // Contacts.
-  AppScreen('Colleagues', (s) => _contacts(s, ContactsTab.colleagues)),
-  AppScreen('Teams', (s) async {
+  IosScreen('Colleagues', (s) => _contacts(s, ContactsTab.colleagues)),
+  IosScreen('Teams', (s) async {
     await _contacts(s, ContactsTab.teams);
     s.container
         .read(contactsOpenTeamsProvider.notifier)
         .toggle(fx.teams.first['id']! as String);
     await s.settle();
   }),
-  AppScreen('Phone contacts', (s) => _contacts(s, ContactsTab.phone)),
-  AppScreen('Phone contacts, refused', (s) async {
+  IosScreen('Phone contacts', (s) => _contacts(s, ContactsTab.phone)),
+  IosScreen('Phone contacts, refused', (s) async {
     await s.start(
       (e) => appUnderTest(
         engine: e,
-        clock: () => sampleNow,
+        clock: () => iosNow,
         phoneSource: FixedPhoneContacts(
           const [],
           granted: false,
@@ -571,21 +674,21 @@ final appScreens = <AppScreen>[
     await s.container.read(phoneAccessProvider.notifier).onTabOpened();
     await s.settle();
   }),
-  AppScreen('Colleague', (s) async {
+  IosScreen('Colleague', (s) async {
     await _contacts(s, ContactsTab.colleagues);
     await s.tap(find.text('Mia Rossi'));
   }),
-  AppScreen('Phone contact', (s) async {
+  IosScreen('Phone contact', (s) async {
     await _contacts(s, ContactsTab.phone);
     await s.tap(find.text(longName));
   }),
 
   // Messages.
-  AppScreen('Messages', (s) async {
+  IosScreen('Messages', (s) async {
     await _signedIn(s);
     await s.go(Routes.messages);
   }),
-  AppScreen('Conversation', (s) async {
+  IosScreen('Conversation', (s) async {
     await _signedIn(s);
     await s.go(Routes.messages);
     await s.tap(find.text('Olivia Chen'));
@@ -593,7 +696,7 @@ final appScreens = <AppScreen>[
     FocusManager.instance.primaryFocus?.unfocus();
     await s.settle();
   }),
-  AppScreen('New message', (s) async {
+  IosScreen('New message', phoneWidth: true, (s) async {
     await _signedIn(s);
     await s.go(Routes.messages);
     await s.push('/new-message');
@@ -604,43 +707,43 @@ final appScreens = <AppScreen>[
   }),
 
   // Me.
-  AppScreen('Me', (s) async {
+  IosScreen('Me', phoneWidth: true, (s) async {
     await _signedIn(s);
     await s.go(Routes.me);
   }),
-  AppScreen("When I don't answer", (s) async {
+  IosScreen("When I don't answer", phoneWidth: true, (s) async {
     await _signedIn(s);
     await s.go('/me/call-settings');
   }),
-  AppScreen('Recordings', (s) async {
+  IosScreen('Recordings', phoneWidth: true, (s) async {
     await _signedIn(s);
     await s.go('/me/recordings');
   }),
-  AppScreen('Signed-in devices', (s) async {
+  IosScreen('Signed-in devices', phoneWidth: true, (s) async {
     await _signedIn(s);
     await s.go('/me/devices');
   }),
-  AppScreen('Sign out another device', (s) async {
+  IosScreen('Sign out another device', (s) async {
     await _signedIn(s);
     await s.go('/me/devices');
     await s.tap(find.text('Sign out'));
   }),
-  AppScreen('Do not disturb sheet', (s) async {
+  IosScreen('Do not disturb sheet', (s) async {
     await _signedIn(s);
     await s.go(Routes.me);
     await s.tapLabel('Do not disturb');
   }),
-  AppScreen('Office hours sheet', (s) async {
+  IosScreen('Office hours sheet', (s) async {
     await _signedIn(s);
     await s.go(Routes.me);
     await s.tapLabel('Change');
   }),
-  AppScreen('Sign out', (s) async {
+  IosScreen('Sign out', (s) async {
     await _signedIn(s);
     await s.go(Routes.me);
     await s.tapLabel('Sign out');
   }),
-  AppScreen('Open source licences', (s) async {
+  IosScreen('Open source licences', (s) async {
     await _signedIn(s);
     await s.go(Routes.me);
     await s.tapLabel('Open source licences');

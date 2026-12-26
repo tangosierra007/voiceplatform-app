@@ -443,6 +443,11 @@ class FakeCallEngine implements CallEngine {
     _emit(_copy(c, state: CallState.connected));
   }
 
+  /// A state the far end's answer leads to later, such as a transfer that is
+  /// still going through or has come back.
+  void simulateState(String callId, CallState state) =>
+      _emit(_copy(_call(callId), state: state));
+
   /// The next register() ends in [failure] instead of ok.
   void failNextRegistration(RegistrationFailure failure, {int? sipCode}) {
     _failNext = failure;

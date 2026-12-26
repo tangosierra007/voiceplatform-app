@@ -354,7 +354,7 @@ class _LastSaid {
   String? words;
 }
 
-/// Has a screen reader say [words] once as the call's state changes
+/// Has VoiceOver and TalkBack say [words] once as the call's state changes
 /// (Calling, Ringing, Connected, On hold), and find them where [child] is.
 /// Polite, so it waits for what is being read. The timer in [child] stays
 /// outside: it would be read out every second.

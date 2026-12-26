@@ -1,5 +1,5 @@
 // The call screens and the keypad on small phones, and what a screen reader
-// says by itself.
+// says by itself. On both platforms: the screens are the same.
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
@@ -26,8 +26,13 @@ const _account = SipAccount(
   instanceId: 'urn:uuid:60000000-0000-4000-8000-000000000001',
 );
 
-/// Small phones, one of them with three buttons at the bottom.
-const _small = [(Size(375, 667), 24.0, 24.0), (Size(360, 640), 24.0, 48.0)];
+final _both = TargetPlatformVariant(const {
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
+
+/// An iPhone SE, and a small Android phone with three buttons.
+const _small = [(Size(375, 667), 20.0, 0.0), (Size(360, 640), 24.0, 48.0)];
 
 Future<void> _settle(WidgetTester t) async {
   await t.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -158,7 +163,7 @@ void main() {
       expect(tester.getRect(_label('Hang up')), hangUp);
       h.dispose();
       await _end(tester, e);
-    });
+    }, variant: _both);
 
     testWidgets('$at: the whole keypad shows, and Call stays put', (
       tester,
@@ -201,7 +206,7 @@ void main() {
       all();
       h.dispose();
       await _end(tester, e);
-    });
+    }, variant: _both);
 
     testWidgets('$at: "Calls won\'t ring" shows, with every key and Call', (
       tester,
@@ -233,7 +238,7 @@ void main() {
       expect(tester.takeException(), isNull);
       h.dispose();
       await _end(tester, e);
-    });
+    }, variant: _both);
   }
 
   // The emergency sheet by itself (no number is typed, nothing is dialled) and
@@ -357,7 +362,7 @@ void main() {
         expect(tester.takeException(), isNull);
         h.dispose();
         await _end(tester, e);
-      });
+      }, variant: _both);
     }
   }
 
@@ -443,5 +448,5 @@ void main() {
     expect(said.skip(3), ['On hold', 'Connected']);
     h.dispose();
     await _end(tester, e);
-  });
+  }, variant: _both);
 }

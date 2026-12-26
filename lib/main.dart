@@ -1,4 +1,3 @@
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +10,7 @@ import 'app.dart';
 import 'diagnostics/diagnostics.dart';
 import 'net/api.dart';
 import 'net/retry.dart';
+import 'platform/device_model.dart';
 import 'shell/orientation_lock.dart';
 import 'theme/theme_preference.dart';
 
@@ -23,7 +23,7 @@ Future<void> main() async {
   addVpLinphoneLicenses();
   final prefs = await SharedPreferences.getInstance();
   final info = await PackageInfo.fromPlatform();
-  final model = await _deviceModel();
+  final model = await readDeviceModel();
   // GlitchTip; off unless the build has a SENTRY_DSN (release builds in CI).
   await Diagnostics.init(versionName: info.version, versionCode: info.buildNumber);
   runApp(
@@ -58,17 +58,4 @@ void registerFontLicences() {
       ], await rootBundle.loadString(path));
     }
   });
-}
-
-/// The phone's model for DeviceInfo at sign-in, for example `Pixel 8`.
-Future<String> _deviceModel() async {
-  try {
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      final a = await DeviceInfoPlugin().androidInfo;
-      return a.model.length > 64 ? a.model.substring(0, 64) : a.model;
-    }
-  } catch (_) {
-    // Fall through.
-  }
-  return 'Android';
 }

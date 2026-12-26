@@ -75,6 +75,22 @@ void main() {
     await _settle(tester);
   }
 
+  testWidgets('an iPhone says its log has the failed requests too', (
+    tester,
+  ) async {
+    usePhone(tester);
+    await tester.pumpWidget(
+      await appUnderTest(clock: () => _now, platform: 'ios'),
+    );
+    await _settle(tester);
+    await openMe(tester);
+    expect(
+      find.text('The last call and failed requests, no passwords'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('For the last call'), findsNothing);
+  });
+
   testWidgets('Me as the artboard', (tester) async {
     usePhone(tester);
     await tester.pumpWidget(

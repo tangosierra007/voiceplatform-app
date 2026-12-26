@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -326,8 +327,8 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
   }
 }
 
-/// On a line of its own, 48 px high: TalkBack outlines what can be touched, and one
-/// line of text is too low to find with a finger.
+/// On a line of its own: VoiceOver and TalkBack outline what can be touched, and
+/// one line of text is too low to find with a finger.
 class _SendAgain extends StatelessWidget {
   const _SendAgain({required this.style, required this.onTap});
 
@@ -344,7 +345,10 @@ class _SendAgain extends StatelessWidget {
       excludeFromSemantics: true,
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
+        // Each system's own least height for something to touch.
+        constraints: BoxConstraints(
+          minHeight: defaultTargetPlatform == TargetPlatform.iOS ? 44 : 48,
+        ),
         child: Align(
           alignment: Alignment.centerLeft,
           widthFactor: 1,

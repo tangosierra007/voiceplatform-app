@@ -15,7 +15,7 @@ part 'calls_client.g.dart';
 
 @RestApi()
 abstract class CallsClient {
-  factory CallsClient(Dio dio, {String? baseUrl}) = _CallsClient;
+  factory CallsClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _CallsClient;
 
   /// Numbers this user may present (AppKeypad picker), plus withheld when allowed
   @GET('/me/caller-ids')

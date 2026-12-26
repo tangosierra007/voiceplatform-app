@@ -93,12 +93,14 @@ abstract interface class PendingSignOutStore {
 }
 
 /// flutter_secure_storage, beside the session's items and never cleared with
-/// them. One item, so it is written whole or not at all.
+/// them. One item, so it is written whole or not at all. iPhone: as the
+/// session, this device only and readable from the first unlock.
 class SecurePendingSignOutStore implements PendingSignOutStore {
   SecurePendingSignOutStore([FlutterSecureStorage? storage])
     : _s =
           storage ??
           const FlutterSecureStorage(
+            iOptions: SecureSessionStore.iosOptions,
             aOptions: SecureSessionStore.androidOptions,
           );
 
@@ -129,7 +131,7 @@ class MemoryPendingSignOutStore implements PendingSignOutStore {
   MemoryPendingSignOutStore([this.records = const []]);
   List<PendingSignOut> records;
 
-  /// Every read and write fails, as storage that can't be opened.
+  /// Every read and write fails, as a keychain that can't be opened.
   bool broken = false;
 
   /// No read ever answers.
@@ -301,7 +303,7 @@ class PendingSignOuts {
   }
 
   /// Whether the platform has settled a record: done (204), or refused for
-  /// good, which only its own error body says. Everything else keeps
+  /// good, which only its own error body says (IOS-49). Everything else keeps
   /// it: no answer, a 5xx, another server's page, and the 4xx that aren't
   /// about the record: no such address (404), too slow (408), an app too old
   /// (426), too many (429).

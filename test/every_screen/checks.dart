@@ -9,43 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// [kind] and [what] name the fault wherever it shows; [detail] is the
-/// measurement at one size.
-@immutable
-class Finding {
-  const Finding(this.kind, this.what, this.detail);
-  final String kind;
-  final String what;
-  final String detail;
-
-  @override
-  String toString() => '$kind | $what | $detail';
-}
-
-/// Runs [body] and hands back the layout overflows Flutter reported in it.
-Future<List<Finding>> overflowsIn(Future<void> Function() body) async {
-  final out = <Finding>[];
-  final old = FlutterError.onError;
-  FlutterError.onError = (d) {
-    final text = d.exceptionAsString();
-    if (!text.contains('overflowed')) return old?.call(d);
-    final where = RegExp(r'(\w+):file://\S*/lib/(\S+?\.dart)')
-        .firstMatch(d.toString());
-    out.add(
-      Finding(
-        'overflow',
-        where == null ? 'a layout' : '${where[1]} in ${where[2]}',
-        text.split('\n').first.replaceAll('A RenderFlex overflowed', 'over'),
-      ),
-    );
-  };
-  try {
-    await body();
-  } finally {
-    FlutterError.onError = old;
-  }
-  return out;
-}
+import '../ios_layout/ios_checks.dart' show Finding;
 
 abstract final class Fault {
   static const unreachable = 'control out of reach';

@@ -13,6 +13,7 @@ analyzer:
   exclude:
     - build/**
     - android/**
+    - ios/**
   errors:
     # TODO(3021, by 31 Mar 2027): Flutter 3.50 deprecates the in-framework
     # Material library (package:flutter/material.dart, "deprecated after

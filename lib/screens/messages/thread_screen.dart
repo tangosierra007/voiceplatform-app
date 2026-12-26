@@ -548,7 +548,7 @@ class _Bubble extends StatelessWidget {
     final m = message;
     final out = m.direction == MessageDirection.out;
     final text = m.kind == MessageKind.picture
-        ? 'Picture message (not shown yet)'
+        ? pictureMessageText
         : (m.text ?? '');
     final meta = [
       if (out && m.senderName != null) m.senderName!,
@@ -830,7 +830,9 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
             to: dialDigits(_to.text),
             text: _text.text.trim(),
           );
-      if (mounted) {
+      // Back tapped meanwhile: on an iPhone the page is still sliding away, and
+      // the tabs under it would be what is replaced.
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
         context.pushReplacement(MessagesScreen.threadPath(m.threadId));
       }
     } catch (e) {

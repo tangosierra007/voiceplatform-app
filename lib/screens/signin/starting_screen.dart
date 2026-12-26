@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,6 +18,8 @@ class StartingScreen extends ConsumerWidget {
     if (auth is! AuthStarting || !auth.unreadable) {
       return const SizedBox.shrink();
     }
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    final phone = ios ? 'iPhone' : 'phone';
     return Material(
       type: MaterialType.transparency,
       child: SafeArea(
@@ -39,9 +42,9 @@ class StartingScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    "It couldn't read the sign-in saved on this phone. You "
+                    "It couldn't read the sign-in saved on this $phone. You "
                     "haven't been signed out. If trying again doesn't help, "
-                    'restart your phone, or sign in again.',
+                    'restart your $phone${ios ? '' : ', or sign in again'}.',
                     textAlign: TextAlign.center,
                     style: vpMuted(context),
                   ),
@@ -52,13 +55,16 @@ class StartingScreen extends ConsumerWidget {
                       ref.read(authProvider.notifier).restoreAgain(),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  VpButton(
-                    label: 'Sign in again',
-                    kind: VpButtonKind.ghost,
-                    onPressed: () =>
-                        unawaited(ref.read(authProvider.notifier).startOver()),
-                  ),
+                  if (!ios) ...[
+                    const SizedBox(height: 10),
+                    VpButton(
+                      label: 'Sign in again',
+                      kind: VpButtonKind.ghost,
+                      onPressed: () => unawaited(
+                        ref.read(authProvider.notifier).startOver(),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   // No keypad here. The update screen's words.
                   Text(

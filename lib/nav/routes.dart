@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show MaterialPage;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -28,6 +30,7 @@ import '../screens/signin/signed_out_screen.dart';
 import '../screens/signin/starting_screen.dart';
 import '../screens/signin/update_screen.dart';
 import '../shell/app_shell.dart';
+import '../shell/phone_width.dart';
 import '../shell/shell_status.dart';
 import '../shell/vp_tab_bar.dart';
 import '../theme/app_theme.dart';
@@ -129,8 +132,41 @@ String? gateRedirect({
   }
 }
 
+/// A page that opens over another: on an iPhone the system's own, which slides
+/// in and swipes back (Flutter's theme for page transitions gives it).
+/// Android's opens with no animation, as it always has: go_router 18 looks for
+/// the MaterialApp of the `material_ui` package, doesn't find Flutter's, and so
+/// gave both phones this plain page.
+Page<void> _pushed(GoRouterState state, Widget child) =>
+    defaultTargetPlatform == TargetPlatform.iOS
+    ? MaterialPage(
+        key: state.pageKey,
+        name: state.name ?? state.path,
+        arguments: _arguments(state),
+        restorationId: state.pageKey.value,
+        child: child,
+      )
+    : _still(state, child);
+
+/// A page that is just there: no animation and nothing to swipe. The same as
+/// go_router's own when it is left to choose.
+Page<void> _still(GoRouterState state, Widget child, {LocalKey? key}) =>
+    NoTransitionPage(
+      key: key ?? state.pageKey,
+      name: state.name ?? state.path,
+      arguments: _arguments(state),
+      restorationId: state.pageKey.value,
+      child: child,
+    );
+
+Map<String, String> _arguments(GoRouterState state) => {
+  ...state.pathParameters,
+  ...state.uri.queryParameters,
+};
+
 /// Transfer puts the caller on hold as it opens. Going back to the call takes
-/// them off again, as Cancel does; Back used to leave them holding.
+/// them off again, as Cancel does: by a swipe on an iPhone or Back on Android,
+/// which used to leave them holding.
 ///
 /// Only back to this same call. A call to a colleague first, or another call
 /// ringing, also closes Transfer, and there the caller goes on waiting.
@@ -205,27 +241,39 @@ final routerProvider = Provider<GoRouter>((ref) {
                       AppTab.recents => const RecentsScreen(),
                       AppTab.contacts => const ContactsScreen(),
                       AppTab.messages => const MessagesScreen(),
-                      AppTab.me => const MeScreen(),
+                      AppTab.me => const PhoneWidth(child: MeScreen()),
                     },
                   ),
                   routes: [
                     if (t == AppTab.recents)
                       GoRoute(
                         path: 'greeting',
-                        builder: (context, state) => const GreetingScreen(),
+                        pageBuilder: (context, state) => _pushed(
+                          state,
+                          const PhoneWidth(child: GreetingScreen()),
+                        ),
                       ),
                     if (t == AppTab.me) ...[
                       GoRoute(
                         path: 'call-settings',
-                        builder: (context, state) => const CallSettingsScreen(),
+                        pageBuilder: (context, state) => _pushed(
+                          state,
+                          const PhoneWidth(child: CallSettingsScreen()),
+                        ),
                       ),
                       GoRoute(
                         path: 'recordings',
-                        builder: (context, state) => const RecordingsScreen(),
+                        pageBuilder: (context, state) => _pushed(
+                          state,
+                          const PhoneWidth(child: RecordingsScreen()),
+                        ),
                       ),
                       GoRoute(
                         path: 'devices',
-                        builder: (context, state) => const DevicesScreen(),
+                        pageBuilder: (context, state) => _pushed(
+                          state,
+                          const PhoneWidth(child: DevicesScreen()),
+                        ),
                       ),
                     ],
                   ],
@@ -250,70 +298,86 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: Routes.signIn,
         pageBuilder: (context, state) =>
-            const NoTransitionPage(child: SignInScreen()),
+            const NoTransitionPage(child: PhoneWidth(child: SignInScreen())),
         routes: [
           GoRoute(
             path: 'code',
-            builder: (context, state) => const CodeScreen(),
+            pageBuilder: (context, state) =>
+                _pushed(state, const PhoneWidth(child: CodeScreen())),
           ),
-          GoRoute(path: 'qr', builder: (context, state) => const QrScreen()),
+          GoRoute(
+            path: 'qr',
+            pageBuilder: (context, state) => _pushed(state, const QrScreen()),
+          ),
           GoRoute(
             path: 'basic',
             pageBuilder: (context, state) =>
-                const NoTransitionPage(child: BasicScreen()),
+                const NoTransitionPage(child: PhoneWidth(child: BasicScreen())),
           ),
         ],
       ),
       GoRoute(
         path: '/thread/:id',
-        builder: (context, state) =>
-            ThreadScreen(threadId: state.pathParameters['id']!),
+        pageBuilder: (context, state) =>
+            _pushed(state, ThreadScreen(threadId: state.pathParameters['id']!)),
       ),
       GoRoute(
         path: '/new-message',
-        builder: (context, state) => const NewMessageScreen(),
+        pageBuilder: (context, state) =>
+            _pushed(state, const PhoneWidth(child: NewMessageScreen())),
       ),
       GoRoute(
         path: Routes.signedOut,
         pageBuilder: (context, state) =>
-            const NoTransitionPage(child: SignedOutScreen()),
+            const NoTransitionPage(child: PhoneWidth(child: SignedOutScreen())),
       ),
       GoRoute(
         path: Routes.update,
         pageBuilder: (context, state) =>
-            const NoTransitionPage(child: UpdateScreen()),
+            const NoTransitionPage(child: PhoneWidth(child: UpdateScreen())),
       ),
+      // A call is never swiped away: no transition, so no swipe back.
       GoRoute(
         path: '/incoming/:callId',
-        // A page for each call, so that the microphone's sheet over one doesn't
-        // stay for the next and cover its Answer. No animation, as go_router's
-        // own when it is left to choose.
-        pageBuilder: (context, state) => NoTransitionPage(
-          key: ValueKey(state.matchedLocation),
-          name: state.name ?? state.path,
-          restorationId: state.pageKey.value,
-          child: IncomingScreen(
-            callId: state.pathParameters['callId']!,
-            afterAnother: state.extra == afterAnotherCall,
+        pageBuilder: (context, state) => _still(
+          state,
+          PhoneWidth(
+            colour: VpCallColours.background,
+            child: IncomingScreen(
+              callId: state.pathParameters['callId']!,
+              afterAnother: state.extra == afterAnotherCall,
+            ),
           ),
+          // A page for each call, so that the microphone's sheet over one doesn't
+          // stay for the next and cover its Answer.
+          key: ValueKey(state.matchedLocation),
         ),
       ),
       GoRoute(
         path: '/in-call/:callId',
-        builder: (context, state) => InCallScreen(
-          // The keypad and its digits, perhaps a PIN, stay with their call.
-          key: ValueKey(state.pathParameters['callId']),
-          callId: state.pathParameters['callId']!,
-          afterAnother: state.extra == afterAnotherCall,
+        pageBuilder: (context, state) => _still(
+          state,
+          InCallScreen(
+            // The keypad and its digits, perhaps a PIN, stay with their call.
+            key: ValueKey(state.pathParameters['callId']),
+            callId: state.pathParameters['callId']!,
+            afterAnother: state.extra == afterAnotherCall,
+          ),
         ),
         routes: [
           GoRoute(
             path: 'transfer',
-            builder: (context, state) {
+            pageBuilder: (context, state) {
               final id = state.pathParameters['callId']!;
-              return _OffHoldOnLeaving(
-                callId: id,
-                child: TransferScreen(callId: id),
+              return _pushed(
+                state,
+                _OffHoldOnLeaving(
+                  callId: id,
+                  child: PhoneWidth(
+                    colour: VpCallColours.background,
+                    child: TransferScreen(callId: id),
+                  ),
+                ),
               );
             },
           ),

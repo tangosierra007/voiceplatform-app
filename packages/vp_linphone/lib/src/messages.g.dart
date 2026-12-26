@@ -112,7 +112,9 @@ enum AudioRouteMsg { earpiece, speaker, bluetooth, wiredHeadset, car }
 /// app handles reach Dart; incoming_call and call_cancelled are native.
 enum PushTypeMsg { incomingCall, callCancelled, voicemail, message, signedOut, config }
 
-enum UiRequestKindMsg { showIncoming, showCall }
+/// [showVoicemail] and [showMessages] are for a tapped notice on an iPhone;
+/// Android never sends them. They name no call: `callId` is empty.
+enum UiRequestKindMsg { showIncoming, showCall, showVoicemail, showMessages }
 
 class RegistrationMsg {
   RegistrationMsg({required this.state, this.failure, this.sipCode});

@@ -85,7 +85,9 @@ class PushMsg {
   String? sentAt;
 }
 
-enum UiRequestKindMsg { showIncoming, showCall }
+/// [showVoicemail] and [showMessages] are for a tapped notice on an iPhone;
+/// Android never sends them. They name no call: `callId` is empty.
+enum UiRequestKindMsg { showIncoming, showCall, showVoicemail, showMessages }
 
 /// Asks the app (WS4) to show a screen: from a notification tap, the
 /// full-screen intent on a locked phone, or an answer from the notification.

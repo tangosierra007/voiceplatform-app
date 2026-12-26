@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import '../../auth/auth.dart';
 import '../../nav/routes.dart';
 import '../../net/api.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/privacy_link.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 
@@ -160,12 +162,17 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                       const Spacer(),
                       const SizedBox(height: 18),
                       Text(
-                        "The app works with an Advanced licence. Ask your admin if you're not sure which you have.",
+                        // No licence on iPhone (App Review 3.1.3), as on
+                        // the Basic screen.
+                        defaultTargetPlatform == TargetPlatform.iOS
+                            ? "Your organisation sets up your account. If you don't have one, ask your administrator at work."
+                            : "The app works with an Advanced licence. Ask your admin if you're not sure which you have.",
                         textAlign: TextAlign.center,
                         style: vpMuted(context, size: 12, line: 18),
                       ),
                       const SizedBox(height: 4),
                       const _VersionLine(),
+                      const PrivacyPolicyLink(),
                       // The artboard's <p> keeps its default 12 px bottom margin.
                       const SizedBox(height: 12),
                     ],

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
@@ -16,6 +17,7 @@ import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/incoming_screen.dart';
 import 'package:voiceplatform_app/screens/calls/transfer_screen.dart';
 import 'package:voiceplatform_app/screens/keypad/keypad_screen.dart';
+import 'package:voiceplatform_app/screens/recents/voicemail_view.dart';
 import 'package:voiceplatform_app/shell/vp_tab_bar.dart';
 import 'package:voiceplatform_app/widgets/vp_controls.dart';
 import 'package:voiceplatform_app/engine/engine_provider.dart';
@@ -628,6 +630,36 @@ void main() {
       },
     );
 
+    // 23 Dec, on the iPhone: of a key pressed twice the app showed one. The UI test had put
+    // its second tap on the digits above the keys; no pause may lose one here.
+    for (final pause in const [50, 100, 200, 300, 400]) {
+      testWidgets('the same key twice, $pause ms apart, is two tones', (
+        tester,
+      ) async {
+        final (e, id) = await answered(tester);
+        await tester.tap(find.bySemanticsLabel('Keypad'));
+        // Not settled: a finger can be on a key in the next frame.
+        await tester.pump();
+        final four = find.widgetWithText(InkWell, '4');
+        final at = tester.getCenter(four);
+        for (final key in ['4', '4', '7', '#']) {
+          final finger = await tester.startGesture(
+            tester.getCenter(find.widgetWithText(InkWell, key)),
+          );
+          await tester.pump(const Duration(milliseconds: 40));
+          // A finger is never quite still.
+          await finger.moveBy(const Offset(3, 4));
+          await tester.pump(const Duration(milliseconds: 40));
+          await finger.up();
+          await tester.pump(Duration(milliseconds: pause));
+          expect(tester.getCenter(four), at, reason: 'the keys moved');
+        }
+        expect(e.dtmfSent[id], '447#');
+        expect(find.text('447#'), findsOneWidget);
+        await _end(tester);
+      });
+    }
+
     testWidgets('with Bluetooth, Speaker opens the route sheet', (
       tester,
     ) async {
@@ -1172,7 +1204,7 @@ void main() {
         tester,
       ) async {
         final (e, first, second) = await two(tester);
-        // As the notification answers: the one the app isn't showing.
+        // As iOS's own screen answers: the one the app isn't showing.
         await tester.runAsync(() async => e.answer(first));
         await _settle(tester);
         await tester.pump(touchable);
@@ -1183,7 +1215,7 @@ void main() {
         await _end(tester);
       });
 
-      testWidgets("answered on the notification: its request doesn't hide it", (
+      testWidgets("answered on iOS's screen: its request doesn't hide it", (
         tester,
       ) async {
         final ui = _Ui();
@@ -1365,6 +1397,93 @@ void main() {
       await tester.pumpWidget(await appUnderTest(engine: e, ui: ui));
       await _settle(tester);
       expect(find.byType(IncomingScreen), findsOneWidget);
+      await _end(tester);
+    });
+  });
+
+  group('tapped notices (iPhone)', () {
+    const voicemail = VpUiRequest(VpUiRequestKind.showVoicemail, '');
+    const messages = VpUiRequest(VpUiRequestKind.showMessages, '');
+    String here(WidgetTester tester) =>
+        _router(tester).routerDelegate.currentConfiguration.uri.path;
+
+    testWidgets('open Recents on Voicemail, and Messages, never a call', (
+      tester,
+    ) async {
+      usePhone(tester);
+      final ui = _Ui()..first = voicemail;
+      await tester.pumpWidget(
+        await appUnderTest(engine: await _engine(), ui: ui),
+      );
+      await _settle(tester);
+      expect(here(tester), Routes.recents);
+      expect(find.byType(VoicemailView), findsOneWidget);
+      ui.add(messages);
+      await _settle(tester);
+      expect(here(tester), Routes.messages);
+      expect(find.byType(InCallScreen), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('a cold start waits for the stored sign-in', (tester) async {
+      usePhone(tester);
+      final auth = ScriptedAuth(const AuthStarting());
+      final ui = _Ui()..first = voicemail;
+      await tester.pumpWidget(
+        await appUnderTest(
+          engine: await _engine(),
+          ui: ui,
+          authController: auth,
+        ),
+      );
+      await _settle(tester);
+      expect(here(tester), Routes.starting);
+      auth.state = const SignedIn('60000000-0000-4000-8000-000000000001');
+      await _settle(tester);
+      expect(here(tester), Routes.recents);
+      expect(find.byType(VoicemailView), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('signed out, nothing opens, then or later', (tester) async {
+      usePhone(tester);
+      final auth = ScriptedAuth(const NotSignedIn());
+      final ui = _Ui()..first = messages;
+      await tester.pumpWidget(
+        await appUnderTest(
+          engine: await _engine(),
+          ui: ui,
+          authController: auth,
+        ),
+      );
+      await _settle(tester);
+      expect(here(tester), Routes.signIn);
+      auth.state = const SignedIn('60000000-0000-4000-8000-000000000001');
+      await _settle(tester);
+      expect(here(tester), Routes.keypad);
+      await _end(tester);
+    });
+
+    testWidgets('a call on the screen stays, and the tab opens after it', (
+      tester,
+    ) async {
+      usePhone(tester);
+      final e = await _engine();
+      final ui = _Ui();
+      await tester.pumpWidget(await appUnderTest(engine: e, ui: ui));
+      await _settle(tester);
+      late String id;
+      await tester.runAsync(
+        () async => id = e.simulateIncoming(remoteNumber: '+61491570737'),
+      );
+      await _settle(tester);
+      ui.add(voicemail);
+      await _settle(tester);
+      expect(find.byType(IncomingScreen), findsOneWidget);
+      await tester.runAsync(() async => e.decline(id));
+      await _settle(tester);
+      expect(here(tester), Routes.recents);
+      expect(find.byType(VoicemailView), findsOneWidget);
       await _end(tester);
     });
   });
