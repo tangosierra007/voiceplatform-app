@@ -109,9 +109,11 @@ String? gateRedirect({
     case AuthStarting():
       // A call the engine already has (a push woke it, the full-screen intent
       // opened the app) shows at once, without waiting for sign-in to load.
+      // Nothing else opens, and Add call must not lead away from the only page
+      // with its Hang up.
       return location == Routes.starting || isCallRoute(location)
           ? null
-          : Routes.starting;
+          : liveCallRoute ?? Routes.starting;
     case LicenceRefused():
       return location == Routes.signInBasic ? null : Routes.signInBasic;
     case SignedOutRemotely():
