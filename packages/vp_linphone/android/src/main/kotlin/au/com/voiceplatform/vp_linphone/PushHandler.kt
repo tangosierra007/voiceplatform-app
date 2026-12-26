@@ -20,8 +20,14 @@ fun interface Scheduler {
  *   INVITE. The 8 s budget runs from `sentAt` (from receipt when it is
  *   missing); a later registration is recorded in [WakeLog].
  * - `call_cancelled`: end the wake at once (well inside the 2 s budget)
- *   unless a call is up.
- * - No INVITE within [IDLE_WAKE_MS] of the wake: back to sleep.
+ *   unless a call is up. Pushed calls can overlap, so each `incoming_call`
+ *   is its own pending wake and the engine stays up while any is pending.
+ *   On Android a cancel has a fresh `pushId` and names no call, so it can
+ *   only end the wake when it is the one pending (no live call); with
+ *   more than one pending it ends none and each goes on to its own INVITE
+ *   or its own idle timeout.
+ * - No INVITE within [IDLE_WAKE_MS] of a wake: that wake ends, and with no
+ *   other wake pending and no live call, back to sleep.
  * - `signed_out`: only when its `deviceId` is this phone's own (the stored
  *   account's `+sip.instance`), forget the stored account and stop the engine
  *   natively. A push for another device, or one with no `deviceId` (a
@@ -69,9 +75,21 @@ class PushHandler(
     }
 
     private val seen = ArrayDeque<String>()
-    private var wake: Wake? = null
 
-    val wakeInProgress: Boolean get() = wake != null
+    /** The pending push wakes, oldest first: one per `incoming_call` whose INVITE has not arrived. */
+    private val wakes = ArrayDeque<Wake>()
+
+    val wakeInProgress: Boolean get() = wakes.isNotEmpty()
+
+    private fun endAllWakes() {
+        wakes.forEach { it.idle?.cancel() }
+        wakes.clear()
+    }
+
+    private fun endWake(w: Wake) {
+        w.idle?.cancel()
+        wakes.remove(w)
+    }
 
     /** Returns false when the message is not one of ours. */
     fun onMessage(data: Map<String, String?>): Boolean {
@@ -87,8 +105,7 @@ class PushHandler(
                 when (signedOutFor(data["deviceId"], actions.ownDeviceId())) {
                     SignedOutFor.THIS_DEVICE -> {
                         // Natively first, so a revoked device stops even with no Flutter running.
-                        wake?.idle?.cancel()
-                        wake = null
+                        endAllWakes()
                         actions.signOut()
                     }
                     // A late push for an earlier sign-in on this phone: the current
@@ -105,40 +122,39 @@ class PushHandler(
     }
 
     private fun onIncomingCall(pushId: String, sentAt: String?) {
-        wake?.idle?.cancel()
         val w = Wake(pushId, clock(), parseInstant(sentAt))
-        wake = w
+        wakes.addLast(w)
         actions.wakeAndRegister()
         w.idle = scheduler.schedule(IDLE_WAKE_MS) {
-            if (wake === w) {
-                wake = null
-                if (!actions.hasLiveCall()) actions.sleep()
-            }
+            if (wakes.remove(w) && wakes.isEmpty() && !actions.hasLiveCall()) actions.sleep()
         }
     }
 
     private fun onCallCancelled() {
-        wake?.idle?.cancel()
-        wake = null
-        if (!actions.hasLiveCall()) actions.sleep()
+        // The cancel names no call on Android, so it may end the wake only when
+        // that cannot be another call's: the one pending wake, nothing else up.
+        if (wakes.size == 1 && !actions.hasLiveCall()) endWake(wakes.first())
+        if (wakes.isEmpty() && !actions.hasLiveCall()) actions.sleep()
     }
 
     /** The engine's registration reached 200 OK. */
     fun onRegistered() {
-        val w = wake ?: return
-        if (w.registered) return
-        w.registered = true
-        val sinceReceipt = clock() - w.receivedAt
-        val sinceSent = w.sentAtEpoch?.let { wallClock() - it }
-        if ((sinceSent ?: sinceReceipt) > REGISTER_BUDGET_MS) {
-            wakeLog.recordLate(wallClock(), sinceReceipt, sinceSent)
+        for (w in wakes) {
+            if (w.registered) continue
+            w.registered = true
+            val sinceReceipt = clock() - w.receivedAt
+            val sinceSent = w.sentAtEpoch?.let { wallClock() - it }
+            if ((sinceSent ?: sinceReceipt) > REGISTER_BUDGET_MS) {
+                wakeLog.recordLate(wallClock(), sinceReceipt, sinceSent)
+            }
         }
     }
 
     /** The woken engine got its INVITE: the call's own lifecycle takes over. */
     fun onCallArrived() {
-        wake?.idle?.cancel()
-        wake = null
+        // The INVITE names no push here: the oldest pending wake is the one it answers.
+        // A second pushed call's wake stays until its own INVITE or idle timeout.
+        wakes.firstOrNull()?.let { endWake(it) }
     }
 
     /** Whose `signed_out` push this is, as far as the phone can tell. */

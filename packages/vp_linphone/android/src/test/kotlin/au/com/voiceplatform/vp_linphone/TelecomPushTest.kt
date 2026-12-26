@@ -184,6 +184,40 @@ class PushHandlerTest {
     }
 
     @Test
+    fun aCancelWithTwoCallsPendingKeepsTheEngineUp() {
+        handler.onMessage(msg("incoming_call", "p1"))
+        handler.onMessage(msg("incoming_call", "p2"))
+        handler.onMessage(msg("call_cancelled", "p3"))
+        assertEquals(listOf("wake", "wake"), calls) // no sleep: the other call is still coming
+        assertTrue(handler.wakeInProgress)
+    }
+
+    @Test
+    fun eachPushedCallKeepsItsOwnIdleTimeout() {
+        handler.onMessage(msg("incoming_call", "p1"))
+        advance(10_000)
+        handler.onMessage(msg("incoming_call", "p2"))
+        advance(PushHandler.IDLE_WAKE_MS - 10_000) // the first wake ends; the second is pending
+        assertEquals(listOf("wake", "wake"), calls)
+        assertTrue(handler.wakeInProgress)
+        advance(10_000) // the second wake ends too
+        assertEquals(listOf("wake", "wake", "sleep"), calls)
+        assertFalse(handler.wakeInProgress)
+    }
+
+    @Test
+    fun anArrivedCallLeavesTheOtherPushedCallsWake() {
+        handler.onMessage(msg("incoming_call", "p1"))
+        handler.onMessage(msg("incoming_call", "p2"))
+        handler.onCallArrived()
+        assertTrue(handler.wakeInProgress)
+        handler.onCallArrived()
+        assertFalse(handler.wakeInProgress)
+        advance(PushHandler.IDLE_WAKE_MS)
+        assertEquals(listOf("wake", "wake"), calls)
+    }
+
+    @Test
     fun callCancelledLeavesALiveCallAlone() {
         handler.onMessage(msg("incoming_call", "p1"))
         liveCall = true

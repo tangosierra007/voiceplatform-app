@@ -160,7 +160,7 @@ class IncomingCallUiTest {
         // The incoming notification goes through the service first, and is removed from it before it's cancelled.
         assertTrue("ringHost?.ring(info.callId, id, n) == true" in notifier)
         val cancel = notifier.substringAfter("fun cancel(").substringBefore("internal fun build(")
-        assertTrue(cancel.indexOf("ringHost?.unring(callId)") < cancel.indexOf(".cancel(notificationId(callId))"))
+        assertTrue(cancel.indexOf("ringHost?.unring(callId)") < cancel.indexOf(".cancel(it)"))
     }
 
     // ---- follow-ups (WS6)
