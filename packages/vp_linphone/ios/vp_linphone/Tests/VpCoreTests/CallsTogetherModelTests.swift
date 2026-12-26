@@ -22,16 +22,27 @@ import XCTest
   /// over, cancel pushes, repeated pushes, an audio session that opens late or is
   /// interrupted, and a sign-out in the middle of any of it with a new sign-in straight after.
   func testAnyOrderWithTroubles() {
-    tell(more: true, ["plain", "reset", "signed out", "signed out in a call", "cancelled", "late session", "refused end", "interrupted"])
+    tell(more: true, Self.troubles)
   }
 
-  private func tell(more: Bool, _ kinds: [String] = []) {
+  /// And with one number for every call, in and out: a company's line.
+  /// Nothing may be taken for another call by its number, and a merge that
+  /// liblinphone would end a call for is refused.
+  func testAnyOrderWithOneNumber() {
+    tell(more: true, oneNumber: "0491570156", Self.troubles + ["merge refused"])
+  }
+
+  private static let troubles = [
+    "plain", "reset", "signed out", "signed out in a call", "cancelled", "late session", "refused end", "interrupted",
+  ]
+
+  private func tell(more: Bool, oneNumber: String? = nil, _ kinds: [String] = []) {
     let env = ProcessInfo.processInfo.environment
     let seeds = env["SEED"].flatMap(Int.init).map { $0...$0 } ?? 1...(env["SEEDS"].flatMap(Int.init) ?? 3000)
     var faults: [String: (count: Int, first: Int)] = [:]
     var seen: [String: Int] = [:]
     for seed in seeds {
-      let story = Story(seed: UInt64(seed), more: more)
+      let story = Story(seed: UInt64(seed), more: more, oneNumber: oneNumber)
       for fault in story.run() { faults[fault] = ((faults[fault]?.count ?? 0) + 1, faults[fault]?.first ?? seed) }
       for what in story.seen { seen[what, default: 0] += 1 }
     }
@@ -79,8 +90,9 @@ private struct StoryDice: RandomNumberGenerator {
   /// Pushes whose call may still come.
   private var pushed: [String] = []
 
-  init(seed: UInt64, more: Bool) {
+  init(seed: UInt64, more: Bool, oneNumber: String?) {
     self.more = more
+    phone.oneNumber = oneNumber
     dice = StoryDice(state: seed)
     phone.keepsSession = seed % 4 == 0
     phone.onFailure = { [unowned self] id, command in
@@ -312,7 +324,7 @@ private struct StoryDice: RandomNumberGenerator {
   private func calling() {
     let number = number()
     user()
-    let id = try? calls.place(number: number, callerId: nil, waits: roll(2) == 0)
+    let id = try? phone.place(number, waits: roll(2) == 0)
     note("call \(number): \(id ?? "refused")")
   }
 
@@ -421,6 +433,8 @@ private struct StoryDice: RandomNumberGenerator {
     if took {
       seen.insert("merged")
       held.subtract([a, b])
+    } else {
+      seen.insert("merge refused")
     }
   }
 

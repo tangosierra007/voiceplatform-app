@@ -59,8 +59,12 @@ class PhoneEngine implements CallEngine {
   final asked = <Asked>[];
   final registers = <Registering>[];
 
-  /// Calls that went out.
-  int placed = 0;
+  /// The person's last tap, counted by the model.
+  int tap = 0;
+
+  /// Calls whose INVITE went out, by the tap they came from. One that CallKit
+  /// refused never rang anybody.
+  final wentOut = <int, int>{};
 
   /// [call] was asked to place an emergency number: the app's own check has to
   /// come first.
@@ -304,6 +308,8 @@ class PhoneEngine implements CallEngine {
       emergencyReached = true;
       return Future.error(const EmergencyNumberUseDialler());
     }
+    final from = tap;
+    void goesOut() => wentOut[from] = (wentOut[from] ?? 0) + 1;
     return _ask('call', number, () {
       if (!_started || !registered) throw const NotRegistered();
       if (!microphone) throw const MicrophoneDenied();
@@ -319,10 +325,10 @@ class PhoneEngine implements CallEngine {
         incoming: false,
         state: CallState.dialling,
       );
-      placed++;
       _native[c.id] = c;
       _tell(c);
       if (!ios) {
+        goesOut();
         _holdOthers(c);
         return c.id;
       }
@@ -333,7 +339,11 @@ class PhoneEngine implements CallEngine {
           _end(c, EndReason.failed);
           return sent.completeError(const InvalidState('not started'));
         }
-        _holdOthers(c);
+        // Not one that has been hung up meanwhile.
+        if (_native.containsKey(c.id)) {
+          goesOut();
+          _holdOthers(c);
+        }
         sent.complete(c.id);
       });
       return sent.future;

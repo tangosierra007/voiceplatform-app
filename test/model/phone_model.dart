@@ -82,8 +82,13 @@ class PhoneModel {
     this.live,
     this.player,
     this.retry,
+    bool oneNumber = false,
   }) : random = Random(seed),
+       _dials = oneNumber ? [_numbers.first] : _numbers,
        platform = platform ?? MemoryPlatform(Random(seed ^ 0x5bd1e995));
+
+  /// Who calls and is called. One number for all of them is a company's line.
+  final List<String> _dials;
 
   /// In place of an event stream that says nothing, a player of no interest and
   /// no second tries.
@@ -378,7 +383,7 @@ class PhoneModel {
     final at = t.getCenter(f.last);
     final shown = shownCall;
     final before = engine.asked.length;
-    final placed = engine.placed;
+    engine.tap++;
     touch(at);
     await t.pump();
     if (twice) {
@@ -397,9 +402,6 @@ class PhoneModel {
     }
     if (ended.isNotEmpty && ended.single != shown) {
       throw BrokenRule('the tap was for $shown and reached ${ended.single}');
-    }
-    if (engine.placed - placed > 1) {
-      throw BrokenRule('one tap made more than one call: $asked');
     }
   }
 
@@ -513,7 +515,7 @@ class PhoneModel {
   Future<void> _userStep() async {
     final all = buttons;
     if (all.containsKey('Call') && chance(3)) {
-      final n = pick(_numbers);
+      final n = pick(_dials);
       say('dial $n');
       c.read(dialledProvider.notifier).set(n);
       await t.pump();
@@ -539,9 +541,9 @@ class PhoneModel {
   Future<void> _farStep(Map<String, CallState> up) async {
     if (up.isEmpty || (up.length < 3 && chance(4))) {
       if (!engine.registered) return;
-      final n = pick(_numbers);
+      final n = pick(_dials);
       say('ring from $n: ${engine.ring(n)}');
-      if (up.length < 2 && chance(5)) say('and ${engine.ring(pick(_numbers))}');
+      if (up.length < 2 && chance(5)) say('and ${engine.ring(pick(_dials))}');
       return;
     }
     final id = pick(up.keys.toList());
@@ -674,6 +676,10 @@ class PhoneModel {
           (a) => a.what == 'call' && isEmergencyNumber(a.callId!),
         )) {
       _broken('an emergency number reached the engine');
+    }
+    // Also when the second goes out long after the tap.
+    if (engine.wentOut.values.any((n) => n > 1)) {
+      _broken('one tap made more than one call');
     }
     if (!inFront || !engine.quiet) return;
     // Only the person closes the emergency sheet, whatever the calls do.

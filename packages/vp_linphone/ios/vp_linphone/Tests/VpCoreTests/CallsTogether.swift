@@ -50,12 +50,16 @@ import Foundation
       state = incoming ? .incomingReceived : .outgoingInit
     }
 
-    var remoteUser: String? { number }
-    var remoteName: String? { nil }
-    var remoteUri: String? { "sip:\(number)@democo.sip.example.com" }
-    /// Apart from `number`, which also finds the call on iOS's screen.
+    var remoteUser: String? { phone.oneNumber ?? number }
+    var remoteName: String? { phone.oneNumber == nil ? nil : CallsTogether.caller + number }
+    var remoteUri: String? { "sip:\(phone.oneNumber ?? number)@democo.sip.example.com" }
+    /// Apart from `number`, which also finds the call on iOS's screen. With one
+    /// number for all, every third call has a Contact of its own: such a one can be
+    /// merged, and two others can't.
     lazy var party = EngineMergeParty(
-      user: number, host: "democo.sip.example.com", contact: "mod_sofia@192.0.2.10:5061")
+      user: phone.oneNumber ?? number, host: "democo.sip.example.com",
+      contact: phone.oneNumber != nil && (Int(number) ?? 1) % 3 == 0
+        ? "call-\(number)@192.0.2.10:5061" : "mod_sofia@192.0.2.10:5061")
     var srtpSuite: String? { EngineSrtp.suites }
     var audioCodec: String? { "opus" }
     var ending = EngineCallEnding()
@@ -198,6 +202,30 @@ import Foundation
   /// The phone's dialler is open for an emergency call, and the user has done
   /// nothing here since: nothing of ours may go out.
   var emergency = false
+
+  /// The number every call has, in and out: one company's line. The rules must
+  /// not notice. A call's own `number` stays the test's name for it, and travels
+  /// in the caller's name.
+  var oneNumber: String?
+  static let caller = "Caller "
+  /// Ours for the newest call placed: until its INVITE is out it has no name.
+  private var dialled = ""
+  private var names: [String: String] = [:]
+
+  func place(_ number: String, waits: Bool) throws -> String {
+    let before = dialled
+    dialled = number
+    do {
+      return try calls.place(number: oneNumber ?? number, callerId: nil, waits: waits)
+    } catch {
+      // The one that waits already keeps its name.
+      dialled = before
+      throw error
+    }
+  }
+  private static func named(_ name: String?) -> String? {
+    name.flatMap { $0.hasPrefix(caller) ? String($0.dropFirst(caller.count)) : nil }
+  }
 
   // The audio session (`EngineEarlyClose`).
   /// CallKit has given it to the app.
@@ -499,7 +527,7 @@ extension CallsTogether: EngineCallHost {
   func callWaiting() {}
   func invite(_ uri: String, callerId: EngineCallerId?) throws -> (any EngineCallLeg)? {
     sends("an INVITE")
-    let leg = Leg(self, incoming: false, number: String(uri.dropFirst(4).prefix { $0 != "@" }))
+    let leg = Leg(self, incoming: false, number: oneNumber == nil ? String(uri.dropFirst(4).prefix { $0 != "@" }) : dialled)
     do { try takeSound(for: leg) } catch { return nil }
     legs.append(leg)
     leg.go(.outgoingInit)
@@ -549,6 +577,12 @@ extension CallsTogether: EngineCallHost {
   func emit(_ call: EngineCallSnapshot) {
     if ends[call.id] != nil { fault("the app hears of a call that has ended") }
     if call.state == .ended { ends[call.id, default: 0] += 1 }
+    var call = call
+    if oneNumber != nil {
+      let name = Self.named(call.name) ?? names[call.id] ?? dialled
+      names[call.id] = name
+      call.number = name
+    }
     shown[call.id] = call
     if !calls.hasLiveCall { earlyClose.callsEnded() }
   }
@@ -600,11 +634,12 @@ extension CallsTogether: CallKitPresenting {
   func reportIncoming(_ call: UUID, _ display: CallKitDisplay, _ done: @escaping @MainActor (CallKitRefusal?) -> Void) {
     if screens.contains(where: { $0.id == call }) { return done(.alreadyExists) }
     if screens.count >= CallCoordinator.maximumCalls { return done(.unknown) }
-    screens.append(Screen(call, outgoing: false, number: display.handle.value))
+    screens.append(Screen(call, outgoing: false, number: Self.named(display.name) ?? display.handle.value))
     done(nil)
   }
   func update(_ call: UUID, _ display: CallKitDisplay) {
-    screens.first { $0.id == call }?.number = display.handle.value
+    if oneNumber != nil, display.name == nil { return }
+    screens.first { $0.id == call }?.number = Self.named(display.name) ?? display.handle.value
   }
   func reportEnded(_ call: UUID, _ reason: CallKitEndReason) {
     if !screens.contains(where: { $0.id == call }) { fault("CallKit is told of an end it knows, or never had") }
@@ -616,7 +651,7 @@ extension CallsTogether: CallKitPresenting {
   func request(_ request: CallKitRequest, _ done: @escaping @MainActor (Bool) -> Void) {
     if case .start(let id, let handle) = request {
       if refusesStart || screens.count >= CallCoordinator.maximumCalls { return done(false) }
-      starting[id] = handle.value
+      starting[id] = oneNumber == nil ? handle.value : dialled
     }
     requests.append(request)
     done(true)

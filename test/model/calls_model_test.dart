@@ -22,10 +22,11 @@ final _bothPhones = TargetPlatformVariant({
 void main() {
   setUpAll(loadAppFonts);
 
-  for (final (what, account, lock) in [
-    ('calls', false, false),
-    ('calls with the app lock on', false, true),
-    ('calls, and people who come and go', true, false),
+  for (final (what, account, lock, oneNumber) in [
+    ('calls', false, false, false),
+    ('calls with the app lock on', false, true, false),
+    ('calls, and people who come and go', true, false, false),
+    ('calls, all with one number', false, false, true),
   ]) {
     testWidgets(
       what,
@@ -37,6 +38,7 @@ void main() {
             t,
             seed,
             ios: defaultTargetPlatform == TargetPlatform.iOS,
+            oneNumber: oneNumber,
           );
           try {
             await m.start(lock: lock);

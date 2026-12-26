@@ -228,6 +228,22 @@ import XCTest
     XCTAssertEqual(ends, [.failed])
   }
 
+  /// The user taps again, and only then does CallKit perform the first start.
+  func testTheOneBeforeItNeverGoesOutBehindASecondTry() throws {
+    try place()
+    clock.advance(5)
+    XCTAssertEqual(told, ["invalid_state"])
+    try place()
+    kit.performRequests()
+    XCTAssertEqual(host.invites.count, 1)
+    XCTAssertEqual(
+      log.lines.filter { $0.hasPrefix("perform") },
+      ["perform start1 0355501234 failed", "perform start2 0355501234 fulfilled"])
+    XCTAssertEqual(told, ["invalid_state", "sent"])
+    clock.advance(60)
+    XCTAssertEqual(host.invites.count, 1)
+  }
+
   func testAnAppSuspendedMeanwhileDoesNotCallLater() throws {
     try place()
     clock.suspended = true
