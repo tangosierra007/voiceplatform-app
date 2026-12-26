@@ -139,7 +139,7 @@ object IncomingCallNotifier {
             LinphoneEngine.logLine("TELECOM", "full-screen intent not allowed; sticky heads-up")
             TelecomBridge.uiListener?.onFullScreenIntentDenied(info.callId)
         }
-        val id = notificationId(info.callId)
+        val id = notificationIds.idFor(info.callId)
         val viaService = ringHost?.ring(info.callId, id, n) == true
         LinphoneEngine.logLine(
             "TELECOM",
@@ -195,7 +195,7 @@ object IncomingCallNotifier {
         waitingCalls.remove(callId)
         // First move the service's foreground off it, then remove it.
         ringHost?.unring(callId)
-        NotificationManagerCompat.from(context).cancel(notificationId(callId))
+        notificationIds.release(callId)?.let { NotificationManagerCompat.from(context).cancel(it) }
     }
 
     /**
@@ -240,7 +240,8 @@ object IncomingCallNotifier {
     @Volatile
     var ringHost: RingHost? = null
 
-    private fun notificationId(callId: String) = 0x5700 + (callId.hashCode() and 0xff)
+    /** One notification id per ringing call, never shared by two calls that ring together. */
+    private val notificationIds = NotificationIds()
     private fun requestCode(callId: String, action: String) = (callId + action).hashCode()
 }
 
