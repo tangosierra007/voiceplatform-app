@@ -26,9 +26,12 @@ class MergeTest {
         // The existing-conference path is unchanged.
         assertTrue("if (existing.addParticipant(other) != 0) throw" in merge)
         // Refused before the conference is made or anything is added to it.
-        val refusal = merge.indexOf("MergeRule.refusal(")
-        assertTrue(refusal in 0 until merge.indexOf("addParticipant("))
+        val plan = merge.indexOf("MergeRule.plan(leg(a), leg(b), ")
+        val refusal = merge.indexOf("plan.refusal?.let {")
+        assertTrue(plan >= 0 && plan < refusal)
+        assertTrue(refusal < merge.indexOf("addParticipant("))
         assertTrue(refusal < merge.indexOf("createConferenceWithParams("))
+        assertTrue("val (first, second) = if (plan.reversed) b to a else a to b" in merge)
         assertEquals(2, Regex("""addParticipant\((call|other)\) != 0""").findAll(merge).count())
     }
 }

@@ -40,9 +40,13 @@ object MergeRule {
                 host.orEmpty().equals(of.host.orEmpty(), ignoreCase = true) &&
                 port == of.port
 
-        /** Not known counts as the same: a merge too few, never a call lost. */
+        /**
+         * Not known counts as the same: a merge too few, never a call lost. So does
+         * one with a "%", as liblinphone reads %41 and A alike there (uri_strcmp).
+         */
         internal fun hasContact(of: Party) =
-            contact == null || of.contact == null || contact.equals(of.contact, ignoreCase = true)
+            contact == null || of.contact == null || contact.equals(of.contact, ignoreCase = true) ||
+                '%' in contact || '%' in of.contact
     }
 
     /** Why [new] can't join [members]; null when it can. */
@@ -57,4 +61,46 @@ object MergeRule {
      * is added is asked whether it is hidden, so a hidden one goes in first.
      */
     fun isReversed(a: Party, b: Party): Boolean = b.isHidden && !a.isHidden
+
+    /** A call on the engine as a merge sees it. [id] is the engine's own. */
+    data class Leg(
+        val id: String,
+        val party: Party,
+        val inConference: Boolean = false,
+        val ended: Boolean = false,
+    )
+
+    data class Plan(
+        /** The second of the two calls goes in before the first. */
+        val reversed: Boolean,
+        /** Null when the merge may go ahead. */
+        val refusal: String?,
+        /**
+         * For the call log: which call is added to which, and yes or no for each
+         * comparison. Never a number, a name, an address or a Contact. A Contact
+         * that isn't known, or has a "%", counts as the same.
+         */
+        val log: String,
+    )
+
+    /** What a merge of [a] and [b] does, with [all] the calls there are, those two included. */
+    fun plan(a: Leg, b: Leg, all: List<Leg>): Plan {
+        val joining = a.inConference || b.inConference
+        // A call that is in the conference already goes first, and the other joins it.
+        val reversed = if (joining) b.inConference else isReversed(a.party, b.party)
+        val first = if (reversed) b else a
+        val new = if (reversed) a else b
+        // A second tap: liblinphone refuses that itself.
+        if (new.inConference) return Plan(reversed, null, "both are in it already")
+        val members = if (joining) all.filter { it.inConference && !it.ended } else listOf(first)
+        val compared = members.joinToString("; ") {
+            "to ${named(it)}: same address ${yesNo(it.party.hasAddress(new.party))}, " +
+                "same Contact ${yesNo(it.party.hasContact(new.party))}"
+        }
+        return Plan(reversed, refusal(new.party, members.map { it.party }), "adding ${named(new)} $compared")
+    }
+
+    private fun named(leg: Leg) = "${leg.id} (hidden ${yesNo(leg.party.isHidden)})"
+
+    private fun yesNo(value: Boolean) = if (value) "yes" else "no"
 }
