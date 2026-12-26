@@ -123,6 +123,20 @@ void main() {
     expect(find.text(_didntLoad), findsNothing);
   });
 
+  testWidgets('the same slow start on the Missed filter: no "No missed '
+      'calls." and no load error either', (t) async {
+    usePhone(t);
+    await t.pumpWidget(await appUnderTest(history: const []));
+    await _settle(t);
+    await _openRecents(t);
+    await t.tap(find.textContaining('Missed').first);
+    await _settle(t);
+    expect(find.byType(MeFailedBanner), findsNothing);
+    expect(find.text('No missed calls.'), findsNothing);
+    expect(find.text('No calls yet.'), findsNothing);
+    expect(find.text(_didntLoad), findsNothing);
+  });
+
   testWidgets('the token comes: no "No calls yet." while the page loads, '
       'then the answer', (t) async {
     usePhone(t);

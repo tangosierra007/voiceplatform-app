@@ -408,9 +408,9 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
     // the platform, so Recents never says "No calls yet." then. Under that
     // banner (the refresh failed) it says it didn't load; before it (the
     // refresh still trying on a slow network) it shows nothing.
+    final token = ref.watch(accessTokenProvider);
     final noToken =
-        ref.watch(authProvider.select((s) => s is SignedIn)) &&
-        ref.watch(accessTokenProvider) == null;
+        ref.watch(authProvider.select((s) => s is SignedIn)) && token == null;
     final noAnswer = banner && noToken;
     _stale.see(page);
     final loaded = ref.watch(loadedCallsProvider(filter));
