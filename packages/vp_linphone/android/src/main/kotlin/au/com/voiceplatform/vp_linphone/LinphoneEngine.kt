@@ -55,6 +55,9 @@ object LinphoneEngine {
     private const val UNREGISTER_TIMEOUT_MS = 5000L
     private const val INSECURE_RETRY_MS = 1000L
 
+    /** Longer than the edge holds a call for a phone it woke (8 s). */
+    private const val SETTLED_MS = 30_000L
+
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArraySet<Listener>()
     val scrubber = LogScrubber()
@@ -99,6 +102,12 @@ object LinphoneEngine {
 
     private val calls = LinkedHashMap<String, Tracked>()
     private val idByPointer = HashMap<Long, String>()
+
+    /** Second INVITEs of a call that is here, being ended: nobody hears of them ([endCopy]). */
+    private val copies = HashMap<Long, Call>()
+
+    /** The SIP Call-IDs of calls answered, declined or ended here, and when ([SETTLED_MS]). */
+    private val settled = LinkedHashMap<String, Long>()
 
     /** Keypad tones, one key at a time so none is lost ([EngineTones]). */
     private val tones = EngineTones(
@@ -293,6 +302,7 @@ object LinphoneEngine {
         domain = null
         calls.clear()
         idByPointer.clear()
+        copies.clear()
         scrubber.clearSecrets()
         // No call is left: the screen comes back on (once nothing is at the sensor).
         // After the secrets are cleared, so the lock can never stand in their way.
@@ -1559,7 +1569,51 @@ object LinphoneEngine {
         listeners.forEach { it.onCall(msg) }
     }
 
+    /**
+     * The edge holds a call for a phone it woke, and forks it again for each
+     * REGISTER in that time. liblinphone answers no 482: it makes a new call of
+     * an INVITE that differs only in its Via branch, and leaves it to the app
+     * (call_get_or_create in callbacks.c). As on the iPhone.
+     */
+    private fun isSecondInvite(call: Call): Boolean {
+        val sipId = call.callLog.callId?.takeIf { it.isNotEmpty() } ?: return false
+        val now = System.nanoTime() / 1_000_000
+        settled.values.removeAll { now - it > SETTLED_MS }
+        return sipId in settled || calls.values.any {
+            it.incoming && it.state != CallStateMsg.ENDED &&
+                it.call.nativePointer != call.nativePointer && it.call.callLog.callId == sipId
+        }
+    }
+
+    /** 486 on its own branch, so the first call goes on. Not from inside liblinphone's callback. */
+    private fun endCopy(call: Call) {
+        val ptr = call.nativePointer
+        // Its earlier states may have tracked it; nobody has heard of it.
+        idByPointer.remove(ptr)?.let { calls.remove(it) }
+        copies[ptr] = call
+        log("a second INVITE of a call that is here: ending it, the first goes on")
+        declineCopy(ptr)
+    }
+
+    private fun declineCopy(ptr: Long, afterMs: Long = 0) {
+        main.postDelayed({
+            val copy = copies[ptr] ?: return@postDelayed
+            if (copy.state != Call.State.IncomingReceived && copy.state != Call.State.IncomingEarlyMedia) return@postDelayed
+            if (copy.decline(Reason.Busy) != 0) declineCopy(ptr, afterMs = 1_000)
+        }, afterMs)
+    }
+
     private fun onCallState(call: Call, state: Call.State) {
+        if (call.nativePointer in copies) {
+            if (state == Call.State.Released) copies.remove(call.nativePointer)
+            return
+        }
+        if ((state == Call.State.IncomingReceived || state == Call.State.IncomingEarlyMedia) &&
+            calls[idByPointer[call.nativePointer]]?.announced != true && isSecondInvite(call)
+        ) {
+            endCopy(call)
+            return
+        }
         val t = track(call)
         log("call ${t.id} $state")
         // On hold, in a transfer or ended: keys still waiting are dropped now.
@@ -1614,6 +1668,9 @@ object LinphoneEngine {
                 ),
             )
             log("call ${t.id} ended ${t.endReason}")
+            if (t.incoming && (t.intent != null || t.connectedAt != null)) {
+                call.callLog.callId?.takeIf { it.isNotEmpty() }?.let { settled[it] = System.nanoTime() / 1_000_000 }
+            }
         }
         emitCall(t)
     }
