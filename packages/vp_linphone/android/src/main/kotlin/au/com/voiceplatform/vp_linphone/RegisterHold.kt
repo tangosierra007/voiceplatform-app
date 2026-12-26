@@ -16,6 +16,11 @@ package au.com.voiceplatform.vp_linphone
  * the app's register() after its credentials POST, at sign-in, on a return
  * to the foreground or from the status chip's retry) or by a 200 ([onRegistered]).
  *
+ * A push alone may try it once more after [REST_MS] ([mayTryForPush]), as on
+ * the iPhone: a call is waiting, the edge also says 403 when its own lookup
+ * fails, and a phone nobody opens has no other way back. The time is kept with
+ * the account ([AccountRecord.refusedAtMillis]), for the next process.
+ *
  * A network failure, a timeout, a TLS error and the rest are not refusals:
  * liblinphone keeps retrying them as before.
  *
@@ -68,6 +73,13 @@ class RegisterHold(private val pause: () -> Unit) {
     }
 
     companion object {
+        /** Long enough that pushes alone never have an address banned. */
+        const val REST_MS = 600_000L
+
+        /** By the phone's clock. Less than nothing: it was put back. */
+        fun mayTryForPush(refusedAtMillis: Long?, nowMillis: Long): Boolean =
+            refusedAtMillis == null || nowMillis - refusedAtMillis !in 0 until REST_MS
+
         /** The edge refused the credentials themselves: sending them again can't help. */
         fun isRefusal(failure: RegFailureMsg): Boolean =
             failure == RegFailureMsg.BAD_CREDENTIALS || failure == RegFailureMsg.FORBIDDEN

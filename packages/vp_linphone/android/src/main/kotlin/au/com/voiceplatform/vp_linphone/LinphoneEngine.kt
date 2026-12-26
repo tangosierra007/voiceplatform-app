@@ -56,6 +56,8 @@ object LinphoneEngine {
     private const val UNREGISTER_TIMEOUT_MS = 5000L
     private const val INSECURE_RETRY_MS = 1000L
 
+    private const val REGISTER_OUT_MS = 5_000L
+
     /** For the 480 to a ringing call before the Core stops: one round trip. */
     private const val REFUSAL_FLUSH_MS = 500L
 
@@ -87,6 +89,9 @@ object LinphoneEngine {
      */
     private var running: AccountRecord? = null
     private var registeredAtMs: Long? = null
+
+    /** When the last register with credentials went out ([registerIsOut]). */
+    private var registerSentAtMs: Long? = null
     private var authInfo: AuthInfo? = null
     private var domain: String? = null
     private var service: EngineService? = null
@@ -538,12 +543,17 @@ object LinphoneEngine {
      * (Q356-1). The password stays on this side; the issue time is kept as
      * it was, so the 7 days run from the POST. New push params replace the
      * kept ones when given. False when no account is kept (or it can't be
-     * read): the app asks the API then.
+     * read), or the edge has refused it, also by a push with the app closed:
+     * the app asks the API then.
      */
     fun registerKept(pushProvider: String?, pushPrid: String?, pushParam: String?): Boolean {
         val ctx = appContext ?: return false
         val store = CredentialStore(ctx)
         val kept = runCatching { store.load() }.getOrNull() ?: return false
+        if (kept.refusedAtMillis != null) {
+            log("the kept account was refused: not used")
+            return false
+        }
         val next = AccountSetup.withPush(kept, pushProvider, pushPrid, pushParam)
         if (next != kept) {
             runCatching { store.save(next) }.onFailure { e -> log("push params not kept: ${e.javaClass.simpleName}") }
@@ -580,6 +590,7 @@ object LinphoneEngine {
     ) {
         requireCore()
         registeredAtMs = null
+        registerSentAtMs = SystemClock.elapsedRealtime()
         val plan = AccountSetup.plan(authUsername, sipDomain, outboundProxy)
             ?: throw VpFlutterError("invalid_state", "Bad SIP account: identity or outbound proxy")
         val uuid = Rules.instanceUuid(instanceId)
@@ -799,6 +810,27 @@ object LinphoneEngine {
 
     private fun emitRegistration(event: RegistrationMsg) = listeners.forEach { it.onRegistration(event) }
 
+    /** With the stored account, if it is still the one that was refused or taken. */
+    private fun keepRefusal(at: Long?) {
+        val password = running?.password ?: return
+        running = running?.copy(refusedAtMillis = at)
+        val ctx = appContext ?: return
+        runCatching {
+            val store = CredentialStore(ctx)
+            store.load()?.takeIf { it.password == password }?.let { store.save(it.copy(refusedAtMillis = at)) }
+        }.onFailure { e -> log("time of the refusal not kept: ${e.javaClass.simpleName}") }
+    }
+
+    /**
+     * A REGISTER of the last seconds has no answer yet. An older one doesn't
+     * count: its connection may have died while the phone slept.
+     */
+    private fun registerIsOut(acc: Account): Boolean {
+        if (acc.state != RegistrationState.Progress) return false
+        val sent = registerSentAtMs ?: return false
+        return SystemClock.elapsedRealtime() - sent < REGISTER_OUT_MS
+    }
+
     private fun onRegistrationState(acc: Account, state: RegistrationState) {
         if (acc != account && pendingUnregister == null) return
         val event = when (state) {
@@ -809,6 +841,7 @@ object LinphoneEngine {
                 if (acc == account) {
                     hold.onRegistered()
                     registeredAtMs = SystemClock.elapsedRealtime()
+                    if (running?.refusedAtMillis != null) keepRefusal(null)
                 }
                 RegistrationMsg(RegStateMsg.OK, sipCode = 200)
             }
@@ -824,6 +857,7 @@ object LinphoneEngine {
                 // new credentials. Network, timeout and TLS failures are
                 // retried as before.
                 if (acc == account && pendingUnregister == null && hold.onFailed(failure, sipCode)) {
+                    keepRefusal(System.currentTimeMillis())
                     log("registration refused ($code): held until new credentials")
                 }
                 RegistrationMsg(RegStateMsg.FAILED, failure, sipCode)
@@ -1299,18 +1333,30 @@ object LinphoneEngine {
                 log("push wake no longer wanted")
                 return@requestStart
             }
+            val now = System.currentTimeMillis()
             val acc = account
             if (acc != null) {
-                if (hold.refreshUnlessHeld { acc.refreshRegister() }) {
+                if (registerIsOut(acc)) {
+                    // Refused, it would be refused twice; taken, it brings the call.
+                    log("push wake: a REGISTER is on its way")
+                } else if (hold.refreshUnlessHeld { acc.refreshRegister() }) {
                     log("push wake: registration refreshed")
+                } else if (RegisterHold.mayTryForPush(running?.refusedAtMillis, now)) {
+                    // Still paused, so this one alone goes out.
+                    acc.refreshRegister()
+                    log("push wake: refused a while ago, tried once more")
                 } else {
-                    log("push wake: not refreshed, the edge refused this account's password (held until new credentials)")
+                    log("push wake: not refreshed, the edge refused this account's password a short time ago")
                 }
                 return@requestStart
             }
             val record = CredentialStore(context).load()
             if (record == null) {
                 log("push wake: no stored account")
+                return@requestStart
+            }
+            if (!RegisterHold.mayTryForPush(record.refusedAtMillis, now)) {
+                log("push wake: the stored account was refused a short time ago")
                 return@requestStart
             }
             try {
@@ -1395,6 +1441,13 @@ object LinphoneEngine {
             stopped = lifecycle.state == EngineLifecycle.State.STOPPED,
             running = lifecycle.state == EngineLifecycle.State.RUNNING && service != null,
         )
+        if (account == null && record != null &&
+            !RegisterHold.mayTryForPush(record.refusedAtMillis, System.currentTimeMillis())
+        ) {
+            log("background registration: the stored account was refused a short time ago")
+            done(BackgroundRegistration.Outcome.REFUSED)
+            return
+        }
         when (val plan = BackgroundRegistration.plan(record, store.exists(), engine, fcmToken)) {
             BackgroundRegistration.Plan.NoAccount -> done(BackgroundRegistration.Outcome.NO_ACCOUNT)
             BackgroundRegistration.Plan.Unreadable -> {
@@ -1432,7 +1485,7 @@ object LinphoneEngine {
                     updatePush(r.pushProvider, prid, r.pushParam)
                     PushTokenFlag.setUnsent(app)
                 } else {
-                    val acc = account
+                    val acc = account?.takeUnless { registerIsOut(it) }
                     if (acc != null && !hold.refreshUnlessHeld { acc.refreshRegister() }) {
                         log("background registration: not refreshed, the account is held (refused)")
                     }
