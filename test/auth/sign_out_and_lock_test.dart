@@ -15,6 +15,7 @@ import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/net/api.dart';
+import 'package:voiceplatform_app/platform/app_task.dart';
 import 'package:voiceplatform_app/platform/device_keys.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/incoming_screen.dart';
@@ -327,6 +328,20 @@ void main() {
           null,
         ),
       );
+      // FU485: MainActivity's channel, as on Android.
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        appTaskChannel,
+        (c) async {
+          left.add(c.method);
+          return true;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          appTaskChannel,
+          null,
+        ),
+      );
       usePhone(tester);
       e = FakeCallEngine(outgoing: OutgoingScript.manual);
       await tester.pumpWidget(
@@ -370,7 +385,11 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.binding.handlePopRoute();
       await frames(tester);
-      expect(left, hasLength(1), reason: 'Back leaves the app');
+      expect(
+        left,
+        ['moveTaskToBack'],
+        reason: 'Back puts the app behind, as Home does (FU485)',
+      );
 
       await tester.tap(find.text('Unlock'));
       await frames(tester);
@@ -381,7 +400,7 @@ void main() {
     // Android 16 sends the swipe as a gesture of its own, which a page may
     // take before anyone asks whether Back may go through.
     for (final swipe in [false, true]) {
-      testWidgets('is what Back leaves the app from, over the licences page '
+      testWidgets('is what Back puts the app behind from, over the licences page '
           'too, by ${swipe ? 'swipe' : 'button'}', (tester) async {
         final left = <String>[];
         final messenger = tester.binding.defaultBinaryMessenger;
@@ -392,6 +411,14 @@ void main() {
         addTearDown(
           () =>
               messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        // FU485: MainActivity's channel, as on Android.
+        messenger.setMockMethodCallHandler(appTaskChannel, (c) async {
+          left.add(c.method);
+          return true;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(appTaskChannel, null),
         );
         Future<void> send(String method, [Object? args]) =>
             messenger.handlePlatformMessage(
@@ -440,7 +467,7 @@ void main() {
         await frames(tester);
         final licences = find.byType(LicensePage, skipOffstage: false);
         await back();
-        expect(left, hasLength(1));
+        expect(left, ['moveTaskToBack'], reason: 'behind, as Home does');
         expect(licences, findsOneWidget);
         expect(find.text('Unlock').hitTestable(), findsOneWidget);
 
@@ -448,7 +475,7 @@ void main() {
         await frames(tester);
         await back();
         expect(licences, findsNothing);
-        expect(left, hasLength(1));
+        expect(left, ['moveTaskToBack'], reason: 'unlocked, Back closes the page');
       });
     }
 
