@@ -171,6 +171,99 @@ void main() {
     }
   });
 
+  group('backup and transfer rules exclude every domain (3887 FX4)', () {
+    // Every domain Android's backup and data extraction rules can name.
+    const domains = {
+      'root',
+      'file',
+      'database',
+      'sharedpref',
+      'external',
+      'device_root',
+      'device_file',
+      'device_database',
+      'device_sharedpref',
+    };
+    String readXml(String name) => File(
+      'android/app/src/main/res/xml/$name.xml',
+    ).readAsStringSync().replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '');
+    String section(String xml, String tag) {
+      final found = RegExp(
+        '<$tag(?:\\s[^>]*)?>(.*?)</$tag>',
+        dotAll: true,
+      ).allMatches(xml).toList();
+      expect(found, hasLength(1), reason: '<$tag> once');
+      return found.single.group(1)!;
+    }
+
+    void expectAllExcluded(String body, String where) {
+      final excluded = [
+        for (final m in RegExp(
+          r'<exclude\s+domain="([a-z_]+)"\s+path="\."\s*/>',
+        ).allMatches(body))
+          m.group(1)!,
+      ];
+      expect(excluded, unorderedEquals(domains), reason: where);
+      expect(
+        '<exclude'.allMatches(body).length,
+        domains.length,
+        reason: '$where: every exclude is whole-domain',
+      );
+      expect(body, isNot(contains('<include')), reason: where);
+    }
+
+    test('data_extraction_rules.xml: cloud backup and device transfer', () {
+      final x = readXml('data_extraction_rules');
+      expect(
+        RegExp(r'<data-extraction-rules[\s>]').allMatches(x),
+        hasLength(1),
+      );
+      for (final tag in ['cloud-backup', 'device-transfer']) {
+        expectAllExcluded(section(x, tag), tag);
+      }
+    });
+
+    test('fullBackupContent, if present, excludes every domain too', () {
+      final m = File(
+        'android/app/src/main/AndroidManifest.xml',
+      ).readAsStringSync();
+      expect(m, contains('android:allowBackup="false"'));
+      final ref = RegExp(
+        r'android:fullBackupContent="@xml/(\w+)"',
+      ).firstMatch(m);
+      if (ref == null) {
+        // None today: allowBackup="false" already stops Auto Backup and adb
+        // backup on Android 11 and below. Only an @xml rules file may be added.
+        expect(m, isNot(contains('fullBackupContent')));
+      } else {
+        expectAllExcluded(
+          section(readXml(ref.group(1)!), 'full-backup-content'),
+          'full-backup-content',
+        );
+      }
+    });
+
+    test('no build type manifest turns backups back on', () {
+      final manifests = Directory('android/app/src')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('AndroidManifest.xml'))
+          .toList();
+      expect(manifests.length, greaterThanOrEqualTo(3));
+      for (final f in manifests) {
+        final path = f.path.replaceAll(r'\', '/');
+        final m = f.readAsStringSync();
+        expect(m, isNot(contains('android:allowBackup="true"')), reason: path);
+        expect(m, isNot(contains('android:backupAgent')), reason: path);
+        if (!path.endsWith('/main/AndroidManifest.xml')) {
+          expect(m, isNot(contains('dataExtractionRules')), reason: path);
+          expect(m, isNot(contains('fullBackupContent')), reason: path);
+          expect(m, isNot(contains('allowBackup')), reason: path);
+        }
+      }
+    });
+  });
+
   group('a cold start with a call (the full-screen intent opened the app)', () {
     String? goWith(String at, AuthState auth, String? call) => gateRedirect(
       location: at,
