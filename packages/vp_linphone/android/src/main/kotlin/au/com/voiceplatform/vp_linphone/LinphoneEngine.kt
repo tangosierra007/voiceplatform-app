@@ -294,6 +294,9 @@ object LinphoneEngine {
         calls.clear()
         idByPointer.clear()
         scrubber.clearSecrets()
+        // No call is left: the screen comes back on (once nothing is at the sensor).
+        // After the secrets are cleared, so the lock can never stand in their way.
+        updateProximity()
         log("core stopped")
     }
 
@@ -1063,6 +1066,22 @@ object LinphoneEngine {
 
     private var telecomAudio: AudioMsg? = null
 
+    /** The sound's route as last heard (liblinphone's device, or Telecom's): [updateProximity] reads it. */
+    private var audioRoute: AudioRouteMsg = AudioRouteMsg.EARPIECE
+
+    /** B993: the screen off at the cheek ([ProximityScreen]), made with the first context. */
+    private var proximity: ProximityScreen? = null
+
+    private fun updateProximity() {
+        // Never in the way: a wake-lock throw (a SecurityException, an OEM PowerManager
+        // error) is logged and goes no further, so the call event still reaches the app,
+        // a waiting call still rings and stopCore still clears the secrets.
+        ProximityScreen.guarded({ log(it) }) {
+            val p = proximity ?: appContext?.let { ProximityScreen.forContext(it) }?.also { proximity = it } ?: return@guarded
+            p.update(calls.values.map { it.state }, audioRoute)
+        }
+    }
+
     private fun emitAudio() {
         if (TelecomBridge.hasConnections) telecomAudio?.let { msg -> listeners.forEach { it.onAudio(msg) }; return }
         val c = core ?: return
@@ -1073,6 +1092,8 @@ object LinphoneEngine {
             .distinct()
         val current = (c.currentCall?.outputAudioDevice ?: c.outputAudioDevice)?.let { Mapping.route(it.type) }
             ?: AudioRouteMsg.EARPIECE
+        audioRoute = current
+        updateProximity()
         val msg = AudioMsg(current, available)
         listeners.forEach { it.onAudio(msg) }
     }
@@ -1141,6 +1162,8 @@ object LinphoneEngine {
             runCatching { applyLinphoneRoute(if (route == AudioRouteMsg.CAR) AudioRouteMsg.BLUETOOTH else route) }
             val msg = AudioMsg(route, available)
             telecomAudio = msg
+            audioRoute = route
+            updateProximity()
             listeners.forEach { it.onAudio(msg) }
         }
 
@@ -1500,6 +1523,8 @@ object LinphoneEngine {
     /** The service's notification and types follow the calls ([ServiceNotice]). */
     private fun updateService() {
         service?.update(calls.values.map { ServiceNotice.Call(it.id, it.incoming, it.state, it.answering) }, micGranted())
+        // Every call change comes here: the proximity lock follows the calls too.
+        updateProximity()
     }
 
     private fun emitCall(t: Tracked) {
