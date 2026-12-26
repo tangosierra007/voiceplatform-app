@@ -11,6 +11,7 @@ import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/net/events.dart';
+import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/incoming_screen.dart';
@@ -1391,6 +1392,35 @@ void main() {
       expect(find.byType(InCallScreen), findsOneWidget);
       await _end(tester);
     });
+
+    for (final held in [true, false]) {
+      final how = held ? 'is on hold' : 'rings there';
+      testWidgets('started under a call that $how, with a sign-in that '
+          "can't be read: the call shows", (tester) async {
+        usePhone(tester);
+        final e = await _engine();
+        final id = await e.call('+61491570006');
+        if (held) {
+          e.remoteAnswer(id);
+          await e.hold(id);
+        }
+        await tester.pumpWidget(
+          await appUnderTest(
+            engine: e,
+            auth: const AuthStarting(unreadable: true),
+          ),
+        );
+        // The phone's engine tells an app that starts of the calls it has.
+        held ? await e.setMuted(true) : e.remoteRinging(id);
+        await _settle(tester);
+        expect(
+          _router(tester).routerDelegate.currentConfiguration.uri.path,
+          Routes.inCall(id),
+        );
+        expect(find.bySemanticsLabel('Hang up'), findsOneWidget);
+        await _end(tester);
+      });
+    }
 
     testWidgets('a cold start from the notification opens Incoming', (
       tester,
