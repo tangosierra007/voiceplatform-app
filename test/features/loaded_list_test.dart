@@ -398,5 +398,54 @@ void main() {
       }
       expect(ids(), there());
     });
+
+    for (final newest in [true, false]) {
+      test('one that only moved up a page, as another above it was deleted, '
+          'stays, ${newest ? 'also when the newest page' : 'or a later one'} '
+          'has had it since', () async {
+        Future<void> leftOut(String deleted) async {
+          await refresh();
+          messages.removeWhere((v) => v['id'] == deleted);
+          await load();
+          expect(ids(), contains('v130'), reason: 'after $deleted');
+        }
+
+        await load();
+        await leftOut('v170');
+        if (newest) await refresh();
+        messages.insert(0, message(181));
+        if (!newest) {
+          await refresh();
+          await load();
+        }
+        await leftOut('v160');
+        await refresh();
+        while (c.read(box).more) {
+          await load();
+        }
+        expect(ids(), there());
+      });
+    }
+
+    test(
+      'one deleted further down goes too when it was the last of its page, or '
+      'of all',
+      () async {
+        Future<void> toTheEnd() async {
+          await refresh();
+          while (c.read(box).more) {
+            await load();
+          }
+        }
+
+        await toTheEnd();
+        messages.removeWhere((v) => const ['v80', 'v1'].contains(v['id']));
+        await toTheEnd();
+        expect(ids(), isNot(contains('v1')));
+        // Between two pages it may only have moved up: the next time tells.
+        await toTheEnd();
+        expect(ids(), there());
+      },
+    );
   });
 }
