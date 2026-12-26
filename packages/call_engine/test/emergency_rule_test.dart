@@ -135,6 +135,51 @@ const repeatedPrefixForms = [
   ('#31#*31# +61 (0) 106', '106'),
 ];
 
+/// Forms that are emergency numbers only as the engine dials them (the Kotlin
+/// Rules.dialString keeps a "+" only in front), and the number each dials.
+/// "18+31 000" dials 1831000, which the platform routes as 000 (rule 8).
+const dialledForms = [
+  ('18+31 000', '000'),
+  ('18+31000', '000'),
+  ('18+31 112', '112'),
+  ('18+31 106', '106'),
+  ('18+32 000', '000'),
+  ('18+32 112', '112'),
+  ('18+32 106', '106'),
+  ('1+831 000', '000'),
+  ('183+1 112', '112'),
+  ('1+8+3+1+0+0+0', '000'),
+  ('18+31 0000', '000'),
+  ('18+31 0106', '106'),
+  ('18+31 +61 000', '000'),
+  ('18+31 61 112', '112'),
+  ('18+31 0011 61 106', '106'),
+  ('1831 18+31 000', '000'),
+  ('#31#18+32 112', '112'),
+  ('*31#18+31 106', '106'),
+  ('(+1831) 000', '000'),
+  ('(+1832) 112', '112'),
+  ('-+1831 106', '106'),
+  // Not whitespace to Kotlin, so the "+" after it is dropped.
+  ('\u0085+1831 000', '000'),
+  ('\ufeff+1832 112', '112'),
+  ('\u200b+1831 106', '106'),
+];
+
+/// Near misses as the engine dials them: a "+" in front stays (also after a
+/// no-break space, whitespace to Kotlin), and "*" and "#" stay where they are.
+const dialledNearMisses = [
+  '+1831 000',
+  '+1832 112',
+  ' +1831 106',
+  '\u00a0+1831 000',
+  '18*31 000',
+  '18#31 112',
+  '1+8+3+3 000',
+  '18+33 000',
+  '18+31 0001',
+];
+
 /// Not emergency numbers. In the shared table too, except the 13 number,
 /// which stays in the files the phone number check allows it in.
 const nearMisses = [
@@ -227,10 +272,15 @@ void main() {
       ...zeroZeroForms,
       for (final (typed, _) in repeatedPrefixForms) typed,
       for (final (typed, _) in separatedForms()) typed,
+      for (final (typed, _) in dialledForms) typed,
     ]) {
       expect(emergency, contains(typed), reason: typed.runes.toString());
     }
-    for (final typed in [...nearMisses, ...separatedNearMisses()]) {
+    for (final typed in [
+      ...nearMisses,
+      ...separatedNearMisses(),
+      ...dialledNearMisses,
+    ]) {
       expect(not, contains(typed), reason: typed.runes.toString());
     }
   });
@@ -294,6 +344,17 @@ void main() {
     }
     for (final typed in separatedNearMisses()) {
       expect(emergencyNumberIn(typed), isNull, reason: typed.runes.toString());
+    }
+  });
+
+  test('a form the engine would dial as an emergency number is one', () {
+    for (final (typed, want) in dialledForms) {
+      expect(emergencyNumberIn(typed), want, reason: typed.runes.toString());
+      expect(isEmergencyNumber(typed), isTrue, reason: typed.runes.toString());
+    }
+    for (final typed in dialledNearMisses) {
+      expect(emergencyNumberIn(typed), isNull, reason: typed.runes.toString());
+      expect(isEmergencyNumber(typed), isFalse, reason: typed.runes.toString());
     }
   });
 

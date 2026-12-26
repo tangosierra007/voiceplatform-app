@@ -247,7 +247,55 @@ final class EmergencyNumberUseDialler extends CallEngineError {
 /// - a trunk 0: "0000", "+61 0 112", "+61 (0) 106".
 /// What is left must be exactly 000, 112 or 106: "0001", "1120",
 /// "+61 0001" and "1833 000" are not emergency numbers.
-String? emergencyNumberIn(String dialled) {
+///
+/// The rule reads the number as typed and also as the engine would dial it
+/// (the Kotlin `Rules.dialString`: the ASCII digits, "*" and "#", and a "+"
+/// only as the first character after leading whitespace). Either one being
+/// an emergency number is enough, so this only ever adds forms. "18+31 000"
+/// dials 1831000, which the platform routes as 000 (CLAUDE.md rule 8), so it
+/// goes to the phone's dialler too, as does "(+1831) 000". "+1831 000" dials
+/// +1831000, which neither reading takes as 000.
+String? emergencyNumberIn(String dialled) =>
+    _emergencyRule(dialled) ?? _emergencyRule(_dialledForm(dialled));
+
+/// The number as the engine dials it: a mirror of the Kotlin
+/// `Rules.dialString` (packages/vp_linphone). A "+" is kept only as the first
+/// character once leading whitespace, as Kotlin's `Char.isWhitespace()` reads
+/// it, is skipped.
+String _dialledForm(String dialled) {
+  final out = StringBuffer();
+  var leading = true;
+  for (final c in dialled.runes) {
+    if (leading && _kotlinWhitespace(c)) continue;
+    final first = leading;
+    leading = false;
+    if ((c >= 0x30 && c <= 0x39) || c == 0x2A || c == 0x23) {
+      out.writeCharCode(c);
+    } else if (c == 0x2B && first) {
+      out.writeCharCode(c);
+    }
+  }
+  return out.toString();
+}
+
+/// Kotlin's `Char.isWhitespace()` on the JVM and Android: Java's
+/// `Character.isWhitespace` or `Character.isSpaceChar` (tab to carriage
+/// return, the four separators U+001C to U+001F, and the Zs, Zl and Zp
+/// characters). Not U+0085 or U+FEFF, which Dart's own `trim` takes.
+bool _kotlinWhitespace(int c) =>
+    (c >= 0x09 && c <= 0x0D) ||
+    (c >= 0x1C && c <= 0x20) ||
+    c == 0xA0 ||
+    c == 0x1680 ||
+    (c >= 0x2000 && c <= 0x200A) ||
+    c == 0x2028 ||
+    c == 0x2029 ||
+    c == 0x202F ||
+    c == 0x205F ||
+    c == 0x3000;
+
+/// The rule on one reading of the number (see [emergencyNumberIn]).
+String? _emergencyRule(String dialled) {
   final kept = dialled.replaceAll(RegExp(r'[^0-9+*#]'), '');
   final prefix = RegExp(r'^(?:[#*]31#|183[12])');
   var rest = kept;
@@ -272,8 +320,8 @@ String? emergencyNumberIn(String dialled) {
 }
 
 /// True for 000, 112 and 106 however they are written: alone, with a trunk
-/// 0, after +61, 61, 0061 or 0011 61, or after a caller-ID prefix
-/// ([emergencyNumberIn]).
+/// 0, after +61, 61, 0061 or 0011 61, or after a caller-ID prefix, as typed
+/// or as the engine dials it ([emergencyNumberIn]).
 bool isEmergencyNumber(String dialled) => emergencyNumberIn(dialled) != null;
 
 final class NotRegistered extends CallEngineError {
