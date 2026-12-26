@@ -403,10 +403,15 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
     final banner =
         ref.watch(wrongClockProvider) ||
         ref.watch(shellStatusProvider.select((s) => s.meFailed));
-    // B994: signed in from the stored session but with no access token, under
-    // that banner (a cold start with no network): the empty page is no answer
-    // from the platform, so Recents says it didn't load, not "No calls yet.".
-    final noAnswer = banner && ref.watch(accessTokenProvider) == null;
+    // B994: signed in from the stored session but with no access token yet (a
+    // cold start, until the refresh works): the empty page is no answer from
+    // the platform, so Recents never says "No calls yet." then. Under that
+    // banner (the refresh failed) it says it didn't load; before it (the
+    // refresh still trying on a slow network) it shows nothing.
+    final noToken =
+        ref.watch(authProvider.select((s) => s is SignedIn)) &&
+        ref.watch(accessTokenProvider) == null;
+    final noAnswer = banner && noToken;
     _stale.see(page);
     final loaded = ref.watch(loadedCallsProvider(filter));
     final list = ref.read(loadedCallsProvider(filter).notifier);
@@ -446,7 +451,10 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
           if ((items == null && page.hasError) ||
               (noAnswer && items != null && items.isEmpty))
             const VpEmpty("Recents didn't load. Pull down to try again.")
-          else if (items == null)
+          // No answer yet: the token or the page is still coming (the page
+          // kept meanwhile may be the empty one for no token), so no words.
+          else if (items == null ||
+              (items.isEmpty && (noToken || page.isLoading)))
             const SizedBox.shrink()
           else if (items.isEmpty)
             VpEmpty(switch (filter) {

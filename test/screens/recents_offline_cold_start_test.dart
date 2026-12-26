@@ -5,7 +5,13 @@
 // empty: that is no answer from the platform, so Recents now says it didn't
 // load. Nothing about the calls is kept on the phone (FU463). The whole app
 // with no network; nothing is dialled.
+//
+// Review 3959 M1: nor may "No calls yet." show before the refresh fails (a
+// slow network, no banner yet) or while the page loads once the token comes.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/shell/me_failed_banner.dart';
@@ -16,6 +22,11 @@ import '../support/app_harness.dart';
 import '../support/phone.dart';
 
 const _didntLoad = "Recents didn't load. Pull down to try again.";
+
+const _noCalls = HistoryPage(
+  items: [],
+  counts: Counts(missed: 0, voicemail: 0),
+);
 
 Future<void> _settle(WidgetTester t) async {
   await t.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -101,9 +112,51 @@ void main() {
     expect(find.text(_didntLoad), findsNothing);
   });
 
-  testWidgets('online with no calls: still "No calls yet."', (t) async {
+  testWidgets('signed in, no token yet and no banner (the refresh still '
+      'trying on a slow network): no "No calls yet."', (t) async {
     usePhone(t);
     await t.pumpWidget(await appUnderTest(history: const []));
+    await _settle(t);
+    await _openRecents(t);
+    expect(find.byType(MeFailedBanner), findsNothing);
+    expect(find.text('No calls yet.'), findsNothing);
+    expect(find.text(_didntLoad), findsNothing);
+  });
+
+  testWidgets('the token comes: no "No calls yet." while the page loads, '
+      'then the answer', (t) async {
+    usePhone(t);
+    final reply = Completer<HistoryPage>();
+    await t.pumpWidget(
+      await appUnderTest(
+        historyFor: (token, _) =>
+            token == null ? Future.value(_noCalls) : reply.future,
+      ),
+    );
+    await _settle(t);
+    await _openRecents(t);
+    expect(find.text('No calls yet.'), findsNothing);
+    ProviderScope.containerOf(
+      t.element(find.byType(VpTabBar)),
+    ).read(accessTokenProvider.notifier).set('tok');
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+      expect(find.text('No calls yet.'), findsNothing);
+      expect(find.text(_didntLoad), findsNothing);
+    }
+    reply.complete(_noCalls);
+    await _settle(t);
+    expect(find.text('No calls yet.'), findsOneWidget);
+    expect(find.text(_didntLoad), findsNothing);
+  });
+
+  testWidgets('online (a token) with no calls: still "No calls yet."', (
+    t,
+  ) async {
+    usePhone(t);
+    await t.pumpWidget(
+      await appUnderTest(accessToken: 'tok', history: const []),
+    );
     await _settle(t);
     await _openRecents(t);
     expect(find.byType(MeFailedBanner), findsNothing);
