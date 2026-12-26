@@ -1,0 +1,36 @@
+BroadVoice(R)16 (BV16) Floating-Point ANSI-C Source Code
+Revision Date: October 5, 2012
+Version 1.2
+
+Copyright 2000-2012 Broadcom Corporation
+
+This software is provided under the GNU Lesser General Public License,
+version 2.1, as published by the Free Software Foundation ("LGPL").
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY SUPPORT OR WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the LGPL for
+more details.  A copy of the LGPL is available at
+http://www.broadcom.com/licenses/LGPLv2.1.php,
+or by writing to the Free Software Foundation, Inc.,
+51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+
+(bvcommon/a2lsp.c also carries this notice)
+
+                            McGill University
+Copyright (c) 1994, P. Kabal
+Portions of this code are provided by P. Kabal and contributors "as
+is" and any express or implied warranties, including, but not limited to,
+the implied warranties of merchantability and fitness for a particular
+purpose are disclaimed. In no event shall the copyright holder or
+contributors be liable for any direct, indirect, incidental, special,
+exemplary, or consequential damages (including, but not limited to,
+procurement of substitute goods or services; loss of use, data, or
+profits; or business interruption) however caused and on any theory of
+liability, whether in contract, strict liability, or tort (including
+negligence or otherwise) arising in any way out of the use of this
+software, even if advised of the possibility of such damage.
+
+Author / revision:
+ P. Kabal
+ $Revision: 1.4 $  $Date: 2002/03/06 17:50:35 $
+ Revised for speechlib library 8/15/94

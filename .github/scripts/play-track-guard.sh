@@ -78,6 +78,9 @@ if [ "${#kw_files[@]}" -gt 0 ] && grep -HnPi 'pro[m]ote|roll[o]ut|user[f]raction
 fi
 release_files=()
 for f in "${kw_files[@]}"; do
+  # Apple's push service has an environment of the same name, which these four
+  # iPhone files must name. Exact paths, and this one word check only.
+  case "$f" in tool/ios/release/release_tool.py|tool/ios/release/release_test.py|tool/ios/release/fake_tools.py|tool/ios/mutations.py) continue ;; esac
   case "$f" in
     .github/*|*/fastlane/*|fastlane/*|*Fastfile|*Appfile|*Pluginfile|*Gemfile|*.sh|*.bash|*.rb|*.ps1|*.py|*.gradle|*.gradle.kts) release_files+=("$f") ;;
   esac

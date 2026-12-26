@@ -1,0 +1,5 @@
+// Only for a real phone: simulator builds need no team. The Team ID isn't in
+// this public repo; this reads the same local file as the app's own project
+// (see ios/README.md at the root).
+CODE_SIGN_STYLE = Automatic
+#include? "../../../../../ios/Flutter/Signing.local.xcconfig"

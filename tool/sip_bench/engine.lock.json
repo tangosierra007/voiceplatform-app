@@ -1,0 +1,12 @@
+{
+  "engine": "freeswitch",
+  "source": "Homebrew homebrew/core (https://formulae.brew.sh/formula/freeswitch)",
+  "version": "1.11.5",
+  "bottles": {
+    "arm64_golden_gate": "853f1ca344b86ff7e14863528b5a2491745ec2db5927e865330ec9eeb4ee7bec",
+    "arm64_tahoe": "f08f90ae46db89c4dfe8af0866d9674ea00167933099fe4bbadf07a750d7a88f",
+    "arm64_sequoia": "ad2a5148f384f029e4a602f4296f287b94996b165e4d5255552701c7429d2ade",
+    "arm64_linux": "d71c7e6cd5b51894d2b89d0ceedb06d223f1a1446765333d1c3aba7dcbb7a307",
+    "x86_64_linux": "1c8554fd6625c00820fb8a4b1eebe27e7a6028eac5bf1f2453950937f00eb8a3"
+  }
+}

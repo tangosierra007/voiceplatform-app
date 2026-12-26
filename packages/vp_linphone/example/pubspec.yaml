@@ -13,9 +13,18 @@ dependencies:
   vp_linphone:
     path: ../
 
+  # iOS only: they keep Firebase out of the build, as in the app itself (IOS-5).
+  no_firebase_core_ios:
+    path: ../../../ios/stand_ins/no_firebase_core_ios
+  no_firebase_messaging_ios:
+    path: ../../../ios/stand_ins/no_firebase_messaging_ios
+
 dev_dependencies:
+  crypto: ^3.0.8
   flutter_lints: ^6.0.0
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
 
 flutter:

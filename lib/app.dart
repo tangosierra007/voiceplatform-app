@@ -17,6 +17,7 @@ import 'features/recents/greetings.dart';
 import 'nav/call_flow.dart';
 import 'nav/routes.dart';
 import 'net/live_events.dart';
+import 'shell/ipad_corner.dart';
 import 'shell/keyboard_dismiss.dart';
 import 'shell/orientation_lock.dart';
 import 'theme/app_theme.dart';
@@ -74,15 +75,18 @@ class _VoicePlatformAppState extends ConsumerState<VoicePlatformApp> {
             : SystemUiOverlayStyle.dark,
         // Phones upright; folding phones unfolded and tablets turn (1.0.10).
         child: OrientationLock(
-          child: SignInLinkListener(
-            child: LiveEventsLifecycle(
-              child: CallFlow(
-                child: AppLock(
-                  moves: router.routerDelegate,
-                  location: () =>
-                      topLocation(router.routerDelegate.currentConfiguration),
-                  child: KeyboardDismiss(
-                    child: child ?? const SizedBox.shrink(),
+          // On an iPad, room for iPadOS's own buttons over the app.
+          child: IpadCorner(
+            child: SignInLinkListener(
+              child: LiveEventsLifecycle(
+                child: CallFlow(
+                  child: AppLock(
+                    moves: router.routerDelegate,
+                    location: () =>
+                        topLocation(router.routerDelegate.currentConfiguration),
+                    child: KeyboardDismiss(
+                      child: child ?? const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),
