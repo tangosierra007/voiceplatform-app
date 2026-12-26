@@ -31,7 +31,10 @@ Finder _button(String label) => find.byWidgetPredicate(
 void main() {
   testWidgets('no calls: each filter says so in its own words', (t) async {
     usePhone(t);
-    await t.pumpWidget(await appUnderTest(history: const []));
+    // A token: with none, an empty page is no answer (B994).
+    await t.pumpWidget(
+      await appUnderTest(accessToken: 'tok', history: const []),
+    );
     await _settle(t);
     await _openRecents(t);
     expect(find.text('No calls yet.'), findsOneWidget);
@@ -47,7 +50,10 @@ void main() {
 
   testWidgets('pulling the list down loads it again', (t) async {
     usePhone(t);
-    await t.pumpWidget(await appUnderTest(history: const []));
+    // A token: with none, an empty page is no answer (B994).
+    await t.pumpWidget(
+      await appUnderTest(accessToken: 'tok', history: const []),
+    );
     await _settle(t);
     await _openRecents(t);
     await t.fling(find.text('No calls yet.'), const Offset(0, 400), 1500);
