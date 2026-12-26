@@ -6,6 +6,7 @@ For TJ and mobile-lead together. Internal testing only; nothing else in Play Con
 
 - **1.0.1 (376):** first internal release, 4 Nov 2026, uploaded by hand.
 - **1.0.2:** tag `v1.0.2` on `49d00c6`, 10 Nov 2026. The app asks for full-screen access when it's off (task 2, #62; A53 tests passed 10 Nov). Run #390; the first upload attempt failed because the Google Play Android Developer API was off in the Cloud project (TJ enabled it 10 Nov). First release item: the full-screen intent declaration (`declarations.md`), which goes to Google's review only once the whole app dashboard is complete.
+- **1.0.11 (pending merge and phone test):** tag `<v1.0.11 on commit, after merge>`, `<date>`. Three fixes. (1) The screen goes off at the cheek during a call on the earpiece, and stays on for speaker, Bluetooth and wired headsets and while a call is only ringing (B993, #147). (2) After the app starts offline with no network, Recents says "Recents didn't load. Pull down to try again." instead of "No calls yet." (B994, #148). (3) Back on the Unlock screen sends the app to the background, like Home, and the app stays locked (FU485, #149; not before Tue 29 Dec). Emergency calls are unchanged. A53 tests: `<pending>`. Run `<#>`.
 
 1. **Before the run**
    - [ ] `main` is green; `pubspec.yaml` `version:` is the versionName wanted (for example `1.0.0`). The versionCode is the run number of `android.yml` (it only goes up).
