@@ -69,15 +69,27 @@ class PushHandler(
 
     data class PushData(val type: PushTypeMsg, val pushId: String, val sentAt: String?)
 
-    private class Wake(val pushId: String, val receivedAt: Long, val sentAtEpoch: Long?) {
+    private class Wake(
+        val pushId: String,
+        val receivedAt: Long,
+        val sentAtEpoch: Long?,
+        /** [arrivals] when this wake began: a call that arrived since may be the one a cancel is for. */
+        val arrivalsAtStart: Int,
+    ) {
         var registered = false
         var idle: Cancellable? = null
     }
 
     private val seen = ArrayDeque<String>()
 
-    /** The pending push wakes, oldest first: one per `incoming_call` whose INVITE has not arrived. */
+    /**
+     * The pending push wakes, oldest first: one per `incoming_call` whose INVITE has not arrived.
+     * Main thread only: pushes, timers and the engine's listener all run there.
+     */
     private val wakes = ArrayDeque<Wake>()
+
+    /** Calls that have arrived (INVITE seen) since this handler was made. */
+    private var arrivals = 0
 
     val wakeInProgress: Boolean get() = wakes.isNotEmpty()
 
@@ -122,7 +134,7 @@ class PushHandler(
     }
 
     private fun onIncomingCall(pushId: String, sentAt: String?) {
-        val w = Wake(pushId, clock(), parseInstant(sentAt))
+        val w = Wake(pushId, clock(), parseInstant(sentAt), arrivals)
         wakes.addLast(w)
         actions.wakeAndRegister()
         w.idle = scheduler.schedule(IDLE_WAKE_MS) {
@@ -132,26 +144,32 @@ class PushHandler(
 
     private fun onCallCancelled() {
         // The cancel names no call on Android, so it may end the wake only when
-        // that cannot be another call's: the one pending wake, nothing else up.
-        if (wakes.size == 1 && !actions.hasLiveCall()) endWake(wakes.first())
+        // that cannot be another call's: the one pending wake, nothing else up,
+        // and no call has arrived since the wake began (the cancel may be for that
+        // call, hung up already, and a late one must not end this wake).
+        val lone = wakes.singleOrNull()
+        if (lone != null && lone.arrivalsAtStart == arrivals && !actions.hasLiveCall()) endWake(lone)
         if (wakes.isEmpty() && !actions.hasLiveCall()) actions.sleep()
     }
 
     /** The engine's registration reached 200 OK. */
     fun onRegistered() {
+        var logged = false // one registration is one late wake, however many are pending
         for (w in wakes) {
             if (w.registered) continue
             w.registered = true
             val sinceReceipt = clock() - w.receivedAt
             val sinceSent = w.sentAtEpoch?.let { wallClock() - it }
-            if ((sinceSent ?: sinceReceipt) > REGISTER_BUDGET_MS) {
+            if (!logged && (sinceSent ?: sinceReceipt) > REGISTER_BUDGET_MS) {
                 wakeLog.recordLate(wallClock(), sinceReceipt, sinceSent)
+                logged = true
             }
         }
     }
 
     /** The woken engine got its INVITE: the call's own lifecycle takes over. */
     fun onCallArrived() {
+        arrivals++
         // The INVITE names no push here: the oldest pending wake is the one it answers.
         // A second pushed call's wake stays until its own INVITE or idle timeout.
         wakes.firstOrNull()?.let { endWake(it) }

@@ -193,6 +193,27 @@ class PushHandlerTest {
     }
 
     @Test
+    fun aLateCancelForAnArrivedCallLeavesTheOtherCallsWake() {
+        handler.onMessage(msg("incoming_call", "p1"))
+        handler.onMessage(msg("incoming_call", "p2"))
+        handler.onCallArrived() // call A's INVITE; its wake is retired, B's is the one left
+        handler.onMessage(msg("call_cancelled", "p3")) // A hung up: its cancel lands before B's INVITE
+        assertEquals(listOf("wake", "wake"), calls) // no sleep
+        assertTrue(handler.wakeInProgress)
+        advance(PushHandler.IDLE_WAKE_MS) // B's own idle timeout still ends it
+        assertEquals(listOf("wake", "wake", "sleep"), calls)
+    }
+
+    @Test
+    fun oneRegistrationLogsOneLateWakeEvenWithTwoPending() {
+        handler.onMessage(msg("incoming_call", "p1"))
+        handler.onMessage(msg("incoming_call", "p2"))
+        advance(8_500)
+        handler.onRegistered()
+        assertEquals(1, wakeLog.lateInLastWeek(wall))
+    }
+
+    @Test
     fun eachPushedCallKeepsItsOwnIdleTimeout() {
         handler.onMessage(msg("incoming_call", "p1"))
         advance(10_000)
