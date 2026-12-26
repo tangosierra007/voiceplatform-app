@@ -108,9 +108,9 @@ class AutoRefresh {
   /// The refresh waiting is only for coming back to the front.
   bool _onlyBack = false;
 
-  /// The last call that ended and hasn't been looked for twice, and the
-  /// history that was on the phone then.
-  CallSnapshot? _ended;
+  /// The calls that ended and haven't been looked for twice, and the history
+  /// that was on the phone when the first of them did.
+  final _ended = <CallSnapshot>[];
   Set<String>? _before;
   HistoryPage? _history;
 
@@ -170,7 +170,7 @@ class AutoRefresh {
     if (parts.contains(RefreshPart.recents)) refreshRecents(_ref);
     if (parts.contains(RefreshPart.messages)) refreshThreads(_ref);
     if (parts.contains(RefreshPart.badges)) _askMe();
-    if (_ended != null) _again ??= Timer(lookAgain, _lookAgain);
+    if (_ended.isNotEmpty) _again ??= Timer(lookAgain, _lookAgain);
   }
 
   void _askMe() {
@@ -199,7 +199,7 @@ class AutoRefresh {
         RefreshPart.recents,
         RefreshPart.messages,
         if (!meFailed) RefreshPart.badges,
-      }, back: _ended == null);
+      }, back: _ended.isEmpty);
     }
   }
 
@@ -207,33 +207,44 @@ class AutoRefresh {
     if (c.state != CallState.ended) return;
     _again?.cancel();
     _again = null;
-    _ended = c;
-    _before = _history == null ? null : {for (final h in _history!.items) h.id};
+    if (_ended.isEmpty) {
+      final history = _history;
+      _before = history == null ? null : {for (final h in history.items) h.id};
+    }
+    _ended.add(c);
     _ask(RefreshPart.values.toSet());
   }
 
   void _lookAgain() {
     _again = null;
-    final call = _ended;
-    if (call == null) return;
-    _ended = null;
-    if (_recorded(call)) return;
-    final missed =
-        call.direction == CallDirection.incoming && call.connectedAt == null;
+    final missing = _notRecorded();
+    _ended.clear();
+    if (missing.isEmpty) return;
+    final missed = missing.any(
+      (c) => c.direction == CallDirection.incoming && c.connectedAt == null,
+    );
     _parts.addAll({RefreshPart.recents, if (missed) RefreshPart.badges});
     // With another refresh about to run, that one does it.
     if (_window == null) _refresh();
   }
 
-  /// Whether the history fetched since [call] ended has it. Not sure counts
-  /// as no: the cost is one request.
-  bool _recorded(CallSnapshot call) {
+  /// The calls that the history fetched since doesn't have. Counted per number:
+  /// two calls with one number need two records, and until both are there either
+  /// may be the one missing. Not sure counts as missing: the cost is one request.
+  List<CallSnapshot> _notRecorded() {
     final before = _before;
-    if (before == null) return false;
-    final number = nationalDigits(call.remoteNumber);
-    return (_history?.items ?? const <HistoryEntry>[]).any(
-      (h) => !before.contains(h.id) && nationalDigits(h.number) == number,
-    );
+    if (before == null) return [..._ended];
+    final fresh = [
+      for (final h in _history?.items ?? const <HistoryEntry>[])
+        if (!before.contains(h.id)) nationalDigits(h.number),
+    ];
+    int count(Iterable<String> all, String number) =>
+        all.where((n) => n == number).length;
+    final ended = [for (final c in _ended) nationalDigits(c.remoteNumber)];
+    return [
+      for (final (i, c) in _ended.indexed)
+        if (count(fresh, ended[i]) < count(ended, ended[i])) c,
+    ];
   }
 
   void _onBadges(Badges? b) {
@@ -296,7 +307,7 @@ class AutoRefresh {
 
   void _forget() {
     _clear();
-    _ended = null;
+    _ended.clear();
     _before = null;
     _history = null;
     _counts = null;

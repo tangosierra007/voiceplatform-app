@@ -165,8 +165,12 @@ class _Rig {
   void badges(int r, int m) =>
       stream.add(ServerEvent('badges', {'recents': r, 'messages': m}));
 
-  void call({bool answered = false, bool recorded = false}) {
-    final id = engine.simulateIncoming(remoteNumber: _number);
+  void call({
+    bool answered = false,
+    bool recorded = false,
+    String from = _number,
+  }) {
+    final id = engine.simulateIncoming(remoteNumber: from);
     if (answered) unawaited(engine.answer(id));
     if (recorded) calls = [_record('h2', _number), ...calls];
     engine.remoteHangup(id);
@@ -359,6 +363,43 @@ void main() {
       final r = await _Rig.start(t);
       r.calls = [_record('h9', '+61355501009'), ...r.calls];
       r.call(answered: true);
+      await r.settle();
+      await r.wait(AutoRefresh.lookAgain);
+      expect(r.asked['/history'], 2);
+    });
+
+    _test('two calls from one number, one record: one more look', (t) async {
+      final r = await _Rig.start(t);
+      r
+        ..call(answered: true, recorded: true)
+        ..call();
+      await r.settle();
+      expect(r.asked['/history'], 1);
+      r.recents = 3;
+      r.calls = [_record('h3', _number), ...r.calls];
+      await r.wait(AutoRefresh.lookAgain);
+      expect(r.asked['/history'], 2);
+      expect(r.asked['/me'], 2, reason: 'one of them was missed');
+      final page = r.c.read(historyProvider(RecentsFilter.all)).value!;
+      expect(page.items.map((h) => h.id), ['h3', 'h2', 'h1']);
+    });
+
+    _test('two calls from one number, both there: no more', (t) async {
+      final r = await _Rig.start(t);
+      r
+        ..call(recorded: true)
+        ..call();
+      r.calls = [_record('h3', _number), ...r.calls];
+      await r.settle();
+      await r.wait(const Duration(minutes: 1));
+      expect(r.asked, _everything);
+    });
+
+    _test("the second call's record doesn't stand for the first's", (t) async {
+      final r = await _Rig.start(t);
+      r.call(answered: true, from: '+61355501009');
+      await r.wait(const Duration(seconds: 1));
+      r.call(answered: true, recorded: true);
       await r.settle();
       await r.wait(AutoRefresh.lookAgain);
       expect(r.asked['/history'], 2);
