@@ -23,7 +23,9 @@ import 'in_call_screen.dart'
     show holdRefused, resumeRefused, transferNotYet, transferRefused;
 
 /// AppTransfer: the caller waits on hold; pick a colleague (team and live
-/// presence), then "Talk to `<name>` first" (attended) or "Send now" (blind).
+/// presence) or a desk (spec 31 step 4, G14: an extension with no user, such
+/// as Reception, with its live presence), then "Talk to `<name>` first"
+/// (attended) or "Send now" (blind).
 class TransferScreen extends ConsumerStatefulWidget {
   const TransferScreen({super.key, required this.callId});
   final String callId;
@@ -32,9 +34,14 @@ class TransferScreen extends ConsumerStatefulWidget {
   ConsumerState<TransferScreen> createState() => _TransferScreenState();
 }
 
+/// A picked colleague or desk: the extension the call goes to, and the name
+/// the "Talk to … first" button uses (a colleague's first name, a desk's
+/// whole name).
+typedef _Pick = ({String extension, String talkName});
+
 class _TransferScreenState extends ConsumerState<TransferScreen> {
   final _query = TextEditingController();
-  Colleague? _picked;
+  _Pick? _picked;
 
   /// A typed extension or number picked instead of a colleague
   /// ([typedTransferTarget]).
@@ -52,8 +59,9 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   /// Android's engine says nothing when the far end refuses a transfer.
   static const _sendLimit = Duration(seconds: 12);
 
-  /// Where the call goes: the colleague's extension, or what was typed.
-  String? get _target => _picked?.extensionValue ?? _typed;
+  /// Where the call goes: the colleague's or desk's extension, or what was
+  /// typed.
+  String? get _target => _picked?.extension ?? _typed;
   late final LiveEvents _live = ref.read(liveEventsProvider);
 
   @override
@@ -182,7 +190,23 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
                 nationalDigits(col.mobile!).contains(nationalDigits(q))))
           col,
     ];
-    final typed = typedTransferTarget(_query.text, colleagues);
+    // Desks after the colleagues, in the reply's order, as Contacts lists
+    // them. The platform leaves out a desk an admin switched out of the apps
+    // (66-c), so only what the reply lists is shown, whatever presence says.
+    final desks =
+        ref.watch(colleagueDirectoryProvider).value?.desks ?? const [];
+    final shownDesks = [
+      for (final d in desks)
+        if (q.isEmpty ||
+            d.name.toLowerCase().contains(q) ||
+            d.extensionValue.contains(q))
+          d,
+    ];
+    final typed = typedTransferTarget(
+      _query.text,
+      colleagues,
+      deskExtensions: [for (final d in desks) d.extensionValue],
+    );
 
     return CallScaffold(
       child: Column(
@@ -232,8 +256,14 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
                 // The sheet follows the app's theme; only the strip above is ink.
                 data: outer,
                 child: Builder(
-                  builder: (context) =>
-                      _sheet(context, first, shown, typed, presence),
+                  builder: (context) => _sheet(
+                    context,
+                    first,
+                    shown,
+                    shownDesks,
+                    typed,
+                    presence,
+                  ),
                 ),
               ),
             ),
@@ -247,15 +277,16 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
     BuildContext context,
     String first,
     List<Colleague> shown,
+    List<Desk> shownDesks,
     String? typed,
     Map<String, PresenceEntry> presence,
   ) {
     final c = context.vp;
-    // "Talk to Mia first" (the artboard); a typed target by its number or
-    // extension: "Talk to 101 first", "Talk to 0491 570 737 first".
+    // "Talk to Mia first" (the artboard), "Talk to Reception first" (a
+    // desk); a typed target by its number or extension: "Talk to 101 first",
+    // "Talk to 0491 570 737 first".
     final talkTo =
-        _picked?.name.split(' ').first ??
-        (_typed == null ? null : formatAuNumber(_typed!));
+        _picked?.talkName ?? (_typed == null ? null : formatAuNumber(_typed!));
     final talk = VpButton(
       label: talkTo == null ? 'Talk first' : 'Talk to $talkTo first',
       kind: VpButtonKind.outline,
@@ -393,10 +424,34 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
                   presence:
                       presence[col.extensionValue]?.presence ??
                       col.presence.presence,
-                  picked: _picked?.userId == col.userId,
+                  picked: _picked?.extension == col.extensionValue,
                   onTap: () => setState(() {
                     _typed = null;
-                    _picked = col;
+                    _picked = (
+                      extension: col.extensionValue,
+                      talkName: col.name.split(' ').first,
+                    );
+                    _problem = null;
+                  }),
+                ),
+              for (final d in shownDesks)
+                _TargetRow(
+                  name: d.name,
+                  sub: [
+                    d.extensionValue,
+                    'Desk',
+                    presenceText(
+                      presence[d.extensionValue]?.presence ??
+                          d.presence.presence,
+                    ),
+                  ].join(' · '),
+                  presence:
+                      presence[d.extensionValue]?.presence ??
+                      d.presence.presence,
+                  picked: _picked?.extension == d.extensionValue,
+                  onTap: () => setState(() {
+                    _typed = null;
+                    _picked = (extension: d.extensionValue, talkName: d.name);
                     _problem = null;
                   }),
                 ),
@@ -455,17 +510,25 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
 /// extension with no user ("101": the directory lists users with
 /// extensions) or a phone number, as dial digits ("+" kept); null for
 /// anything else. Emergency numbers come through too: sending one opens
-/// the phone's dialler, never a transfer.
-String? typedTransferTarget(String query, List<Colleague> colleagues) {
+/// the phone's dialler, never a transfer. A desk's extension
+/// ([deskExtensions]) is someone too: the desk's own row is offered, not a
+/// typed one.
+String? typedTransferTarget(
+  String query,
+  List<Colleague> colleagues, {
+  Iterable<String> deskExtensions = const [],
+}) {
   final raw = query.trim();
   if (!RegExp(r'^\+?[\d\s().-]+$').hasMatch(raw)) return null;
   final national = nationalDigits(raw);
   if (national.length < 3 || national.length > 15) return null;
-  final someone = colleagues.any(
-    (c) =>
-        c.extensionValue == national ||
-        (c.mobile != null && nationalDigits(c.mobile!) == national),
-  );
+  final someone =
+      colleagues.any(
+        (c) =>
+            c.extensionValue == national ||
+            (c.mobile != null && nationalDigits(c.mobile!) == national),
+      ) ||
+      deskExtensions.contains(national);
   return someone ? null : dialDigits(raw);
 }
 
@@ -531,6 +594,7 @@ class _TypedRow extends StatelessWidget {
   }
 }
 
+/// A colleague: extension, team and status under the name.
 class _ColleagueRow extends StatelessWidget {
   const _ColleagueRow({
     required this.colleague,
@@ -545,17 +609,45 @@ class _ColleagueRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.vp;
     final team = colleague.team ?? colleague.role;
-    final sub = [
-      colleague.extensionValue,
-      team,
-      presenceText(presence),
-    ].whereType<String>().join(' · ');
+    return _TargetRow(
+      name: colleague.name,
+      sub: [
+        colleague.extensionValue,
+        team,
+        presenceText(presence),
+      ].whereType<String>().join(' · '),
+      presence: presence,
+      picked: picked,
+      onTap: onTap,
+    );
+  }
+}
+
+/// One pickable row, a colleague's or a desk's: avatar with the presence
+/// dot, the name, and the line under it ("210 · Desk · Available" for a
+/// desk).
+class _TargetRow extends StatelessWidget {
+  const _TargetRow({
+    required this.name,
+    required this.sub,
+    required this.presence,
+    required this.picked,
+    required this.onTap,
+  });
+  final String name;
+  final String sub;
+  final Presence presence;
+  final bool picked;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.vp;
     return Semantics(
       button: true,
       selected: picked,
-      label: '${colleague.name}, $sub',
+      label: '$name, $sub',
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
@@ -569,14 +661,14 @@ class _ColleagueRow extends StatelessWidget {
             ),
             child: Row(
               children: [
-                PresenceAvatar(name: colleague.name, presence: presence),
+                PresenceAvatar(name: name, presence: presence),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        colleague.name,
+                        name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: VpType.bodyStrong.copyWith(color: c.text),
