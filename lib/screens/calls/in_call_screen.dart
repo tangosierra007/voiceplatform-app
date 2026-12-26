@@ -345,7 +345,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     final route = audio?.route ?? AudioRoute.earpiece;
     final routes =
         audio?.available ?? const {AudioRoute.earpiece, AudioRoute.speaker};
-    final speakerOn = route != AudioRoute.earpiece;
+    final speakerOn = route == AudioRoute.speaker;
     final simpleRoutes = routes.difference({
       AudioRoute.earpiece,
       AudioRoute.speaker,
@@ -367,12 +367,11 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
       ),
       CallControl(label: 'Keypad', icon: VpIcon.keypad, onPressed: onKeypad),
       CallControl(
-        label: 'Speaker',
+        // With a headset or a car it opens the list, and says where the call plays.
+        label: simpleRoutes ? 'Speaker' : audioRouteName(route),
         icon: VpIcon.speaker,
         on: speakerOn,
-        semanticLabel: simpleRoutes
-            ? 'Speaker'
-            : 'Audio: ${audioRouteName(route)}',
+        semanticLabel: simpleRoutes ? null : 'Audio: ${audioRouteName(route)}',
         // One route (an iPad has no earpiece): nothing to change to.
         onPressed: routes.length == 1
             ? null

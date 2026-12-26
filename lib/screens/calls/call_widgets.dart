@@ -294,9 +294,11 @@ class CallControl extends StatelessWidget {
     }
     return Semantics(
       button: true,
-      // Speaker off a single route is on and can't be changed: still said.
+      // Speaker off a single route is on and can't be changed: still said. One
+      // with words of its own opens a list, and isn't a switch.
       toggled:
-          (onPressed != null || (on && label == 'Speaker')) &&
+          semanticLabel == null &&
+              (onPressed != null || (on && label == 'Speaker')) &&
               (label == 'Mute' || label == 'Speaker' || label == 'Hold')
           ? on
           : null,
