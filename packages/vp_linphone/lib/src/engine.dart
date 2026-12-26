@@ -339,7 +339,10 @@ final class VpLinphoneEngine implements CallEngine {
   void _onCommandFailed(Object? m) {
     if (m is! Map) return;
     final (id, command) = (m['callId'], VpCommand.values.asNameMap()[m['command']]);
-    if (id is String && command != null) _failures.add(VpCommandFailure(id, command));
+    final reason = m['reason'];
+    if (id is String && command != null) {
+      _failures.add(VpCommandFailure(id, command, reason: reason is String ? reason : null));
+    }
   }
 
   /// A push has put a call on the screen that isn't in [calls] yet: the user can

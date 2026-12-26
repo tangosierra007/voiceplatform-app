@@ -374,7 +374,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pump(const Duration(seconds: 4));
       await _end(tester, e);
-    });
+    }, variant: _both);
   }
 
   test('the words for a refused merge are short, and plain', () {

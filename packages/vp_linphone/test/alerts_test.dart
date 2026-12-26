@@ -184,10 +184,18 @@ void main() {
     var microphone = 0;
     alerts.microphoneNeeded.listen((_) => microphone++);
     await native('onCommandFailed', {'callId': 'call-1', 'command': 'resume'}, VpAlerts.microphoneChannel);
+    await native('onCommandFailed', {
+      'callId': 'call-2',
+      'command': 'merge',
+      'reason': 'merge_same_number',
+    }, VpAlerts.microphoneChannel);
     await native('onCommandFailed', {'callId': 'call-1', 'command': 'dance'}, VpAlerts.microphoneChannel);
     await native('onMicrophoneNeeded', null, VpAlerts.microphoneChannel);
     await pumpEventQueue();
-    expect([for (final f in failures) (f.callId, f.command)], [('call-1', VpCommand.resume)]);
+    expect(
+      [for (final f in failures) (f.callId, f.command, f.reason)],
+      [('call-1', VpCommand.resume, null), ('call-2', VpCommand.merge, VpMergeRefusal.sameNumber)],
+    );
     expect(microphone, 1, reason: 'both listen on one channel');
     await sub.cancel();
     await alerts.close();

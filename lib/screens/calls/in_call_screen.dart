@@ -526,7 +526,7 @@ String? lateFailureText(
       other ? "Couldn't take the other call off hold." : resumeRefused,
     VpCommand.transfer =>
       held ? transferRefused : "The transfer didn't go through.",
-    VpCommand.merge => calls.length < 2 ? null : mergeRefused,
+    VpCommand.merge => calls.length < 2 ? null : mergeRefusedText(f.reason),
   };
 }
 

@@ -1225,7 +1225,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     let together = { a.leg.merged != .none && b.leg.merged != .none }
     if together() { return try bringBack([a, b]) }
     // Before anything is touched: both calls stay as they are.
-    _ = try mergeOrder(a, b)
+    _ = try mergeOrder(a, b, isNow: false)
     let notMerged = { [weak self] in
       // Posted: it may be a Hold on the other one that stops the merge.
       _ = self?.scheduler.after(0) {
@@ -1245,7 +1245,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       }
       // Merged while this one waited.
       if together() { return try self.bringBack([a, b]) }
-      let order = try self.mergeOrder(a, b)
+      let order = try self.mergeOrder(a, b, isNow: true)
       // Before liblinphone resumes the held one: CallKit answers a plain resume by
       // holding the other call.
       host.merging(callIdA: a.id, callIdB: b.id)
@@ -1268,16 +1268,18 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   }
 
   /// The order the two go in, or a refusal: liblinphone would end one of the calls.
-  private func mergeOrder(_ a: Tracked, _ b: Tracked) throws -> (first: Tracked, second: Tracked) {
-    let isJoining = a.leg.merged != .none || b.leg.merged != .none
-    let isReversed = isJoining ? b.leg.merged != .none : EngineMergeRule.isReversed(a.leg.party, b.leg.party)
-    let order = isReversed ? (first: b, second: a) : (first: a, second: b)
-    let members = isJoining ? calls.filter { $0.state != .ended && $0.leg.merged != .none } : [order.first]
-    if let why = EngineMergeRule.refusal(of: order.second.leg.party, joining: members.map(\.leg.party)) {
+  private func mergeOrder(_ a: Tracked, _ b: Tracked, isNow: Bool) throws -> (first: Tracked, second: Tracked) {
+    let leg = { (t: Tracked) in
+      EngineMergeRule.Leg(id: t.id, party: t.leg.party, inConference: t.leg.merged != .none, ended: t.state == .ended)
+    }
+    let plan = EngineMergeRule.plan(leg(a), leg(b), all: calls.map(leg))
+    // Once for each merge: at the tap only when it's refused there.
+    if isNow || plan.refusal != nil { log("merge \(a.id) \(b.id) check: \(plan.log)") }
+    if let why = plan.refusal {
       log("merge \(a.id) \(b.id) refused: \(why)")
       throw VpEngineError.invalidState(why)
     }
-    return order
+    return plan.reversed ? (first: b, second: a) : (first: a, second: b)
   }
 
   /// Merged already. One that is on hold, or whose far end refused to come back for
