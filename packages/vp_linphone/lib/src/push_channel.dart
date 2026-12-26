@@ -29,6 +29,27 @@ abstract final class PushChannel {
     }
   }
 
+  /// Whether iOS's screen has a call of ours (`hasPushedCall`), also one whose INVITE
+  /// isn't here yet. False without the native side.
+  static Future<bool> hasPushedCall() async {
+    try {
+      return await const MethodChannel(name).invokeMethod<bool>('hasPushedCall') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether iOS has the app in the background (`inBackground`). iOS is asked, since
+  /// Flutter has no state yet, or not the right one, when iOS started the app there.
+  /// False without the native side.
+  static Future<bool> inBackground() async {
+    try {
+      return await const MethodChannel(name).invokeMethod<bool>('inBackground') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// A line for the engine's call log (`logLine`), which "Send call logs to
   /// support" sends. The caller keeps personal things out of it; the log's
   /// scrubber is only the second net. [signingIn]: of someone signing in, so it is

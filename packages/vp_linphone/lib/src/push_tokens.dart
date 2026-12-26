@@ -98,7 +98,7 @@ final class FirebasePushTokenSource implements PushTokenSource {
 /// - Asking `voipToken` while there is none makes Swift ask PushKit again.
 /// - The token is never logged.
 ///
-/// PushKit itself starts natively at launch, never from here: a call push can
+/// PushKit itself starts natively at launch, never from here: a call push may
 /// start the app with no Flutter running.
 final class PushKitTokenSource implements PushTokenSource {
   PushKitTokenSource({MethodChannel? channel}) : _channel = channel ?? const MethodChannel(channelName) {

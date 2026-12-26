@@ -164,6 +164,27 @@ void main() {
     await VpLinphoneEngine().userHasLines(2);
   });
 
+  test('whether a push has a call on the screen', () async {
+    answer(() => true);
+    expect(await VpLinphoneEngine().hasPushedCall(), isTrue);
+    answer(() => null);
+    expect(await VpLinphoneEngine().hasPushedCall(), isFalse);
+    // An older iOS side: no answer is no call.
+    answer(null);
+    expect(await VpLinphoneEngine().hasPushedCall(), isFalse);
+    answer(() => throw PlatformException(code: 'x'));
+    expect(await VpLinphoneEngine().hasPushedCall(), isFalse);
+  });
+
+  test('whether iOS has the app in the background', () async {
+    answer(() => true);
+    expect(await VpLinphoneEngine().inBackground(), isTrue);
+    for (final reply in <Object? Function()?>[() => null, null, () => throw PlatformException(code: 'x')]) {
+      answer(reply);
+      expect(await VpLinphoneEngine().inBackground(), isFalse, reason: 'never a reason to wait');
+    }
+  });
+
   test('a line for the call log goes over the same channel', () async {
     final told = <Object?>[];
     messenger.setMockMethodCallHandler(channel, (c) async {

@@ -148,6 +148,11 @@ final appApiProvider = Provider<AppApi>(
       AppApi(ref.watch(dioProvider), errorLogger: ref.watch(apiLogProvider)),
 );
 
+/// A request for a new SIP password wasn't repeated: a call is up, or coming.
+class CallInTheWay implements Exception {
+  const CallInTheWay();
+}
+
 /// `GET /me` could not be asked: signed in from the stored session, but the
 /// refresh for an access token failed (offline, or the API unreachable).
 class MeUnavailable implements Exception {

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -79,6 +80,13 @@ object LinphoneEngine {
     private var account: Account? = null
     /** What [account] was registered with; read only while [account] is set. */
     private var accountBinding: AccountSetup.Binding? = null
+
+    /**
+     * What the account was registered with, and when the edge last took it
+     * ([AccountSetup.keepsRunning]). By the clock that goes on while the phone sleeps.
+     */
+    private var running: AccountRecord? = null
+    private var registeredAtMs: Long? = null
     private var authInfo: AuthInfo? = null
     private var domain: String? = null
     private var service: EngineService? = null
@@ -313,6 +321,7 @@ object LinphoneEngine {
         core = null
         account = null
         authInfo = null
+        running = null
         domain = null
         calls.clear()
         idByPointer.clear()
@@ -520,6 +529,7 @@ object LinphoneEngine {
             r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName, r.expiresSeconds, r.instanceId,
             r.pushProvider, r.pushPrid, r.pushParam,
         )
+        running = r
     }
 
     /**
@@ -540,10 +550,18 @@ object LinphoneEngine {
         }
         // After a sign-out the log stays shut until an account registers.
         logFile?.open()
+        val ago = registeredAtMs?.let { SystemClock.elapsedRealtime() - it }
+        val ok = pendingUnregister == null && core?.isNetworkReachable == true && account?.state == RegistrationState.Ok
+        if (AccountSetup.keepsRunning(running, next, ok, ago, hold.held)) {
+            log("the kept account runs already: kept as it is")
+            emitRegistration(currentRegistration())
+            return true
+        }
         registerNow(
             next.authUsername, next.password, next.domain, next.outboundProxy, next.displayName,
             next.expiresSeconds, next.instanceId, next.pushProvider, next.pushPrid, next.pushParam,
         )
+        running = next
         log("registered with the kept account")
         return true
     }
@@ -561,6 +579,7 @@ object LinphoneEngine {
         pushParam: String?,
     ) {
         requireCore()
+        registeredAtMs = null
         val plan = AccountSetup.plan(authUsername, sipDomain, outboundProxy)
             ?: throw VpFlutterError("invalid_state", "Bad SIP account: identity or outbound proxy")
         val uuid = Rules.instanceUuid(instanceId)
@@ -678,6 +697,8 @@ object LinphoneEngine {
     fun updatePush(provider: String, prid: String, param: String) {
         val acc = account ?: throw VpFlutterError("not_registered", "No account")
         scrubber.addSecret(prid)
+        running = running?.copy(pushProvider = provider, pushPrid = prid, pushParam = param)
+        registeredAtMs = null
         // A held account isn't touched: new Contact params would send its
         // refused password again. The store keeps the new token either way.
         val refreshed = hold.refreshUnlessHeld {
@@ -755,6 +776,7 @@ object LinphoneEngine {
         authInfo?.let { c.removeAuthInfo(it) }
         c.clearAllAuthInfo()
         account = null
+        running = null
         authInfo = null
         hold.onNewAccount()
         scrubber.clearSecrets()
@@ -784,7 +806,10 @@ object LinphoneEngine {
             RegistrationState.Progress -> RegistrationMsg(RegStateMsg.PROGRESS)
             RegistrationState.Ok -> {
                 appContext?.let { VpPush.get(it).onRegistered() }
-                if (acc == account) hold.onRegistered()
+                if (acc == account) {
+                    hold.onRegistered()
+                    registeredAtMs = SystemClock.elapsedRealtime()
+                }
                 RegistrationMsg(RegStateMsg.OK, sipCode = 200)
             }
             RegistrationState.Cleared -> RegistrationMsg(RegStateMsg.CLEARED)

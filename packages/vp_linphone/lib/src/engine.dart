@@ -457,6 +457,13 @@ final class VpLinphoneEngine implements CallEngine {
   /// screen says which was called. Kept until the sign-out.
   Future<void> userHasLines(int count) => PushChannel.tellLines(count);
 
+  /// iPhone: a push has put a call on the screen, though its INVITE may not be here
+  /// yet, so that [activeCalls] doesn't have it.
+  Future<bool> hasPushedCall() => PushChannel.hasPushedCall();
+
+  /// iPhone: whether iOS has the app in the background. False on Android.
+  Future<bool> inBackground() => PushChannel.inBackground();
+
   /// iPhone: one of the app's own lines, among the engine's in the call log.
   static Future<void> addToCallLog(String line, {required bool signingIn}) =>
       PushChannel.addToCallLog(line, signingIn: signingIn);

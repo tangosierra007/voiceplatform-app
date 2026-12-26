@@ -115,6 +115,19 @@ object AccountSetup {
     fun updateInPlace(old: Binding?, oldSentToRegistrar: Boolean, new: Binding): Boolean =
         old != null && oldSentToRegistrar && old == new
 
+    /** Longer than the edge holds a call for a phone it woke (8 s). */
+    const val JUST_REGISTERED_MS = 30_000L
+
+    /**
+     * A push started the engine and registered; the app opens a few seconds
+     * later and registers with the kept account, which is the one that runs.
+     * A second REGISTER would have the edge fork the held call once more, so
+     * nothing is sent. Only right after a 200 ([agoMs]), with nothing held;
+     * anything in doubt registers again, as before.
+     */
+    fun keepsRunning(running: AccountRecord?, next: AccountRecord, ok: Boolean, agoMs: Long?, held: Boolean): Boolean =
+        ok && !held && running == next && agoMs != null && agoMs in 0..JUST_REGISTERED_MS
+
     /** Server address before outbound proxy: liblinphone makes the server address the route. */
     fun apply(plan: Plan, displayName: String, params: Params) {
         params.setIdentity(plan.identity, displayName)

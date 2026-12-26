@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart'
     show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
@@ -100,6 +101,37 @@ final refuseNewCallsProvider = Provider<Future<void> Function(bool)>((ref) {
 /// Among the settings: when the platform refused the SIP account of
 /// late ([SipRetry]), in milliseconds.
 const sipRefusalsKey = 'vp.sipRefusals';
+
+/// iPhone: whether a push has a call on the screen that the engine may have no
+/// INVITE for yet. False elsewhere.
+final pushedCallProvider = Provider<Future<bool> Function()>((ref) {
+  final engine = ref.watch(callEngineProvider);
+  return () async =>
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      engine is VpLinphoneEngine &&
+      await engine.hasPushedCall();
+});
+
+/// iPhone: whether iOS has the app in the background. It can start it there, for
+/// a push or a task, and Dart may run then too. False elsewhere.
+final inBackgroundProvider = Provider<Future<bool> Function()>((ref) {
+  final engine = ref.watch(callEngineProvider);
+  return () async =>
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      engine is VpLinphoneEngine &&
+      await engine.inBackground();
+});
+
+/// iPhone: whether a call is up or on its way, so that a new SIP password, which
+/// drops this phone's contacts, has to wait. False elsewhere.
+final callInTheWayProvider = Provider<Future<bool> Function()>((ref) {
+  return () async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return false;
+    await ref.read(engineCaughtUpProvider)();
+    return await ref.read(pushedCallProvider)() ||
+        ref.read(callEngineProvider).activeCalls.isNotEmpty;
+  };
+});
 
 /// Signed in, and the app has no SIP credentials to register with: the platform
 /// couldn't be asked, or gave none. `notConnectedProvider` shows it.
@@ -500,10 +532,12 @@ final engineSessionProvider = Provider<void>((ref) {
       }
       onKept = false;
       // A push started the app for a call before Flutter ran: its account is in
-      // use, and a new password would drop this phone's contacts under it.
+      // use, and a new password would drop this phone's contacts under it. Also
+      // before the INVITE: the edge would lose the call it holds, or ring twice.
+      // Looked at again if the request waits ([SessionInterceptor]).
       if (iosApp) {
-        await ref.read(engineCaughtUpProvider)();
-        if (!gone() && engine.activeCalls.isNotEmpty) return tryLater();
+        final call = await ref.read(callInTheWayProvider)();
+        if (!gone() && call) return tryLater();
       }
       // Last stop before the POST (it rotates the credentials).
       if (gone()) return;
@@ -552,7 +586,10 @@ final engineSessionProvider = Provider<void>((ref) {
       // Again each time: a sign-out by push has the engine forget it.
       tellLines();
       if (token != null) await putPushToken(token);
-    } catch (_) {
+    } catch (e) {
+      if (e is DioException && e.error is CallInTheWay && !gone()) {
+        return tryLater();
+      }
       // Offline or refused (Android may refuse the engine's service while
       // the phone is locked): retried soon, and on the next resume, sign-in or
       // token.
