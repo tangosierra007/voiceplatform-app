@@ -201,6 +201,72 @@ class PhoneEngine implements CallEngine {
     return c.id;
   }
 
+  // ----------------------------------------------- the phone's own screens
+
+  /// Answered on Apple's screen: the app hears of it, and of what follows. What
+  /// [show] does comes to the app in turn.
+  void appleAnswers(String id, void Function() show) {
+    final c = _native[id];
+    if (c == null || c.state != CallState.incoming || !microphone) return;
+    for (final o in [..._native.values]) {
+      if (_unanswered.contains(o.state)) _end(o, EndReason.local);
+    }
+    _holdOthers(c);
+    _up(show);
+    later(_lag(150), () {
+      if (c.state == CallState.incoming) _set(c, CallState.connected);
+    });
+  }
+
+  /// Declined, or hung up, there.
+  void appleEnds(String id) {
+    final c = _native[id];
+    if (c == null) return;
+    _end(
+      c,
+      c.state == CallState.incoming ? EndReason.declined : EndReason.local,
+    );
+  }
+
+  void appleMutes() {
+    muted = !muted;
+    _native.values.forEach(_tell);
+  }
+
+  /// The engine went on without the app, or a push started it first: what it has
+  /// reaches the app a moment after its start.
+  void goOnFrom(PhoneEngine before) {
+    _started = before._started;
+    _ids = before._ids;
+    account = before.account;
+    registered = before.registered;
+    _refusedNow = before._refusedNow;
+    muted = before.muted;
+    route = before.route;
+    routes = before.routes;
+    // As syncState() on the phone.
+    _say(
+      RegistrationEvent(
+        registered
+            ? RegistrationState.ok
+            : account == null
+            ? RegistrationState.none
+            : RegistrationState.progress,
+      ),
+    );
+    for (final c in before._native.values) {
+      _native[c.id] = c;
+      _tell(c);
+    }
+    _tellAudio();
+  }
+
+  /// So that no call has the id of one before.
+  void countFrom(PhoneEngine before) => _ids = before._ids;
+
+  /// Every call it has is known to the app.
+  Future<void> caughtUp() => _down(() {});
+
   void farRings(String id) =>
       _farEnd(id, {CallState.dialling}, (c) => _set(c, CallState.ringing));
 

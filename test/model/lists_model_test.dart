@@ -32,6 +32,7 @@ void main() {
           pageSize: seed % 3 == 0 ? 50 : 4 + seed % 5,
           many: seed % 3 == 1 ? 25 : 0,
         );
+        l.lists.oddPages = true;
         void add(String rule) => broken
             .putIfAbsent(
               rule.split(': [').first.replaceAll(RegExp(r'\d+'), '#'),

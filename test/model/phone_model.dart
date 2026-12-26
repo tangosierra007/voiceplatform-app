@@ -7,6 +7,7 @@ import 'package:call_engine/call_engine.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -57,11 +58,49 @@ class BrokenRule implements Exception {
 
 class _Ui implements EngineUi {
   final _out = StreamController<VpUiRequest>.broadcast();
+
+  /// Kept for an app that starts.
+  VpUiRequest? kept;
   @override
   Stream<VpUiRequest> get requests => _out.stream;
   @override
-  Future<VpUiRequest?> take() async => null;
+  Future<VpUiRequest?> take() async {
+    final r = kept;
+    kept = null;
+    return r;
+  }
 }
+
+/// The phone's own storage, which can refuse for a while.
+class RefusingStore extends MemorySessionStore {
+  bool refuses = false;
+  void _may() {
+    if (refuses) throw PlatformException(code: 'storage');
+  }
+
+  @override
+  Future<StoredSession?> read() async {
+    _may();
+    return session;
+  }
+
+  @override
+  Future<void> write(StoredSession s) async {
+    _may();
+    session = s;
+  }
+
+  @override
+  Future<void> clear() async {
+    _may();
+    session = null;
+  }
+
+  @override
+  Future<void> checkOpen() async => _may();
+}
+
+enum _Mood { none, sheet, starts, apple }
 
 /// ACMA's numbers for fiction.
 const _numbers = [
@@ -101,11 +140,14 @@ class PhoneModel {
   final bool ios;
   final Random random;
   final MemoryPlatform platform;
-  late final PhoneEngine engine = PhoneEngine(
+  late PhoneEngine engine = PhoneEngine(
     Random(seed ^ 0x2545f491),
     now,
     ios: ios,
   );
+  final store = RefusingStore();
+  final signOuts = MemoryPendingSignOutStore();
+  late SharedPreferences _sp;
   final mic = FakeMic();
   final phone = FakePhone();
   final extras = FakeExtras();
@@ -129,21 +171,37 @@ class PhoneModel {
 
   Future<void> start({bool lock = false}) async {
     SharedPreferences.setMockInitialValues({});
-    final sp = await SharedPreferences.getInstance();
-    await sp.clear();
+    _sp = await SharedPreferences.getInstance();
+    await _sp.clear();
     engine.accepts = platform.accepts;
+    platform.onRequest = (r, _) {
+      if (r.method != 'GET' || r.path == '/config') return;
+      final auth = c.read(authProvider);
+      if (auth is SignedIn || auth is AuthStarting) return;
+      _late ??= '$r is asked for with nobody signed in';
+    };
+    await _open();
+    await signIn('ava');
+    if (lock) await c.read(biometricUnlockProvider.notifier).set(true);
+    await settle();
+  }
+
+  Future<void> _open() async {
+    // Drawn once, also with nobody looking.
+    t.binding.scheduleForcedFrame();
     await t.pumpWidget(
       ProviderScope(
         key: UniqueKey(),
         retry: retry ?? (_, _) => null,
         overrides: [
-          sharedPreferencesProvider.overrideWithValue(sp),
+          sharedPreferencesProvider.overrideWithValue(_sp),
           callEngineProvider.overrideWithValue(engine),
           keptSipAccountProvider.overrideWithValue(
             ios ? null : PhoneKept(engine),
           ),
           commandFailuresProvider.overrideWithValue(engine.failures.stream),
           refuseNewCallsProvider.overrideWithValue(engine.refuseNewCalls),
+          engineCaughtUpProvider.overrideWithValue(engine.caughtUp),
           engineUiProvider.overrideWithValue(_ui),
           liveEventsProvider.overrideWithValue(live ?? quietLiveEvents()),
           // The same every run of a seed.
@@ -154,10 +212,8 @@ class PhoneModel {
           phoneLauncherProvider.overrideWithValue(phone),
           biometricsProvider.overrideWithValue(FakeBiometrics()),
           deviceKeysProvider.overrideWithValue(FakeDeviceKeys()),
-          sessionStoreProvider.overrideWithValue(MemorySessionStore()),
-          pendingSignOutStoreProvider.overrideWithValue(
-            MemoryPendingSignOutStore(),
-          ),
+          sessionStoreProvider.overrideWithValue(store),
+          pendingSignOutStoreProvider.overrideWithValue(signOuts),
           incomingLinksProvider.overrideWithValue(const Stream.empty()),
           clockProvider.overrideWithValue(now),
           apiConfigProvider.overrideWithValue(
@@ -187,10 +243,72 @@ class PhoneModel {
     c = ProviderScope.containerOf(t.element(find.byType(VoicePlatformApp)));
     await t.pump();
     c.read(routerProvider).routerDelegate.addListener(_moved);
-    await signIn('ava');
-    if (lock) await c.read(biometricUnlockProvider.notifier).set(true);
-    await settle();
+    c.listen(authProvider, _auth);
   }
+
+  /// Signed out by the person. Any other end has a reason, which shows.
+  bool _left = false;
+  String? _unsaid;
+
+  /// Seen where nothing can be thrown.
+  String? _late;
+  void _auth(AuthState? was, AuthState now) {
+    if (now is SignedIn) _left = false;
+    // A sign-out closes the emergency sheet too.
+    if (now is! SignedIn) _emergencyUp = false;
+    // Those with a page of their own pass through here first.
+    final silent =
+        now is NotSignedIn &&
+        now.notice == null &&
+        !_left &&
+        (was is SignedIn || was is AuthStarting && store.session != null);
+    _unsaid = silent ? 'signed out, and nothing says why' : null;
+  }
+
+  void refuse({required bool on}) {
+    say('storage ${on ? 'refuses' : 'works again'}');
+    store.refuses = signOuts.broken = on;
+  }
+
+  void signOut() {
+    _left = true;
+    unawaited(c.read(authProvider.notifier).signOut());
+  }
+
+  /// The app ends and starts again. Android's engine goes on with its calls; an
+  /// iPhone's ends too, and a push may start a new one before the app. [seen]: a
+  /// person opens it; else it starts with nobody looking.
+  Future<void> restart({required bool seen, String? pushed}) async {
+    final before = engine;
+    await t.pumpWidget(const SizedBox());
+    platform.starts++;
+    before.dispose();
+    live?.pause();
+    engine = PhoneEngine(random, now, ios: ios)
+      ..kept = before.kept
+      ..keptAt = before.keptAt
+      ..network = platform.network
+      ..microphone = before.microphone
+      ..accepts = platform.accepts;
+    ios ? engine.countFrom(before) : engine.goOnFrom(before);
+    if (pushed != null) engine.ring(pushed);
+    _emergencyUp = false;
+    _path = Routes.starting;
+    _wasOn
+      ..clear()
+      ..addAll([Routes.starting, Routes.keypad]);
+    if (!seen) {
+      back();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+      _hidden = true;
+    } else if (!inFront) {
+      front();
+    }
+    await _open();
+  }
+
+  /// Started, and not seen yet.
+  bool _hidden = false;
 
   Future<void> close() async {
     front();
@@ -272,6 +390,7 @@ class PhoneModel {
   /// A quick touch, with what it leads to in a zone of its own, as an error
   /// nobody catches is one to know about.
   void touch(Offset at) {
+    _emergencyUp = false;
     void tap() {
       final p = _pointer++;
       final b = GestureBinding.instance;
@@ -424,9 +543,10 @@ class PhoneModel {
   void front() {
     if (inFront) return;
     inFront = true;
+    final first = _hidden;
+    _hidden = false;
     for (final s in [
-      AppLifecycleState.hidden,
-      AppLifecycleState.inactive,
+      if (!first) ...[AppLifecycleState.hidden, AppLifecycleState.inactive],
       AppLifecycleState.resumed,
     ]) {
       t.binding.handleAppLifecycleStateChanged(s);
@@ -481,6 +601,10 @@ class PhoneModel {
     _wasOn.add(_path);
   }
 
+  /// What there is more of in this run: nothing, the emergency sheet, starts of
+  /// the app, or Apple's screens.
+  late final _Mood _mood = _Mood.values[seed % _Mood.values.length];
+
   Future<void> step({required bool account}) async {
     if (!engine.anyUp && engine.quiet && !isCallRoute(path)) _wasOn.clear();
     if (!isCallRoute(path)) _wasOn.add(path);
@@ -490,9 +614,17 @@ class PhoneModel {
       if (chance(2)) {
         say('to the front');
         front();
+      } else if (account && chance(_mood == _Mood.starts ? 3 : 12)) {
+        await startStep();
       } else {
         await _farStep(up);
       }
+    } else if (_mood == _Mood.sheet && chance(5)) {
+      say('dial an emergency number');
+      emergency();
+    } else if (_mood == _Mood.starts && account && chance(10)) {
+      say('to the back');
+      back();
     } else if (account && chance(7)) {
       await _accountStep();
     } else if (far < 40) {
@@ -522,11 +654,7 @@ class PhoneModel {
       return tap('Call', twice: chance(4));
     }
     if (chance(12)) {
-      say('Back');
-      _emergencyUp = false;
-      // At the root it leaves the app, and that has no answer here.
-      unawaited(t.binding.handlePopRoute());
-      return;
+      return goBack();
     }
     if (all.isEmpty) return;
     // Calls are what this is about: their buttons more often than the tabs.
@@ -538,6 +666,19 @@ class PhoneModel {
     await tap(name, twice: chance(6));
   }
 
+  void goBack() {
+    say('Back');
+    _emergencyUp = false;
+    // At the root it leaves the app, and that has no answer here.
+    unawaited(t.binding.handlePopRoute());
+  }
+
+  /// The app goes to another page by itself.
+  void goTo(String to) {
+    _emergencyUp = false;
+    c.read(routerProvider).go(to);
+  }
+
   Future<void> _farStep(Map<String, CallState> up) async {
     if (up.isEmpty || (up.length < 3 && chance(4))) {
       if (!engine.registered) return;
@@ -547,6 +688,9 @@ class PhoneModel {
       return;
     }
     final id = pick(up.keys.toList());
+    if (ios && chance(_mood == _Mood.apple ? 2 : 4)) {
+      return _appleStep(id, up[id]!);
+    }
     switch (up[id]!) {
       case CallState.dialling when chance(2):
         say('$id rings there');
@@ -564,6 +708,39 @@ class PhoneModel {
         say('$id ends');
         engine.farEnds(id, EndReason.remote);
     }
+  }
+
+  /// On Apple's own screens, over the app or the lock screen.
+  void _appleStep(String id, CallState state) {
+    if (state == CallState.incoming && !chance(3)) {
+      say("$id is answered on Apple's screen");
+      final r = VpUiRequest(VpUiRequestKind.showCall, id);
+      _emergencyUp =
+          _emergencyUp && find.byType(EmergencySheet).evaluate().isNotEmpty;
+      final ui = _ui;
+      engine.appleAnswers(id, () => ui._out.add(r));
+    } else if (state != CallState.incoming && chance(2)) {
+      say("mute on Apple's screen");
+      engine.appleMutes();
+    } else {
+      say("$id is ended on Apple's screen");
+      engine.appleEnds(id);
+    }
+  }
+
+  Future<void> startStep() async {
+    final seen = !inFront ? chance(3) : true;
+    final n =
+        ios &&
+            platform.personOf(engine.account?.authUsername ?? '') != null &&
+            chance(2)
+        ? pick(_numbers)
+        : null;
+    say(
+      'the app ends and starts again${n == null ? '' : ', for a call from $n'}'
+      '${seen ? '' : ', with nobody looking'}',
+    );
+    await restart(seen: seen, pushed: n);
   }
 
   void _phoneStep() {
@@ -613,10 +790,14 @@ class PhoneModel {
 
   Future<void> _accountStep() async {
     _emergencyUp = false;
-    switch (random.nextInt(9)) {
+    switch (random.nextInt(13)) {
+      case 8:
+        refuse(on: !store.refuses);
+      case 9 || 10:
+        await startStep();
       case 0 || 1 when signedIn:
         say('sign out');
-        unawaited(c.read(authProvider.notifier).signOut());
+        signOut();
       case 2 when signedIn:
         say('signed out by the admin');
         platform.revoke((c.read(authProvider) as SignedIn).deviceId);
@@ -669,6 +850,8 @@ class PhoneModel {
 
   void check() {
     if (_lost case final l?) _broken(l);
+    if (_unsaid case final u?) _broken(u);
+    if (_late case final l?) _broken(l);
     final e = t.takeException();
     if (e != null) _broken('an exception: $e');
     if (engine.emergencyReached ||
@@ -688,17 +871,25 @@ class PhoneModel {
       _broken('the emergency sheet went by itself');
     }
     _emergencyUp = emergency && signedIn;
-    if (emergency) return;
+    if (emergency) {
+      if (signedIn && !locked && !_hits(find.text('Cancel'))) {
+        _broken('nothing closes the emergency sheet');
+      }
+      return;
+    }
     final up = engine.states;
     final screen = shownCall;
     if (screen != null && !up.containsKey(screen)) {
       _broken('$screen has ended and is on the screen');
     }
-    if (isCallRoute(path) && screen == null && !_locked) {
+    if (isCallRoute(path) && screen == null && !locked) {
       _broken('$path shows no call');
     }
+    if (find.byType(BottomSheet).evaluate().length > 1) {
+      _broken('two sheets at once');
+    }
     if (up.isEmpty) return;
-    if (!signedIn) return;
+    if (!signedIn && c.read(authProvider) is! AuthStarting) return;
     final ringing = [
       for (final MapEntry(:key, :value) in up.entries)
         if (value == CallState.incoming) key,
@@ -733,7 +924,7 @@ class PhoneModel {
     }
   }
 
-  bool get _locked => find.text('Unlock').evaluate().isNotEmpty;
+  bool get locked => find.text('Unlock').evaluate().isNotEmpty;
   bool get _sheetOpen => find.byType(BottomSheet).evaluate().isNotEmpty;
 
   void _checkCall(String id, Map<String, CallState> up) {
