@@ -3,12 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../auth/auth.dart';
 import '../../calls/call_actions.dart';
 import '../../calls/directory.dart';
 import '../../calls/numbers.dart';
 import '../../emergency/emergency.dart';
-import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
 import '../../shell/edge_swipe_back.dart';
 import '../../shell/layout.dart';
@@ -22,6 +20,7 @@ import '../../widgets/vp_list.dart';
 import '../../widgets/vp_wide.dart';
 import '../calls/transfer_screen.dart' show PresenceAvatar;
 import 'colleague_detail.dart';
+import 'on_call_time.dart';
 
 enum ContactsTab { colleagues, teams, phone }
 
@@ -703,9 +702,9 @@ class DeskRow extends ConsumerWidget {
   }
 }
 
-/// The subtitle ticks once a second while the colleague or desk is on a
-/// call.
-class _PresenceLine extends ConsumerStatefulWidget {
+/// The name, then role, extension and status, with how long the colleague or
+/// desk has been on a call ([OnCallTime]).
+class _PresenceLine extends StatelessWidget {
   const _PresenceLine({
     required this.name,
     required this.extension,
@@ -718,67 +717,25 @@ class _PresenceLine extends ConsumerStatefulWidget {
   final PresenceEntry presence;
 
   @override
-  ConsumerState<_PresenceLine> createState() => _PresenceLineState();
-}
-
-class _PresenceLineState extends ConsumerState<_PresenceLine> {
-  Timer? _tick;
-
-  bool get _onCall =>
-      widget.presence.presence == Presence.onCall &&
-      widget.presence.since != null;
-
-  @override
-  void initState() {
-    super.initState();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(_PresenceLine old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
-
-  void _sync() {
-    if (_onCall && _tick == null) {
-      _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-    } else if (!_onCall) {
-      _tick?.cancel();
-      _tick = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.presence;
-    final now = ref.watch(clockProvider)();
-    final status = switch (p.presence) {
-      Presence.onCall when p.since != null =>
-        'On a call · ${minutesSeconds(now.difference(p.since!).inSeconds)}',
-      Presence.dnd when p.dndUntil != null =>
-        'Do not disturb until ${clockTime(p.dndUntil!.toLocal())}',
-      _ => presenceText(p.presence),
-    };
-    final sub = [
-      widget.role,
-      widget.extension,
-      status,
-    ].whereType<String>().join(' · ');
-    return Semantics(
-      label: '${widget.name}, $sub',
-      excludeSemantics: true,
-      child: VpRowText(title: widget.name, subtitle: sub),
-    );
-  }
+  Widget build(BuildContext context) => OnCallTime(
+    presence: presence,
+    builder: (context, onCall) {
+      final p = presence;
+      final status =
+          onCall ??
+          switch (p.presence) {
+            Presence.dnd when p.dndUntil != null =>
+              'Do not disturb until ${clockTime(p.dndUntil!.toLocal())}',
+            _ => presenceText(p.presence),
+          };
+      final sub = [role, extension, status].whereType<String>().join(' · ');
+      return Semantics(
+        label: '$name, $sub',
+        excludeSemantics: true,
+        child: VpRowText(title: name, subtitle: sub),
+      );
+    },
+  );
 }
 
 class _Teams extends ConsumerStatefulWidget {
