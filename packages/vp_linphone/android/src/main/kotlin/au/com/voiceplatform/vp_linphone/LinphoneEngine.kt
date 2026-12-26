@@ -293,6 +293,8 @@ object LinphoneEngine {
         domain = null
         calls.clear()
         idByPointer.clear()
+        // No call is left: the screen comes back on (once nothing is at the sensor).
+        updateProximity()
         scrubber.clearSecrets()
         log("core stopped")
     }
@@ -1063,6 +1065,17 @@ object LinphoneEngine {
 
     private var telecomAudio: AudioMsg? = null
 
+    /** The sound's route as last heard (liblinphone's device, or Telecom's): [updateProximity] reads it. */
+    private var audioRoute: AudioRouteMsg = AudioRouteMsg.EARPIECE
+
+    /** B993: the screen off at the cheek ([ProximityScreen]), made with the first context. */
+    private var proximity: ProximityScreen? = null
+
+    private fun updateProximity() {
+        val p = proximity ?: appContext?.let { ProximityScreen.forContext(it) }?.also { proximity = it } ?: return
+        p.update(calls.values.map { it.state }, audioRoute)
+    }
+
     private fun emitAudio() {
         if (TelecomBridge.hasConnections) telecomAudio?.let { msg -> listeners.forEach { it.onAudio(msg) }; return }
         val c = core ?: return
@@ -1073,6 +1086,8 @@ object LinphoneEngine {
             .distinct()
         val current = (c.currentCall?.outputAudioDevice ?: c.outputAudioDevice)?.let { Mapping.route(it.type) }
             ?: AudioRouteMsg.EARPIECE
+        audioRoute = current
+        updateProximity()
         val msg = AudioMsg(current, available)
         listeners.forEach { it.onAudio(msg) }
     }
@@ -1141,6 +1156,8 @@ object LinphoneEngine {
             runCatching { applyLinphoneRoute(if (route == AudioRouteMsg.CAR) AudioRouteMsg.BLUETOOTH else route) }
             val msg = AudioMsg(route, available)
             telecomAudio = msg
+            audioRoute = route
+            updateProximity()
             listeners.forEach { it.onAudio(msg) }
         }
 
@@ -1500,6 +1517,8 @@ object LinphoneEngine {
     /** The service's notification and types follow the calls ([ServiceNotice]). */
     private fun updateService() {
         service?.update(calls.values.map { ServiceNotice.Call(it.id, it.incoming, it.state, it.answering) }, micGranted())
+        // Every call change comes here: the proximity lock follows the calls too.
+        updateProximity()
     }
 
     private fun emitCall(t: Tracked) {
