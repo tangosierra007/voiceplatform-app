@@ -28,16 +28,26 @@ part 'push_message.g.dart';
 ///   while the call still shows) and then end it at once (`.remoteEnded`), or iOS kills.
 ///   the app and in time stops its VoIP pushes. That is the device proof #899 is gated.
 ///   on. Until then `call_cancelled` is not sent to APNs.
-/// - Every other type: an alert (`apns-push-type: alert`, topic.
+/// - `voicemail` and `message`: an alert (`apns-push-type: alert`, topic.
 ///   `au.com.voiceplatform.app`, to the alert token). The payload is.
-///   `{"aps": {"alert": {"loc-key": "push.<type>"}, "mutable-content": 1}, "type",.
-///   "pushId", "sentAt"}`, plus `"deviceId"` on `signed_out`. The app localises the.
-///   `loc-key`; the text is never content. iOS shows an alert to the user.
-/// - Headers: `apns-priority: 10`. `apns-id` is the `pushId`, except on a.
-///   `call_cancelled` (from #899), whose `apns-id` is a random id of its own.
-///   `apns-expiration` is `sentAt` plus the type's time to live, in epoch seconds:.
-///   10 s for `incoming_call` and `call_cancelled`, 1 h for `voicemail`, `message` and.
-///   `config`, 24 h for `signed_out`.
+///   `{"aps": {"alert": {"loc-key": "push.<type>"}, "sound": "default", "badge"}, "type",.
+///   "pushId", "sentAt"}`, where `badge` is the user's whole count when the API gives.
+///   one, and is left out when it doesn't.
+/// - `signed_out`: an alert that also wakes the app and clears the badge, to the alert.
+///   token: `{"aps": {"alert": {"loc-key": "push.signed_out"}, "content-available": 1,.
+///   "badge": 0}, "type", "pushId", "sentAt", "deviceId"}`.
+/// - `config`: a background push (`apns-push-type: background`, topic.
+///   `au.com.voiceplatform.app`, to the alert token): `{"aps": {"content-available": 1},.
+///   "type", "pushId", "sentAt"}`, with no alert, sound or badge.
+/// - The app localises an alert's `loc-key`; the text is never content. No push sets.
+///   `mutable-content`.
+/// - Headers: `apns-priority: 10`, except `config`'s 5 (Apple's rule for a background.
+///   push). `apns-id` is the `pushId`, except on a `call_cancelled` (from #899), whose.
+///   `apns-id` is a random id of its own. `apns-expiration`, in epoch seconds, is.
+///   `sentAt` plus 10 s for `incoming_call` and `call_cancelled`, `sentAt` plus 7 days.
+///   for `voicemail`, `message` and `signed_out`, and `0` for `config` (now or never).
+///   `voicemail`, `message` and `signed_out` each go under `apns-collapse-id` equal to.
+///   their type, so a phone that comes back gets only the latest of each.
 ///
 @JsonSerializable()
 class PushMessage {
