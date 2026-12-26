@@ -52,7 +52,8 @@ final class SipAccount {
   final String displayName;
   final int expiresSeconds;
 
-  /// RFC 8599 contact parameters; null on desktop (no push).
+  /// RFC 8599 contact parameters; null on desktop (no push), and on iOS while
+  /// the credentials have no `pushParam`.
   final PushParams? push;
 
   @override
@@ -60,7 +61,10 @@ final class SipAccount {
 }
 
 /// RFC 8599 contact parameters. Android: provider `fcm`, prid the FCM token,
-/// param `voiceplatform-app`. iOS later: `apns`.
+/// param `voiceplatform-app`. iOS: provider `apns`, prid the PushKit (VoIP)
+/// token in hex, param the credentials' `pushParam`. A 555 to a REGISTER with
+/// these parameters means push is not available now: register again without
+/// them, and try with push at the next registration.
 final class PushParams {
   const PushParams({
     required this.provider,
@@ -131,6 +135,9 @@ enum AudioRoute { earpiece, speaker, bluetooth, wiredHeadset, car }
 
 /// Facts the platform puts in SIP headers for the incoming screen (A7, B27).
 /// Same fields as the push payload; never more than the screen shows (APP5).
+/// A push-woken device's INVITE also carries `X-VP-Push-Id`: the `pushId` of
+/// the `incoming_call` push that woke it (#888), to match the call to its
+/// push. No header means unknown (match by time), not "not pushed".
 final class IncomingInfo {
   const IncomingInfo({
     this.calledNumber,
