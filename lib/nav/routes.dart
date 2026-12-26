@@ -343,7 +343,15 @@ const afterAnotherCall = 'after-another-call';
 /// be in the same moment: that screen would be empty, with nothing to close it.
 void backToCall(BuildContext context, WidgetRef ref, String callId) {
   final calls = ref.read(callEngineProvider).activeCalls;
-  if (calls.any((c) => c.id == callId)) context.go(Routes.inCall(callId));
+  if (!calls.any((c) => c.id == callId)) return;
+  // One that began to ring in the same moment comes first: nothing else would
+  // answer it.
+  final ringing = calls
+      .where((c) => c.id != callId && c.state == CallState.incoming)
+      .firstOrNull;
+  context.go(
+    ringing == null ? Routes.inCall(callId) : Routes.incoming(ringing.id),
+  );
 }
 
 /// True for the full-screen call routes.

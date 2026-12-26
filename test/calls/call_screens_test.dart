@@ -47,10 +47,26 @@ class SpyEngine extends FakeCallEngine {
   }
 }
 
+/// A call comes in the moment another is taken off hold.
+class _RingsAsItSwaps extends SpyEngine {
+  String? ringing;
+
+  @override
+  Future<void> resume(String callId) async {
+    await super.resume(callId);
+    ringing = simulateIncoming(remoteNumber: '+61491570737');
+    // The app hears of that one first, and no frame is drawn in between.
+    for (var i = 0; i < 20; i++) {
+      await null;
+    }
+  }
+}
+
 final _engines = <SpyEngine>[];
 
-Future<SpyEngine> _engine() async {
-  final e = SpyEngine();
+Future<SpyEngine> _engine() => _ready(SpyEngine());
+
+Future<E> _ready<E extends SpyEngine>(E e) async {
   _engines.add(e);
   await e.start();
   await e.register(_account);
@@ -1306,6 +1322,27 @@ void main() {
         expect(here(tester), Routes.inCall(first));
         expect(find.text('Hide keypad'), findsNothing);
         await tester.pump(touchable);
+        await _end(tester);
+      });
+
+      testWidgets('one that rings as two others are swapped is not covered', (
+        tester,
+      ) async {
+        usePhone(tester);
+        final e = await _ready(_RingsAsItSwaps());
+        await tester.pumpWidget(await appUnderTest(engine: e));
+        await _settle(tester);
+        final first = e.simulateIncoming(remoteNumber: '+61491570006');
+        await e.answer(first);
+        await e.hold(first);
+        final second = e.simulateIncoming(remoteNumber: '+61491570156');
+        await e.answer(second);
+        await _settle(tester);
+        expect(here(tester), Routes.inCall(second));
+        await tester.tap(find.bySemanticsLabel(RegExp('Swap to this call')));
+        await _settle(tester);
+        expect(here(tester), Routes.incoming(e.ringing!));
+        expect(find.bySemanticsLabel('Answer'), findsOneWidget);
         await _end(tester);
       });
 
