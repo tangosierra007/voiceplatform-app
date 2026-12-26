@@ -100,6 +100,11 @@ void main() {
     expect(await const FlutterSecureStorage().readAll(), {
       'vp.deviceId': 'device-a',
       'vp.refreshToken': 'refresh-b',
+      // When the platform last answered, and no more.
+      'vp.keptUse': allOf(
+        contains('"device":"device-a","good":true'),
+        isNot(contains('not-a-real-password')),
+      ),
     });
   });
 }

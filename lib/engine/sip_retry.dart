@@ -67,6 +67,12 @@ class SipRetry {
     return _refusals.length < 2;
   }
 
+  /// No refusal counts any more, so one more would be the only one.
+  bool get rested {
+    _forgetOld();
+    return _refusals.isEmpty;
+  }
+
   /// Until the next try.
   Duration get next {
     if (!mayTry) {

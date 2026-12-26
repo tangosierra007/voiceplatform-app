@@ -176,6 +176,23 @@ void main() {
     expect(await VpLinphoneEngine().hasPushedCall(), isFalse);
   });
 
+  test('the kept account registers for the device that is signed in', () async {
+    final told = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (c) async {
+      told.add([c.method, c.arguments]);
+      return true;
+    });
+    expect(await VpLinphoneEngine().registerStored('d1'), isTrue);
+    expect(told, [
+      [
+        'registerStored',
+        {'deviceId': 'd1'},
+      ],
+    ]);
+    answer(null);
+    expect(await VpLinphoneEngine().registerStored('d1'), isFalse, reason: 'an older iOS side');
+  });
+
   test('whether iOS has the app in the background', () async {
     answer(() => true);
     expect(await VpLinphoneEngine().inBackground(), isTrue);

@@ -551,6 +551,17 @@ struct EngineCallQuality {
       register: { try registerNow(record) })
   }
 
+  /// The app has no new credentials, as the platform's API gives no answer. Only
+  /// with the account of the device that is signed in: one that a sign-out
+  /// couldn't remove is another person's.
+  func useStored(deviceId: String) -> Bool {
+    guard let record = storedAccount(), let kept = Rules.instanceUuid(record.instanceId),
+      kept.lowercased() == deviceId.lowercased()
+    else { return false }
+    log("no answer from the platform: the stored account is used")
+    return link.useStored()
+  }
+
   private func keepsRunning(_ given: EngineAccountRecord) -> Bool {
     EngineRegistration.keeps(
       running: running, given: given, state: registrationState, ago: registeredAt.map { Date().timeIntervalSince($0) },

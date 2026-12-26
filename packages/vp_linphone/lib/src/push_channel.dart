@@ -50,6 +50,17 @@ abstract final class PushChannel {
     }
   }
 
+  /// Registers with the account kept for pushes, if it is this device's
+  /// (`registerStored`). False when there is none, it was refused a short time
+  /// ago, or there is no native side.
+  static Future<bool> registerStored(String deviceId) async {
+    try {
+      return await const MethodChannel(name).invokeMethod<bool>('registerStored', {'deviceId': deviceId}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// A line for the engine's call log (`logLine`), which "Send call logs to
   /// support" sends. The caller keeps personal things out of it; the log's
   /// scrubber is only the second net. [signingIn]: of someone signing in, so it is

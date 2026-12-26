@@ -28,6 +28,10 @@ import VpCore
       return result(voipMessage(VpCallSystem.shared.token.current))
     }
     if call.method == "hasPushedCall" { return result(VpCallSystem.shared.coordinator?.hasCalls ?? false) }
+    if call.method == "registerStored" {
+      let deviceId = (call.arguments as? [String: Any])?["deviceId"] as? String
+      return result(deviceId.map { LinphoneEngine.shared.useStored(deviceId: $0) } ?? false)
+    }
     if call.method == "inBackground" { return result(UIApplication.shared.applicationState == .background) }
     let command: AlertCommand?
     do {

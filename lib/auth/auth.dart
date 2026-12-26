@@ -22,6 +22,7 @@ import '../engine/engine_provider.dart'
         inBackgroundProvider;
 import '../engine/full_screen_access.dart' show fullScreenPromptProvider;
 import '../engine/kept_account.dart' show keptSipAccountProvider;
+import '../engine/kept_use.dart';
 import '../engine/sign_out_order.dart';
 import '../features/me/me_data.dart' show dndUntilProvider;
 import '../features/messages/messages_data.dart';
@@ -667,6 +668,7 @@ class AuthController extends Notifier<AuthState> {
     } catch (_) {
       // Storage unavailable: nothing could have been kept there either.
     }
+    unawaited(ref.read(keptUseProvider).answered(s.deviceId, signedIn: true));
     // Anything still kept from before belongs to someone else (FU463).
     ref.read(accountCacheProvider).dropAll();
     ref.read(accessTokenProvider.notifier).set(s.accessToken);
@@ -749,6 +751,10 @@ class AuthController extends Notifier<AuthState> {
     return done.future;
   }
 
+  /// The last refresh got no answer from the platform ([gaveNoAnswer]).
+  bool get platformSilent => _platformSilent;
+  bool _platformSilent = false;
+
   /// Ends the wait of [_untilInFront], while there is one.
   void Function()? _waiting;
 
@@ -792,6 +798,7 @@ class AuthController extends Notifier<AuthState> {
   /// [lastTry]: one was already refused only for being held back on the phone.
   Future<bool> _refresh({bool lastTry = false}) async {
     final epoch = _epoch;
+    _platformSilent = false;
     var stored = await _store.read();
     if (stored == null) {
       if (state is! SignedIn) return false;
@@ -861,10 +868,12 @@ class AuthController extends Notifier<AuthState> {
         unawaited(_signOuts.tell(t.accessToken, null));
         return false;
       }
+      unawaited(ref.read(keptUseProvider).answered(stored.deviceId));
       ref.read(accessTokenProvider.notifier).set(t.accessToken);
       return true;
     } on DioException catch (e) {
       if (epoch != _epoch || _leaving) return false;
+      _platformSilent = gaveNoAnswer(e);
       final status = e.response?.statusCode;
       final data = e.response?.data;
       if (_refusedForClock(e.response, DateTime.parse(ts))) {

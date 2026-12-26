@@ -77,6 +77,13 @@ final class WiringSourceTests: XCTestCase {
     try inOrder(["owner.refuseRinging()", "host.terminateAll()"], in: calls)
   }
 
+  /// One that a sign-out couldn't remove is another person's.
+  func testTheStoredAccountIsUsedOnlyForTheDeviceSignedIn() throws {
+    try inOrder(
+      ["storedAccount()", "kept.lowercased() == deviceId.lowercased()", "return false", "link.useStored()"],
+      in: body(of: "useStored", in: plugin("LinphoneEngine.swift")))
+  }
+
   /// An account that is kept is told to the app all the same, which waits for it. A
   /// push always registers: its call waits for that.
   func testOnlyTheAppsRegisterMayKeepTheAccount() throws {

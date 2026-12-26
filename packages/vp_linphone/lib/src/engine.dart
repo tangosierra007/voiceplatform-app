@@ -464,6 +464,10 @@ final class VpLinphoneEngine implements CallEngine {
   /// iPhone: whether iOS has the app in the background. False on Android.
   Future<bool> inBackground() => PushChannel.inBackground();
 
+  /// iPhone: registers with the account kept for pushes, if it is [deviceId]'s.
+  /// False when it isn't there or may not be tried. Android has [registerKept].
+  Future<bool> registerStored(String deviceId) => PushChannel.registerStored(deviceId);
+
   /// iPhone: one of the app's own lines, among the engine's in the call log.
   static Future<void> addToCallLog(String line, {required bool signingIn}) =>
       PushChannel.addToCallLog(line, signingIn: signingIn);

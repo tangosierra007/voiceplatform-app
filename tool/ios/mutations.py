@@ -934,8 +934,8 @@ f("link-expired-renew", "a renewal gets no time after it once ran out",
   "Bool) -> Void) {\n    timeIsUp = false\n", "Bool) -> Void) {\n")
 f("link-expired-task", "a background task never hears that the time is up",
   '    endWake()\n    cancelClosing()\n    updateAwake()\n  }\n\n  // MARK: Calls and', '    cancelClosing()\n    updateAwake()\n  }\n\n  // MARK: Calls and')
-f("link-use-closed", "a REGISTER goes nowhere", "    if !isOpen { open() }\n    planClosing()\n", "    planClosing()\n")
-f("link-use-stays", "a call from Siri leaves the connection open", "    if !isOpen { open() }\n    planClosing()\n", "    if !isOpen { open() }\n")
+f("link-use-closed", "a REGISTER goes nowhere", "    guard running, refusedAt == nil else { return }\n    if !isOpen { open() }\n    planClosing()\n", "    guard running, refusedAt == nil else { return }\n    planClosing()\n")
+f("link-use-stays", "a call from Siri leaves the connection open", "    guard running, refusedAt == nil else { return }\n    if !isOpen { open() }\n    planClosing()\n", "    guard running, refusedAt == nil else { return }\n    if !isOpen { open() }\n")
 f("link-push-second", "a second push only waits", "      case .ok: host?.refreshRegistration()\n", "      case .ok: break\n")
 f("link-push-second-time", "a second push has only the rest of the first's time",
   "      w.retries = 0\n      startIdleTimer()\n", "      w.retries = 0\n")
