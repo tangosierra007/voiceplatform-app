@@ -52,6 +52,14 @@ internal class ProximityScreen(private val lock: Lock?) {
         fun wanted(states: Collection<CallStateMsg>, route: AudioRouteMsg): Boolean =
             route == AudioRouteMsg.EARPIECE && states.any { it in OFF_HOOK }
 
+        /**
+         * Runs [block] (the lock's update); a throw is logged by its class name
+         * only and goes no further, so the caller's next steps always run.
+         */
+        fun guarded(log: (String) -> Unit, block: () -> Unit) {
+            runCatching(block).onFailure { log("proximity ${it.javaClass.simpleName}") }
+        }
+
         /** The real lock, or none on a phone without a proximity sensor (then nothing changes). */
         fun forContext(context: Context): ProximityScreen {
             val pm = context.getSystemService(PowerManager::class.java)

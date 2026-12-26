@@ -293,9 +293,10 @@ object LinphoneEngine {
         domain = null
         calls.clear()
         idByPointer.clear()
-        // No call is left: the screen comes back on (once nothing is at the sensor).
-        updateProximity()
         scrubber.clearSecrets()
+        // No call is left: the screen comes back on (once nothing is at the sensor).
+        // After the secrets are cleared, so the lock can never stand in their way.
+        updateProximity()
         log("core stopped")
     }
 
@@ -1072,8 +1073,13 @@ object LinphoneEngine {
     private var proximity: ProximityScreen? = null
 
     private fun updateProximity() {
-        val p = proximity ?: appContext?.let { ProximityScreen.forContext(it) }?.also { proximity = it } ?: return
-        p.update(calls.values.map { it.state }, audioRoute)
+        // Never in the way: a wake-lock throw (a SecurityException, an OEM PowerManager
+        // error) is logged and goes no further, so the call event still reaches the app,
+        // a waiting call still rings and stopCore still clears the secrets.
+        ProximityScreen.guarded({ log(it) }) {
+            val p = proximity ?: appContext?.let { ProximityScreen.forContext(it) }?.also { proximity = it } ?: return@guarded
+            p.update(calls.values.map { it.state }, audioRoute)
+        }
     }
 
     private fun emitAudio() {

@@ -21,6 +21,12 @@ class ProximityScreenTest {
         override fun release() { released++; isHeld = false }
     }
 
+    /** A lock whose acquire and release throw, as a SecurityException or an OEM error would. */
+    private class BrokenLock(override val isHeld: Boolean) : ProximityScreen.Lock {
+        override fun acquire() { throw SecurityException("no wake lock") }
+        override fun release() { throw IllegalStateException("OEM power manager") }
+    }
+
     private val ear = AudioRouteMsg.EARPIECE
 
     @Test
@@ -73,6 +79,31 @@ class ProximityScreenTest {
     }
 
     @Test
+    fun aLockThatThrowsNeverStopsTheCallEventOrWhatFollows() {
+        // As emitCall and stopCore: the lock first, then the event, a waiting call, the secrets.
+        val lines = mutableListOf<String>()
+        val after = mutableListOf<String>()
+        val acquire = ProximityScreen(BrokenLock(isHeld = false))
+        ProximityScreen.guarded({ lines += it }) { acquire.update(listOf(CallStateMsg.CONNECTED), ear) }
+        after += "call event"
+        val release = ProximityScreen(BrokenLock(isHeld = true))
+        ProximityScreen.guarded({ lines += it }) { release.update(listOf(CallStateMsg.ENDED), ear) }
+        after += "waiting call rings"
+        after += "secrets cleared"
+        assertEquals(listOf("call event", "waiting call rings", "secrets cleared"), after)
+        assertEquals(listOf("proximity SecurityException", "proximity IllegalStateException"), lines)
+    }
+
+    @Test
+    fun aLockThatWorksLogsNothing() {
+        val lines = mutableListOf<String>()
+        val lock = FakeLock()
+        ProximityScreen.guarded({ lines += it }) { ProximityScreen(lock).update(listOf(CallStateMsg.CONNECTED), ear) }
+        assertTrue(lock.isHeld)
+        assertTrue(lines.isEmpty())
+    }
+
+    @Test
     fun aPhoneWithoutTheSensorChangesNothing() {
         val p = ProximityScreen(null)
         p.update(listOf(CallStateMsg.CONNECTED), ear)
@@ -93,6 +124,14 @@ class ProximityScreenTest {
         val update = body(engine, "private fun updateProximity() {")
         assertTrue("calls.values.map { it.state }" in update)
         assertTrue("audioRoute" in update)
+        // All the lock's work sits inside the guard, so a throw can't escape to the call path.
+        val guard = update.indexOf("ProximityScreen.guarded(")
+        assertTrue(guard in 0 until update.indexOf("ProximityScreen.forContext("))
+        assertTrue(guard < update.indexOf("p.update("))
+        // emitCall sends the event and rings a waiting call after the lock's update.
+        val emit = body(engine, "private fun emitCall(t: Tracked) {")
+        assertTrue(emit.indexOf("updateService()") in 0 until emit.indexOf("IncomingCallNotifier.ringWaitingCalls("))
+        assertTrue(emit.indexOf("updateService()") < emit.indexOf("listeners.forEach { it.onCall(msg) }"))
     }
 
     @Test
@@ -108,6 +147,8 @@ class ProximityScreenTest {
     fun aStoppedCoreReleasesTheLock() {
         val stop = body(src("LinphoneEngine.kt"), "private fun stopCore() {")
         assertTrue(stop.indexOf("calls.clear()") in 0 until stop.indexOf("updateProximity()"))
+        // The secrets are cleared before the lock is touched.
+        assertTrue(stop.indexOf("scrubber.clearSecrets()") in 0 until stop.indexOf("updateProximity()"))
     }
 
     @Test
