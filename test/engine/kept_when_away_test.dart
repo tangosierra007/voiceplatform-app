@@ -149,6 +149,7 @@ void main() {
   late FakeApi api;
   late DateTime time;
   late bool pushed;
+  late bool background;
 
   /// What `/auth/refresh` and the request for credentials say; null: they work.
   Object? Function()? refresh;
@@ -159,7 +160,7 @@ void main() {
   setUp(() async {
     world = _World();
     time = DateTime.utc(2026, 12, 28, 1);
-    pushed = false;
+    pushed = background = false;
     refresh = credentials = null;
     SharedPreferences.setMockInitialValues({installedKey: true});
     sp = await SharedPreferences.getInstance();
@@ -228,6 +229,7 @@ void main() {
         callEngineProvider.overrideWithValue(phone),
         pushTokensProvider.overrideWithValue(null),
         pushedCallProvider.overrideWithValue(() async => pushed),
+        inBackgroundProvider.overrideWithValue(() async => background),
         // The iPhone's native side never says that it keeps one.
         keptSipAccountProvider.overrideWithValue(
           defaultTargetPlatform == TargetPlatform.iOS ? null : _Kept(phone),
@@ -609,6 +611,98 @@ void main() {
     }, variant: phones);
   });
 
+  group('the platform hangs', () {
+    late Completer<Object?> answer;
+    setUp(() {
+      // Made inside the test, for its own time.
+      refresh = () => (answer = Completer()).future;
+    });
+    Map<String, Object?> tokens() => {
+      'accessToken': 'a',
+      'accessExpiresAt': '2099-01-01T00:00:00.000Z',
+      'refreshExpiresAt': '2099-01-01T00:00:00.000Z',
+      'refreshToken': 'r9',
+    };
+
+    testWidgets('5 s, and the kept account; the request goes on', (t) async {
+      final r = await open(t, seconds: 4);
+      expect(world.sent, isEmpty);
+      await pass(t, 2);
+      expect(world.sent, ['p1']);
+      expect(r.phone.registrationState, RegistrationState.ok);
+      expect(asked(_refresh), 1, reason: 'the same one');
+
+      answer.complete(tokens());
+      await pass(t, 5);
+      expect(store.session!.refreshToken, 'r9');
+      final iphone = defaultTargetPlatform == TargetPlatform.iOS;
+      expect(asked(_post), iphone ? 1 : 0);
+      expect(world.sent, ['p1', if (iphone) world.good]);
+      expect(world.refused, 0);
+      expect(r.phone.registrationState, RegistrationState.ok);
+    }, variant: phones);
+
+    testWidgets('answered just after: no new password until the kept one has '
+        'arrived', (t) async {
+      world.issued = time.subtract(const Duration(days: 8));
+      final r = await open(
+        t,
+        seconds: 5,
+        registerAfter: const Duration(seconds: 2),
+      );
+      expect(world.sent, ['p1']);
+      answer.complete(tokens());
+      await pass(t, 1);
+      expect(asked(_post), 0, reason: 'p1 is on its way');
+      await pass(t, 5);
+      expect(asked(_post), 1);
+      expect(world.sent, ['p1', world.good]);
+      expect(world.refused, 0);
+      expect(r.phone.registrationState, RegistrationState.ok);
+    }, variant: phones);
+
+    testWidgets('and then says no: signed out, and off the air', (t) async {
+      final r = await open(t, seconds: 6);
+      expect(world.sent, ['p1']);
+      answer.complete((
+        401,
+        {'error': 'device_revoked', 'message': 'Signed out'},
+      ));
+      await pass(t, 3);
+      expect(r.c.read(authProvider), isA<SignedOutRemotely>());
+      expect(r.phone.registrationState, isNot(RegistrationState.ok));
+      expect(world.kept, isNull);
+    }, variant: phones);
+
+    testWidgets('the request for a password hangs: nothing beside it', (
+      t,
+    ) async {
+      refresh = null;
+      world.issued = time.subtract(const Duration(days: 8));
+      final late = Completer<Object?>();
+      final usual = api.routes[_post]!;
+      api.routes[_post] = (q) {
+        final a = usual(q);
+        return late.future.then((_) => a);
+      };
+      await open(t, seconds: 15);
+      expect(asked(_post), 1);
+      expect(world.sent, isEmpty);
+      late.complete();
+      await pass(t, 3);
+      expect(world.sent, [world.good]);
+    }, variant: phones);
+
+    testWidgets('in the background nothing is out, so nothing hangs', (
+      t,
+    ) async {
+      background = true;
+      await open(t, seconds: 60);
+      expect(asked(_refresh), 0);
+      expect(world.sent, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  });
+
   testWidgets('nothing known of the last answer: not used', (t) async {
     store.kept = null;
     refresh = _silences['offline'];
@@ -646,7 +740,7 @@ void main() {
     expect(world.sent, ['p1']);
   }, variant: phones);
 
-  for (final hangs in [false]) {
+  for (final hangs in [true, false]) {
     testWidgets('the kept password is out of date and still on its way '
         'as the answer comes (hangs: $hangs): tried once', (t) async {
       world.good = 'other';

@@ -801,6 +801,14 @@ final engineSessionProvider = Provider<void>((ref) {
     await registerMeanwhile();
   }
 
+  // The platform hangs. The request goes on; a run that asks for credentials has
+  // [running], so the kept password never goes out beside a new one.
+  final slow = ref.read(authProvider.notifier).slowRefreshes.listen((_) {
+    if (retired() || ref.read(authProvider) is! SignedIn) return;
+    if (!registered) unawaited(registerMeanwhile());
+  });
+  ref.onDispose(slow.cancel);
+
   // A refreshed token: VpPushTokens has already updated the engine's
   // contact; the API gets it too.
   if (push != null) {

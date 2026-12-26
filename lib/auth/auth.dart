@@ -755,6 +755,19 @@ class AuthController extends Notifier<AuthState> {
   bool get platformSilent => _platformSilent;
   bool _platformSilent = false;
 
+  /// How long the platform may take before the phone goes on without it.
+  static const refreshIsSlow = Duration(seconds: 5);
+
+  /// A refresh has been out for [refreshIsSlow], and still is.
+  Stream<void> get slowRefreshes => _slow.stream;
+  final _slow = StreamController<void>.broadcast();
+
+  Future<T> _sayingSlow<T>(Future<T> request) {
+    final timer = Timer(refreshIsSlow, () => _slow.add(null));
+    ref.onDispose(timer.cancel);
+    return request.whenComplete(timer.cancel);
+  }
+
   /// Ends the wait of [_untilInFront], while there is one.
   void Function()? _waiting;
 
@@ -839,12 +852,14 @@ class AuthController extends Notifier<AuthState> {
     }
     _keyThere();
     try {
-      final t = await _api.signin.postAuthRefresh(
-        body: RefreshInput(
-          deviceId: stored.deviceId,
-          refreshToken: stored.refreshToken,
-          timestamp: DateTime.parse(ts),
-          signature: signature,
+      final t = await _sayingSlow(
+        _api.signin.postAuthRefresh(
+          body: RefreshInput(
+            deviceId: stored.deviceId,
+            refreshToken: stored.refreshToken,
+            timestamp: DateTime.parse(ts),
+            signature: signature,
+          ),
         ),
       );
       if (epoch != _epoch || _leaving) {
