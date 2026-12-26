@@ -239,8 +239,8 @@ void main() {
     expect(e.dtmfSent[id], '1');
     expect(find.text(text), findsNothing);
 
-    // Android's engine refuses a key pressed within 200 ms of the last. The call
-    // is up and the user can do nothing about it.
+    // Refused, but the call is up: whatever it was has passed, and the user can
+    // do nothing about it.
     e.refuse.add('key');
     await press('2');
     expect(find.text(text), findsNothing);

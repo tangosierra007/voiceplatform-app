@@ -9,6 +9,7 @@ import '../../features/recents/recents_data.dart';
 import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_controls.dart';
 import 'call_widgets.dart';
 import 'in_call_screen.dart' show audioRouteName;
 import 'incoming_screen.dart' show RepeatCallerPill;
@@ -250,8 +251,9 @@ class _Card extends StatelessWidget {
           header: true,
           child: Text(
             title,
-            maxLines: 1,
+            maxLines: _large(context) ? 2 : 1,
             overflow: TextOverflow.ellipsis,
+            textScaler: vpHeadScaler(context),
             style: callText(14, weight: FontWeight.w700),
           ),
         ),
@@ -262,42 +264,51 @@ class _Card extends StatelessWidget {
   );
 }
 
-/// `.kv`: the label muted on the left, the value bold on the right, one
-/// line each.
+/// Large text: half of the panel is too little for a date or a name.
+bool _large(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(10) > 13;
+
+/// `.kv`: the label muted on the left, the value bold on the right. A value
+/// too wide for what the label leaves goes under it, as all do at large text.
 class _Row extends StatelessWidget {
   const _Row({required this.label, required this.value});
   final String label;
   final String value;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: '$label: $value',
-    excludeSemantics: true,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: callText(14, colour: VpCallColours.muted),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.right,
-              style: callText(14, weight: FontWeight.w700),
-            ),
-          ),
-        ],
+  Widget build(BuildContext context) {
+    final large = _large(context);
+    final name = Text(
+      label,
+      maxLines: large ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+      textScaler: vpHeadScaler(context),
+      style: callText(14, colour: VpCallColours.muted),
+    );
+    final what = Text(
+      value,
+      maxLines: large ? 3 : 2,
+      overflow: TextOverflow.ellipsis,
+      textAlign: large ? TextAlign.left : TextAlign.right,
+      textScaler: vpHeadScaler(context),
+      style: callText(14, weight: FontWeight.w700),
+    );
+    return Semantics(
+      label: '$label: $value',
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: large
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [name, what],
+              )
+            : Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 12,
+                children: [name, what],
+              ),
       ),
-    ),
-  );
+    );
+  }
 }

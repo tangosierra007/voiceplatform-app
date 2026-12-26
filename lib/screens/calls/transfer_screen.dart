@@ -11,6 +11,7 @@ import '../../calls/directory.dart';
 import '../../calls/numbers.dart';
 import '../../emergency/emergency.dart';
 import '../../engine/engine_provider.dart';
+import '../../nav/routes.dart' show topLocation, transferringCall;
 import '../../net/api.dart';
 import '../../net/live_events.dart';
 import '../../theme/app_theme.dart';
@@ -87,6 +88,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
       .firstOrNull;
 
   Future<void> _cancel() async {
+    final router = GoRouter.of(context);
     final c = _call();
     if (c?.state == CallState.heldByMe) {
       // Refused: back to the call all the same, where Hold can be tried.
@@ -97,7 +99,9 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
             resumeRefused,
           );
     }
-    if (mounted) context.pop();
+    // Not once the call has ended meanwhile, or another has taken the screen.
+    final top = topLocation(router.routerDelegate.currentConfiguration);
+    if (transferringCall(top) == widget.callId) router.pop();
   }
 
   void _notSent(String? problem) {
@@ -143,12 +147,18 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
   Future<void> _talkFirst() async {
     final target = _target;
     if (target == null) return;
+    // The colleague's call takes the place of this page before it is out.
+    final book = ref.read(callBookProvider.notifier);
+    final engine = ref.read(callEngineProvider);
+    final callId = widget.callId;
     // startCall opens the phone's dialler for an emergency number, however
     // written, and returns null: never a consult call.
     final consult = await startCall(context, ref, target);
-    if (consult != null) {
-      ref.read(callBookProvider.notifier).startTransfer(widget.callId, consult);
-    }
+    if (consult == null) return;
+    // Not when one of the two has ended while the second was going out: there is
+    // nothing to complete, and the call left is one like any other.
+    final up = {for (final c in engine.activeCalls) c.id};
+    if (up.containsAll([callId, consult])) book.startTransfer(callId, consult);
   }
 
   @override

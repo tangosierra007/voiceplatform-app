@@ -213,7 +213,7 @@ void main() {
     }
   });
 
-  // What sentry-cocoa 9.31.0 hands over with every report from an iPhone, as its
+  // What sentry-cocoa 9.37.1 hands over with every report from an iPhone, as its
   // source has it: SentryScopeContextEnricher, SentryExtraContextProvider,
   // installationID (loadContexts in SentryFlutterPlugin.swift), and the images'
   // paths. The device fields after them are Android's.

@@ -1,9 +1,11 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../../calls/numbers.dart';
 import '../../net/api.dart';
 import '../../net/retry.dart';
+import '../loaded_list.dart';
 
 final callSettingsProvider = FutureProvider.autoDispose<CallSettings?>((
   ref,
@@ -103,11 +105,44 @@ final recordingsProvider = FutureProvider.autoDispose<List<Recording>>((
   ref,
 ) async {
   if (ref.watch(accessTokenProvider) == null) return const [];
-  final page = await ref.keepOnceAnswered(
-    ref.watch(appApiProvider).recordings.getRecordings(),
-  );
-  return page.items;
+  return ref.keepOnceAnswered(_recordingsPage(ref.watch(appApiProvider)));
 });
+
+Future<Paged<Recording>> _recordingsPage(AppApi api, {String? before}) async {
+  final p = await api.recordings.getRecordings(before: before);
+  return Paged(p.items, p.nextBefore);
+}
+
+/// The recordings on the phone: [recordingsProvider]'s page and the older ones
+/// scrolled to.
+final loadedRecordingsProvider =
+    NotifierProvider.autoDispose<LoadedRecordings, Loaded<Recording>>(
+      LoadedRecordings.new,
+    );
+
+class LoadedRecordings extends LoadedList<Recording> {
+  @override
+  ProviderListenable<AsyncValue<List<Recording>>> get newest =>
+      recordingsProvider;
+
+  @override
+  bool get byPosition => true;
+
+  @override
+  Future<List<Recording>> older(String cursor) =>
+      _recordingsPage(ref.read(appApiProvider), before: cursor);
+
+  @override
+  Future<void> askNewest() {
+    ref.invalidate(recordingsProvider);
+    return ref.read(recordingsProvider.future);
+  }
+
+  @override
+  String idOf(Recording item) => item.id;
+  @override
+  DateTime atOf(Recording item) => item.at;
+}
 
 /// When Do not disturb ends, if it was set with an end.
 final dndUntilProvider = NotifierProvider<DndUntilNotifier, DateTime?>(

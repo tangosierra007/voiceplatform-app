@@ -8,6 +8,7 @@ import '../../auth/auth.dart';
 import '../../calls/directory.dart';
 import '../../calls/numbers.dart';
 import '../../emergency/emergency.dart';
+import '../../features/loaded_list.dart';
 import '../../features/messages/messages_data.dart';
 import '../../net/api.dart';
 import '../../nav/routes.dart';
@@ -15,8 +16,10 @@ import '../../shell/layout.dart';
 import '../../shell/list_detail.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/vp_controls.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
+import '../../widgets/vp_long_list.dart';
 import 'messages_screen.dart';
 
 const _days = [
@@ -205,7 +208,7 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
   }
 
   void _markRead() {
-    final t = _thread();
+    final t = _thread((line) => ref.read(loadedThreadsProvider(line)));
     if (t != null && t.unread > 0) {
       unawaited(ref.read(messageActionsProvider).markRead(t.id));
     }
@@ -225,9 +228,14 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
     super.dispose();
   }
 
-  Thread? _thread() => (ref.read(threadsProvider(null)).value?.items ?? [])
-      .where((t) => t.id == widget.threadId)
-      .firstOrNull;
+  /// The conversation, which an older one is only in the list it was opened from.
+  Thread? _known;
+  Thread? _thread(Loaded<Thread> Function(String? line) of) => _known =
+      [null, ref.read(messagesLineProvider)]
+          .expand((line) => of(line).items)
+          .where((t) => t.id == widget.threadId)
+          .firstOrNull ??
+      _known;
 
   /// Puts a draft changed elsewhere (a send taking its words off the front)
   /// into this box. Only ever called when the draft differs from the box,
@@ -256,12 +264,17 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
       // Every box on this conversation (this one, or a new one after a fold
       // or a reopen) follows the draft: see build.
       draft.removeSent(typed);
-    } catch (_) {
-      if (mounted) _error = "The text didn't send. Try again.";
+    } catch (e) {
+      if (mounted) _error = sendFailedText(e);
     } finally {
       if (mounted) setState(() => _sending = false);
     }
   }
+
+  /// Unfolding takes this page away by itself: a tap at that moment finds
+  /// nothing to go back from.
+  void _back() =>
+      context.canPop() ? context.pop() : context.go(Routes.messages);
 
   @override
   Widget build(BuildContext context) {
@@ -272,10 +285,7 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
       if (draft != _text.text) _followDraft(draft);
     });
     final c = context.vp;
-    final threads = ref.watch(threadsProvider(null));
-    final thread = (threads.value?.items ?? const <Thread>[])
-        .where((t) => t.id == widget.threadId)
-        .firstOrNull;
+    final thread = _thread((line) => ref.watch(loadedThreadsProvider(line)));
     final lines = ref.watch(smsLinesProvider).value ?? const <SmsLine>[];
     final messages = ref.watch(threadMessagesProvider(widget.threadId));
     final matcher = ref.watch(contactMatcherProvider);
@@ -284,36 +294,24 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
     final line = thread == null
         ? null
         : lines.where((l) => l.id == thread.lineId).firstOrNull;
-    final items = messages.value ?? const <Message>[];
+    final loaded = ref.watch(loadedTextsProvider(widget.threadId));
+    final list = ref.read(loadedTextsProvider(widget.threadId).notifier);
+    final items = loaded.items;
 
-    final body = <Widget>[];
-    String? lastDay;
-    for (final m in items) {
+    // From the newest up, and the day over the first text of it.
+    final rows = <(Object, Message?, String)>[];
+    for (final (i, m) in items.indexed) {
+      rows.add((m.id, m, ''));
       final day = dayLabel(m.at, now);
-      if (day != lastDay) {
-        body.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Center(
-              child: Text(
-                day,
-                style: VpType.caption.copyWith(
-                  color: c.textMuted,
-                  fontWeight: FontWeight.w700,
-                  fontVariations: const [FontVariation('wght', 700)],
-                ),
-              ),
-            ),
-          ),
-        );
-        lastDay = day;
+      final before = i + 1 < items.length ? items[i + 1] : null;
+      if (before == null || dayLabel(before.at, now) != day) {
+        final at = m.at.toLocal();
+        rows.add((DateTime(at.year, at.month, at.day), null, day));
       }
-      body.add(_Bubble(message: m, wide: widget.wide));
     }
 
     final wide = widget.wide;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return VpFitPage.list(
       children: [
         if (wide)
           _WideHeader(
@@ -341,9 +339,9 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
                   button: true,
                   label: 'Back',
                   excludeSemantics: true,
-                  onTap: () => context.pop(),
+                  onTap: _back,
                   child: InkWell(
-                    onTap: () => context.pop(),
+                    onTap: _back,
                     child: SizedBox(
                       width: 48,
                       height: 48,
@@ -382,21 +380,42 @@ class _ThreadViewState extends ConsumerState<ThreadView> {
               ],
             ),
           ),
-        Expanded(
+        VpFit.list(
           child: messages.hasError && items.isEmpty
-              ? const VpEmpty("This conversation didn't load.")
-              : ListView(
+              ? SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      const VpEmpty("This conversation didn't load."),
+                      VpLink(
+                        'Try again',
+                        onTap: () => ref.invalidate(
+                          threadMessagesProvider(widget.threadId),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : VpLongList(
                   reverse: true,
                   padding: wide
                       ? const EdgeInsets.fromLTRB(22, 18, 22, 18)
                       : const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                  children: [
-                    for (final w in body.reversed)
-                      Padding(
-                        padding: EdgeInsets.only(top: wide ? 12 : 10),
-                        child: w,
-                      ),
-                  ],
+                  what: 'texts',
+                  more: loaded.more,
+                  failed: loaded.failed,
+                  full: loaded.full,
+                  onMore: list.load,
+                  count: rows.length,
+                  idOf: (i) => rows[i].$1,
+                  row: (context, i) {
+                    final (_, message, day) = rows[i];
+                    return Padding(
+                      padding: EdgeInsets.only(top: wide ? 12 : 10),
+                      child: message == null
+                          ? _Day(day)
+                          : _Bubble(message: message, wide: wide),
+                    );
+                  },
                 ),
         ),
         if (thread != null)
@@ -493,6 +512,26 @@ class ThreadAvatar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _Day extends StatelessWidget {
+  const _Day(this.day);
+  final String day;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Center(
+      child: Text(
+        day,
+        style: VpType.caption.copyWith(
+          color: context.vp.textMuted,
+          fontWeight: FontWeight.w700,
+          fontVariations: const [FontVariation('wght', 700)],
+        ),
+      ),
+    ),
+  );
 }
 
 class _Bubble extends StatelessWidget {
@@ -737,9 +776,12 @@ class _ReplyBox extends StatelessWidget {
           if (error != null)
             Padding(
               padding: EdgeInsets.only(top: 6, left: wide ? 0 : 6),
-              child: Text(
-                error!,
-                style: VpType.caption.copyWith(color: c.statusBad),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  error!,
+                  style: VpType.caption.copyWith(color: c.statusBad),
+                ),
               ),
             ),
           if (countText != null)
@@ -791,8 +833,8 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
       if (mounted) {
         context.pushReplacement(MessagesScreen.threadPath(m.threadId));
       }
-    } catch (_) {
-      if (mounted) setState(() => _error = "The text didn't send. Try again.");
+    } catch (e) {
+      if (mounted) setState(() => _error = sendFailedText(e));
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -801,8 +843,9 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.vp;
+    final all = ref.watch(smsLinesProvider);
     final lines = [
-      for (final l in ref.watch(smsLinesProvider).value ?? const <SmsLine>[])
+      for (final l in all.value ?? const <SmsLine>[])
         if (l.canSend) l,
     ];
     final lineId =
@@ -864,6 +907,18 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
                 children: [
                   const VpPageTitle('New message'),
                   const SizedBox(height: 16),
+                  // Send stays off without one.
+                  if (all.hasError && !all.hasValue) ...[
+                    Text(
+                      "Your numbers to text from didn't load.",
+                      style: VpType.body.copyWith(color: c.textMuted),
+                    ),
+                    VpLink(
+                      'Try again',
+                      onTap: () => ref.invalidate(smsLinesProvider),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   _named(
                     'To: mobile number',
                     _to,
@@ -910,9 +965,12 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        _error!,
-                        style: VpType.caption.copyWith(color: c.statusBad),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _error!,
+                          style: VpType.caption.copyWith(color: c.statusBad),
+                        ),
                       ),
                     ),
                   const SizedBox(height: 16),

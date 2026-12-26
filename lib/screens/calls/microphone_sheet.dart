@@ -12,6 +12,8 @@ import '../../net/api.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
+import 'call_widgets.dart' show callNoticeProvider;
+import 'incoming_screen.dart' show answerRefused;
 
 /// AppMicrophone, over the keypad: the microphone was refused when a call
 /// started. Steps to Settings (the call starts when you come back with it
@@ -79,11 +81,14 @@ class _MicrophoneSheetState extends ConsumerState<MicrophoneSheet> {
     final answer = widget.answerCallId;
     if (answer != null) {
       final engine = ref.read(callEngineProvider);
+      final notice = ref.read(callNoticeProvider.notifier);
       Navigator.of(context).pop();
       final ringing = engine.activeCalls.any(
         (c) => c.id == answer && c.state == CallState.incoming,
       );
-      if (ringing) await engine.answer(answer);
+      if (ringing) {
+        await notice.guard(() => engine.answer(answer), answerRefused);
+      }
       return;
     }
     final read = ProviderScope.containerOf(context).read;

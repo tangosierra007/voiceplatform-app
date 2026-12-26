@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -79,7 +80,12 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
     }
   }
 
+  /// Send again is on its way. A second tap would only be told to wait.
+  bool _resending = false;
+
   Future<void> _resend() async {
+    if (_resending) return;
+    _resending = true;
     try {
       await ref.read(authProvider.notifier).resend();
       if (mounted) {
@@ -88,12 +94,20 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
       }
     } on SignInFailure catch (e) {
       if (mounted && e.message.isNotEmpty) setState(() => _error = e.message);
+    } finally {
+      _resending = false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.vp;
+    // A link that failed, tapped from here: AppSignIn, which says it, is under
+    // this page.
+    ref.listen(authProvider, (_, s) {
+      final notice = s is NotSignedIn ? s.notice : null;
+      if (notice != null) setState(() => _error = notice);
+    });
     final pending = ref.watch(pendingSignInProvider);
     if (pending == null) return const SizedBox.shrink();
     final now = ref.read(clockProvider)();
@@ -171,8 +185,15 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
                               const SizedBox(height: 18),
                               Semantics(
                                 header: true,
-                                child: Text(
+                                child: VpWordSafeText(
                                   'Check your email',
+                                  // Its sides are 28, and it is measured before it is laid out.
+                                  width:
+                                      math.min(
+                                        420,
+                                        MediaQuery.sizeOf(context).width,
+                                      ) -
+                                      2 * 28,
                                   style: vpTitle(context),
                                 ),
                               ),

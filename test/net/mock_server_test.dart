@@ -21,19 +21,18 @@ void main() {
   late Dio dio;
   String? token = 'mock-access-token';
 
-  setUpAll(() async {
-    // flutter_test stubs HttpClient for widget tests; this test talks to a real
-    // local socket.
-    HttpOverrides.global = null;
+  // flutter_test stubs HttpClient for widget tests; this test talks to a real
+  // local socket.
+  setUpAll(() => HttpOverrides.global = null);
+
+  // A server for each test. It remembers what it was asked to change and how far
+  // its presence script is, so on a shared one the order of the tests matters.
+  setUp(() async {
     server = await MockServer.start(
       port: 0,
       presenceEvery: const Duration(milliseconds: 100),
     );
-  });
-
-  tearDownAll(() => server.close());
-
-  setUp(() {
+    addTearDown(server.close);
     token = 'mock-access-token';
     dio = buildDio(
       ApiConfig(
@@ -188,9 +187,24 @@ void main() {
       expect(all.items[2].answeredBy, 'Mia on her desk phone');
       final missed = await api.history.getHistory(filter: HistoryFilter.missed);
       expect(missed.items, hasLength(2));
-      final page = await api.history.getHistory(limit: 3);
-      expect(page.items, hasLength(3));
-      expect(page.nextBefore, '3');
+      // Page after page to the end, each once.
+      final ids = <String>[];
+      String? before;
+      do {
+        final page = await api.history.getHistory(limit: 3, before: before);
+        ids.addAll(page.items.map((h) => h.id));
+        before = page.nextBefore;
+      } while (before != null);
+      expect(ids, all.items.map((h) => h.id));
+      // No cursor of its own: the first page again.
+      final first = await api.history.getHistory(limit: 3, before: '3');
+      expect(first.items.map((h) => h.id), ids.take(3));
+      await expectLater(
+        api.history.getHistory(limit: 101),
+        throwsA(
+          isA<DioException>().having((e) => e.response?.statusCode, 'status', 400),
+        ),
+      );
     });
 
     test('voicemail: Sales 1 and Rentals 1 new', () async {

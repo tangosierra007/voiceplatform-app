@@ -9,8 +9,11 @@ import '../../features/messages/messages_data.dart';
 import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_controls.dart';
+import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
+import '../../widgets/vp_long_list.dart';
 import '../../widgets/vp_wide.dart';
 import '../../shell/layout.dart';
 import '../../shell/list_detail.dart';
@@ -57,11 +60,12 @@ class _PhoneMessages extends ConsumerWidget {
     final page = ref.watch(threadsProvider(line));
     final matcher = ref.watch(contactMatcherProvider);
     final now = ref.watch(clockProvider)();
-    final items = page.value?.items;
+    final loaded = ref.watch(loadedThreadsProvider(line));
+    final list = ref.read(loadedThreadsProvider(line).notifier);
+    final items = page.hasValue ? loaded.items : null;
     return SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: VpFitPage.list(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
@@ -85,33 +89,35 @@ class _PhoneMessages extends ConsumerWidget {
               ],
             ),
           ),
-          Expanded(
+          VpFit.list(
             child: RefreshIndicator(
-              onRefresh: () async {
-                ref.invalidate(threadsProvider(line));
-                try {
-                  await ref.read(threadsProvider(line).future);
-                } catch (_) {}
-              },
-              child: ListView(
+              onRefresh: list.startOver,
+              child: VpLongList(
                 key: const PageStorageKey('messages-threads'),
-                padding: EdgeInsets.zero,
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: [
+                what: 'conversations',
+                more: loaded.more,
+                failed: loaded.failed,
+                full: loaded.full,
+                onMore: list.load,
+                header: [
                   if (items == null && page.hasError)
                     const VpEmpty(
                       "Messages didn't load. Pull down to try again.",
                     )
                   else if (items != null && items.isEmpty)
                     const VpEmpty('No texts yet.'),
-                  for (final t in items ?? const <Thread>[])
-                    _ThreadRow(
-                      thread: t,
-                      title: threadTitle(t, matcher),
-                      when: recentsWhen(t.lastAt, now),
-                    ),
-                  if (items != null) const _WhatsAppCard(),
                 ],
+                count: items?.length ?? 0,
+                idOf: (i) => items![i].id,
+                row: (context, i) {
+                  final t = items![i];
+                  return _ThreadRow(
+                    thread: t,
+                    title: threadTitle(t, matcher),
+                    when: recentsWhen(t.lastAt, now),
+                  );
+                },
+                footer: [if (items != null) const _WhatsAppCard()],
               ),
             ),
           ),
@@ -136,6 +142,16 @@ class _ThreadRow extends StatelessWidget {
     final c = context.vp;
     final t = thread;
     final unread = t.unread > 0;
+    // The time goes under the name, or a name has room for a letter or two.
+    final largest = vpLargestText(context);
+    final large = MediaQuery.textScalerOf(context).scale(10) > 13;
+    final name = VpType.body.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+      fontVariations: const [FontVariation('wght', 700)],
+      color: c.text,
+    );
+    final time = Text(when, style: VpType.caption.copyWith(color: c.textMuted));
     return VpRow(
       onTap: () => context.push(MessagesScreen.threadPath(t.id)),
       semanticLabel:
@@ -170,33 +186,35 @@ class _ThreadRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: VpType.body.copyWith(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          fontVariations: const [FontVariation('wght', 700)],
-                          color: c.text,
+                if (largest) ...[
+                  VpWordSafeText(
+                    title,
+                    maxLines: 2,
+                    heading: false,
+                    style: name,
+                  ),
+                  time,
+                ] else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          // As VpRowText.
+                          maxLines: large ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: name,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      when,
-                      style: VpType.caption.copyWith(color: c.textMuted),
-                    ),
-                  ],
-                ),
+                      const SizedBox(width: 8),
+                      time,
+                    ],
+                  ),
                 Text(
                   t.lastText,
-                  maxLines: 1,
+                  maxLines: largest ? 2 : 1,
                   overflow: TextOverflow.ellipsis,
                   style: VpType.body.copyWith(
                     fontSize: 13,
@@ -332,7 +350,9 @@ class _WideMessagesState extends ConsumerState<_WideMessages> {
     final matcher = ref.watch(contactMatcherProvider);
     final now = ref.watch(clockProvider)();
     final picked = ref.watch(pickedThreadProvider);
-    final items = page.value?.items;
+    final loaded = ref.watch(loadedThreadsProvider(line));
+    final list = ref.read(loadedThreadsProvider(line).notifier);
+    final items = page.hasValue ? loaded.items : null;
     final kept = _unasked;
     final first =
         kept != null &&
@@ -368,34 +388,36 @@ class _WideMessagesState extends ConsumerState<_WideMessages> {
             ),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: () async {
-                  ref.invalidate(threadsProvider(line));
-                  try {
-                    await ref.read(threadsProvider(line).future);
-                  } catch (_) {}
-                },
-                child: ListView(
+                onRefresh: list.startOver,
+                child: VpLongList(
                   key: const PageStorageKey('messages-threads'),
-                  padding: EdgeInsets.zero,
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  children: [
+                  what: 'conversations',
+                  more: loaded.more,
+                  failed: loaded.failed,
+                  full: loaded.full,
+                  onMore: list.load,
+                  header: [
                     if (items == null && page.hasError)
                       const VpEmpty(
                         "Messages didn't load. Pull down to try again.",
                       )
                     else if (items != null && items.isEmpty)
                       const VpEmpty('No texts yet.'),
-                    for (final t in items ?? const <Thread>[])
-                      _WideThreadRow(
-                        thread: t,
-                        title: title(t),
-                        when: recentsWhen(t.lastAt, now),
-                        selected: t.id == shown,
-                        onTap: () =>
-                            ref.read(pickedThreadProvider.notifier).pick(t.id),
-                      ),
-                    if (items != null) const _WhatsAppCard(),
                   ],
+                  count: items?.length ?? 0,
+                  idOf: (i) => items![i].id,
+                  row: (context, i) {
+                    final t = items![i];
+                    return _WideThreadRow(
+                      thread: t,
+                      title: title(t),
+                      when: recentsWhen(t.lastAt, now),
+                      selected: t.id == shown,
+                      onTap: () =>
+                          ref.read(pickedThreadProvider.notifier).pick(t.id),
+                    );
+                  },
+                  footer: [if (items != null) const _WhatsAppCard()],
                 ),
               ),
             ),

@@ -25,7 +25,11 @@ abstract interface class SessionStore {
 /// (`allowBackup=false` and `data_extraction_rules.xml` excluding everything).
 class SecureSessionStore implements SessionStore {
   SecureSessionStore([FlutterSecureStorage? storage])
-    : _s = storage ?? const FlutterSecureStorage();
+    : _s = storage ?? const FlutterSecureStorage(aOptions: androidOptions);
+
+  /// The plugin's own choice is to delete everything when the Keystore fails,
+  /// also for a moment: somebody signed in would be signed out, and not be told.
+  static const androidOptions = AndroidOptions(resetOnError: false);
 
   final FlutterSecureStorage _s;
   static const _device = 'vp.deviceId';
@@ -47,12 +51,22 @@ class SecureSessionStore implements SessionStore {
 
   @override
   Future<void> clear() async {
+    try {
+      await _clear();
+    } catch (_) {
+      // A Keystore key that is gone for good refuses this as well. All of it
+      // may go now, and then the next sign-in can be kept.
+      await _clear(const AndroidOptions(resetOnError: true));
+    }
+  }
+
+  Future<void> _clear([AndroidOptions? android]) async {
     // One item that won't go is no reason to leave the other: without both
     // there is no session.
     try {
-      await _s.delete(key: _refresh);
+      await _s.delete(key: _refresh, aOptions: android);
     } finally {
-      await _s.delete(key: _device);
+      await _s.delete(key: _device, aOptions: android);
     }
   }
 }

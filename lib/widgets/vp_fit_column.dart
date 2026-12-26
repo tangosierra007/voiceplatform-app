@@ -11,16 +11,26 @@ class VpFitPage extends StatelessWidget {
     this.side = 0,
     this.stretch = false,
     required this.children,
-  });
+  }) : _list = false;
+
+  /// A header over a [VpFit.list]. The list fills the screen and scrolls as
+  /// ever; in a window too low for both, the page scrolls as well.
+  const VpFitPage.list({super.key, required this.children})
+    : side = 0,
+      stretch = true,
+      _list = true;
 
   /// Left and right of the column.
   final double side;
   final bool stretch;
   final List<Widget> children;
+  final bool _list;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) => SingleChildScrollView(
+      // A tap on the iPhone's status bar is for the list.
+      primary: _list ? false : null,
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: box.maxHeight),
         child: Padding(
@@ -75,6 +85,12 @@ class VpFit extends ParentDataWidget<_FitData> {
     double this.least = 0,
     this.fill = false,
   }) : super(child: const SizedBox.shrink());
+
+  /// The list of a [VpFitPage.list]: the room left, and enough to use.
+  const VpFit.list({super.key, required super.child})
+    : least = 120,
+      most = 120,
+      fill = true;
 
   /// Null: as high as the child itself, at the text size in use.
   final double? least;

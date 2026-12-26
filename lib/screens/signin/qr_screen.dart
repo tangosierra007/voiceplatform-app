@@ -61,6 +61,10 @@ class _QrScreenState extends ConsumerState<QrScreen> {
     if (mounted) setState(() => _noCamera = error != null);
   }
 
+  /// The code the platform has refused. The camera reads it again every second
+  /// for as long as it's in view.
+  String? _refused;
+
   Future<void> _onScan(Code code) async {
     if (_busy) return;
     final token = qrSignInToken(code.text ?? '');
@@ -68,6 +72,7 @@ class _QrScreenState extends ConsumerState<QrScreen> {
       setState(() => _message = "That isn't a VoicePlatform sign-in code.");
       return;
     }
+    if (token == _refused) return;
     setState(() {
       _busy = true;
       _message = null;
@@ -75,6 +80,9 @@ class _QrScreenState extends ConsumerState<QrScreen> {
     try {
       await ref.read(authProvider.notifier).completeWithQr(token);
     } on SignInFailure catch (e) {
+      // With no answer, or one that isn't the platform's, it may still be good:
+      // tried again.
+      if (e.message != SignInFailure.offline) _refused = token;
       if (mounted && e.message.isNotEmpty) setState(() => _message = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -84,6 +92,11 @@ class _QrScreenState extends ConsumerState<QrScreen> {
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewPaddingOf(context);
+    // An email's link that failed, tapped with this page open.
+    ref.listen(authProvider, (_, s) {
+      final notice = s is NotSignedIn ? s.notice : null;
+      if (notice != null) setState(() => _message = notice);
+    });
     return Theme(
       data: AppTheme.callScreen(),
       child: Scaffold(
@@ -104,6 +117,9 @@ class _QrScreenState extends ConsumerState<QrScreen> {
               showGallery: false,
               showToggleCamera: false,
               tryHarder: true,
+              // Clear of the card below, which covered it.
+              actionButtonsAlignment: Alignment.topLeft,
+              showFlashlight: !_noCamera,
               // The scanner's own icons, with the name they lack.
               flashOffIcon: const Icon(
                 Icons.flash_off,
@@ -119,40 +135,48 @@ class _QrScreenState extends ConsumerState<QrScreen> {
               // folding iPhone's camera at the side.
               left: 16 + inset.left,
               right: 16 + inset.right,
+              // Under the torch.
+              top: _noCamera ? 16 : 80,
               bottom: math.max(32, inset.bottom + 8),
-              child: Semantics(
-                liveRegion: true,
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: VpPalette.ink900.withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        _busy
-                            ? 'Signing in'
-                            : _noCamera
-                            ? _cameraOff
-                            : _message ??
-                                  'In the portal, open "Sign in the VoicePlatform app" and point the camera at the code.',
-                        style: VpType.body.copyWith(color: VpPalette.grey100),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: SingleChildScrollView(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: VpPalette.ink900.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      if (_noCamera) ...[
-                        const SizedBox(height: 10),
-                        VpButton(
-                          label: 'Open Settings',
-                          kind: VpButtonKind.outline,
-                          onPressed: () {
-                            _inSettings = true;
-                            ref.read(micPermissionProvider).openSettings();
-                          },
-                        ),
-                      ],
-                    ],
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            _busy
+                                ? 'Signing in'
+                                : _noCamera
+                                ? [?_message, _cameraOff].join('\n\n')
+                                : _message ?? 'In the portal, open "Sign in the VoicePlatform app" and point the camera at the code.',
+                            style: VpType.body.copyWith(
+                              color: VpPalette.grey100,
+                            ),
+                          ),
+                          if (_noCamera) ...[
+                            const SizedBox(height: 10),
+                            VpButton(
+                              label: 'Open Settings',
+                              kind: VpButtonKind.outline,
+                              onPressed: () {
+                                _inSettings = true;
+                                ref.read(micPermissionProvider).openSettings();
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),

@@ -188,6 +188,7 @@ class VpRowText extends StatelessWidget {
     this.titleColour,
     this.titleWeight = FontWeight.w700,
     this.titleSize = 15,
+    this.when,
   });
   final String title;
   final String? subtitle;
@@ -195,21 +196,37 @@ class VpRowText extends StatelessWidget {
   final FontWeight titleWeight;
   final double titleSize;
 
+  /// At the largest text sizes, the time that is otherwise beside this: the
+  /// two side by side leave a name room for a letter or two.
+  final String? when;
+
   @override
   Widget build(BuildContext context) {
     final c = context.vp;
     // At large text a narrow row (a 280 dp list) gives each line two, so
     // the name still reads; the full text is in the row's label.
-    final lines = MediaQuery.textScalerOf(context).scale(10) > 13 ? 2 : 1;
+    final large = MediaQuery.textScalerOf(context).scale(10) > 13;
+    final lines = large ? 2 : 1;
+    Widget line(String text, TextStyle style) => large
+        ? VpWordSafeText(text, style: style, maxLines: lines, heading: false)
+        : Text(
+            text,
+            style: style,
+            maxLines: lines,
+            overflow: TextOverflow.ellipsis,
+          );
+    final muted = VpType.caption.copyWith(
+      color: c.textMuted,
+      fontWeight: FontWeight.w500,
+      fontVariations: const [FontVariation('wght', 500)],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
+        line(
           title,
-          maxLines: lines,
-          overflow: TextOverflow.ellipsis,
-          style: VpType.body.copyWith(
+          VpType.body.copyWith(
             fontSize: titleSize,
             fontWeight: titleWeight,
             fontVariations: [
@@ -218,17 +235,8 @@ class VpRowText extends StatelessWidget {
             color: titleColour ?? c.text,
           ),
         ),
-        if (subtitle != null)
-          Text(
-            subtitle!,
-            maxLines: lines,
-            overflow: TextOverflow.ellipsis,
-            style: VpType.caption.copyWith(
-              color: c.textMuted,
-              fontWeight: FontWeight.w500,
-              fontVariations: const [FontVariation('wght', 500)],
-            ),
-          ),
+        if (subtitle != null) line(subtitle!, muted),
+        if (when != null && vpLargestText(context)) line(when!, muted),
       ],
     );
   }

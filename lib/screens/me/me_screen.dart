@@ -157,7 +157,7 @@ class MeScreen extends ConsumerWidget {
                         children: [
                           Semantics(
                             header: true,
-                            child: Text(
+                            child: VpWordSafeText(
                               me?.name ?? '',
                               style: vpTitle(context, size: 22, line: 28),
                             ),
@@ -275,7 +275,6 @@ class MeScreen extends ConsumerWidget {
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      backgroundColor: context.vp.surface,
       builder: (sheet) => SafeArea(
         child: SingleChildScrollView(
           child: Column(
@@ -286,7 +285,7 @@ class MeScreen extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                 child: Semantics(
                   header: true,
-                  child: Text(
+                  child: VpWordSafeText(
                     hours.name,
                     style: vpTitle(sheet, size: 20, line: 26),
                   ),
@@ -339,29 +338,14 @@ class MeScreen extends ConsumerWidget {
     } catch (_) {}
     if (!context.mounted) return;
     if (refusals.isNotEmpty) {
-      final yes = await showDialog<bool>(
-        context: context,
-        builder: (d) => AlertDialog(
-          title: Semantics(
-            header: true,
-            child: const Text('Send call logs to support?'),
-          ),
-          content: Text(
+      final yes = await vpAsk(
+        context,
+        title: 'Send call logs to support?',
+        text:
             'Also sent, from this phone:\n'
             '${refusals.map((r) => r.shown).join('\n')}\n\n'
             'Nothing else about the refusal is kept.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(d).pop(false),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(d).pop(true),
-              child: const Text('Send'),
-            ),
-          ],
-        ),
+        yes: 'Send',
       );
       if (yes != true || !context.mounted) return;
     }
@@ -390,28 +374,13 @@ class MeScreen extends ConsumerWidget {
   }
 
   Future<void> _signOut(BuildContext context, WidgetRef ref) async {
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Semantics(
-          header: true,
-          child: const Text('Sign out of this phone?'),
-        ),
-        content: const Text(
+    final yes = await vpAsk(
+      context,
+      title: 'Sign out of this phone?',
+      text:
           'Calls stop ringing here. Your desk phone and other devices keep '
           'ringing.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
+      yes: 'Sign out',
     );
     if (yes == true) await ref.read(authProvider.notifier).signOut();
   }
@@ -459,6 +428,12 @@ class _MeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.vp;
+    final text = ExcludeSemantics(
+      excluding: onTap != null,
+      child: VpRowText(title: title, subtitle: subtitle),
+    );
+    // No room beside the words.
+    final under = trailing != null && vpLargestText(context);
     return VpRow(
       background: c.surface,
       onTap: onTap,
@@ -476,15 +451,17 @@ class _MeRow extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: ExcludeSemantics(
-            excluding: onTap != null,
-            child: VpRowText(title: title, subtitle: subtitle),
-          ),
+          child: under
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [text, trailing!],
+                )
+              : text,
         ),
-        if (trailing != null) ...[
+        if (trailing != null && !under) ...[
           const SizedBox(width: 8),
           trailing!,
-        ] else if (onTap != null)
+        ] else if (trailing == null && onTap != null)
           Transform.rotate(
             angle: -1.5708,
             child: VpSvgIcon(VpIcon.chevronDown, size: 18, colour: c.textMuted),
@@ -572,6 +549,7 @@ class _StatusPicker extends ConsumerWidget {
       (StatusInputStatus.dnd, StatusStatus.dnd, 'Do not disturb', c.statusBad),
       (StatusInputStatus.away, StatusStatus.away, 'Away', c.borderStrong),
     ];
+    final largest = vpLargestText(context);
     final now = ref.read(clockProvider)();
     // An end already gone isn't shown while Me is fetched again (FU60).
     final note =
@@ -593,12 +571,16 @@ class _StatusPicker extends ConsumerWidget {
             container: true,
             label: 'Status',
             explicitChildNodes: true,
-            child: Row(
+            // One under the other where a third of the width is too little.
+            child: Flex(
+              direction: largest ? Axis.vertical : Axis.horizontal,
               children: [
                 for (final (input, value, label, dot) in options) ...[
                   if (input != StatusInputStatus.available)
                     const SizedBox(width: 4),
-                  Expanded(
+                  Flexible(
+                    flex: largest ? 0 : 1,
+                    fit: FlexFit.tight,
                     child: Semantics(
                       button: true,
                       selected: status == value,
@@ -639,8 +621,9 @@ class _StatusPicker extends ConsumerWidget {
                                 const SizedBox(width: 6),
                               ],
                               Flexible(
-                                child: _SegmentLabel(
+                                child: VpWordSafeText(
                                   label,
+                                  textAlign: TextAlign.center,
                                   style: VpType.body.copyWith(
                                     fontSize: 13,
                                     height: 1.2,
@@ -674,37 +657,6 @@ class _StatusPicker extends ConsumerWidget {
   }
 }
 
-/// A status segment's label. Several words wrap between words; a single
-/// word ("Available", "Away") never breaks inside itself: with large text in
-/// a narrow window (a Fold's cover screen at 200 %, 15 Nov) it scales down to
-/// fit instead of reading "Availabl / e".
-class _SegmentLabel extends StatelessWidget {
-  const _SegmentLabel(this.label, {required this.style});
-  final String label;
-  final TextStyle style;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Text(label, textAlign: TextAlign.center, style: style);
-    if (label.contains(' ')) return text;
-    final scaler = MediaQuery.textScalerOf(context);
-    return LayoutBuilder(
-      builder: (context, box) {
-        final word = TextPainter(
-          text: TextSpan(text: label, style: style),
-          textDirection: Directionality.of(context),
-          textScaler: scaler,
-          maxLines: 1,
-        )..layout();
-        final fits = word.width <= box.maxWidth;
-        word.dispose();
-        // Drawn as before whenever the word fits.
-        return fits ? text : FittedBox(fit: BoxFit.scaleDown, child: text);
-      },
-    );
-  }
-}
-
 String _untilText(DateTime until, DateTime now) {
   final u = until.toLocal(), n = now.toLocal();
   final sameDay = u.year == n.year && u.month == n.month && u.day == n.day;
@@ -726,7 +678,6 @@ Future<(DateTime?,)?> _dndUntil(BuildContext context, WidgetRef ref) {
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    backgroundColor: context.vp.surface,
     builder: (sheet) => SafeArea(
       child: SingleChildScrollView(
         child: Column(
@@ -737,7 +688,7 @@ Future<(DateTime?,)?> _dndUntil(BuildContext context, WidgetRef ref) {
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
               child: Semantics(
                 header: true,
-                child: Text(
+                child: VpWordSafeText(
                   'Do not disturb',
                   style: vpTitle(sheet, size: 20, line: 26),
                 ),
@@ -857,7 +808,10 @@ class _Appearance extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const VpRowText(title: 'Dark mode', subtitle: null),
+                // The group below says it.
+                const ExcludeSemantics(
+                  child: VpRowText(title: 'Dark mode', subtitle: null),
+                ),
                 const SizedBox(height: 8),
                 VpSeg<ThemePreference>(
                   label: 'Dark mode',

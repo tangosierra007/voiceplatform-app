@@ -365,6 +365,50 @@ void main() {
       await _end(tester, e);
     });
 
+    // It is what tells people how to call 000 with no internet: 3 to 9 px
+    // letters while it shared the row with the chip and More on a phone. Large
+    // text may shrink to 150 %, as the emergency note, so the keys stay.
+    for (final size in const [
+      Size(320, 568),
+      Size(360, 640),
+      Size(390, 844),
+      Size(412, 366),
+      Size(797, 443),
+    ]) {
+      for (final text in [1.0, 1.5, 2.0, 3.1]) {
+        if (size.height > 800 && text < 1.5) continue; // Not the short one.
+        testWidgets('offline: where 000 goes can be read on '
+            '${size.width.toInt()} x ${size.height.toInt()} at '
+            '${(text * 100).round()} %', (tester) async {
+          _window(tester, size, text: text);
+          final e = await _app(tester, offline: true);
+          for (final words in [_offlineNote, 'Offline']) {
+            final p = tester.renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.text(words),
+                matching: find.byType(RichText),
+              ),
+            );
+            final drawn = p.getTransformTo(null).entry(1, 1);
+            expect(
+              drawn * p.textScaler.scale(10) / 10,
+              greaterThanOrEqualTo(
+                (words == 'Offline' || text < 1.5 ? 1 : 1.5) - 0.01,
+              ),
+              reason: words,
+            );
+            expect(p.textSize.height, lessThanOrEqualTo(p.size.height + 0.5));
+            expect(p.didExceedMaxLines, isFalse);
+          }
+          final at = tester.getRect(find.text(_offlineNote));
+          expect(at.left, greaterThanOrEqualTo(0));
+          expect(at.right, lessThanOrEqualTo(size.width));
+          expect(at.top, lessThan(size.height / 2));
+          await _end(tester, e);
+        });
+      }
+    }
+
     testWidgets('offline: the Offline chip, the 000 text, the banner behind '
         'More, keys and call off', (tester) async {
       _window(tester, const Size(797, 443), text: 2);
@@ -519,6 +563,52 @@ void main() {
         await tester.ensureVisible(call);
         await tester.pump();
         expect(call.hitTestable(), findsOneWidget);
+        semantics.dispose();
+      });
+    }
+  }
+
+  // Low and narrow windows: no key may be lost under Call.
+  for (final height in [486.0, 443.0, 411.0, 360.0, 320.0]) {
+    for (final text in [1.0, 2.0, 3.1]) {
+      testWidgets('375 x ${height.toInt()} at ${(text * 100).round()} %: '
+          '${height == 486 ? 'every key and Call in view, and offline ' : ''}'
+          'every key and Call can be scrolled to', (tester) async {
+        const pad = FakeViewPadding(top: 48, bottom: 40);
+        tester.view
+          ..devicePixelRatio = 2
+          ..physicalSize = Size(375, height) * 2
+          ..padding = pad
+          ..viewPadding = pad;
+        tester.platformDispatcher.textScaleFactorTestValue = text;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        addTearDown(tester.view.reset);
+        final semantics = tester.ensureSemantics();
+        for (final state in ['online', 'not connected', 'offline']) {
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpWidget(
+            await appUnderTest(
+              clock: () => _now,
+              status: artboardStatus,
+              offline: state == 'offline',
+              notConnected: state == 'not connected',
+            ),
+          );
+          await _settle(tester);
+          expect(tester.takeException(), isNull, reason: state);
+          final all = [
+            for (final k in '123456789*0#'.split('')) _key(k),
+            find.bySemanticsLabel(RegExp(r'^Call($|, unavailable)')),
+          ];
+          for (final f in all) {
+            if (height != 486 || state == 'offline') {
+              await tester.ensureVisible(f);
+              await tester.pump();
+            }
+            expect(f.hitTestable(), findsOneWidget, reason: '$state: $f');
+            expect(tester.getSize(f).shortestSide, greaterThanOrEqualTo(48));
+          }
+        }
         semantics.dispose();
       });
     }

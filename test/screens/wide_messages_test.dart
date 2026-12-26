@@ -486,7 +486,7 @@ void main() {
     await tester.pumpAndSettle();
     await _openTab(tester, 'Messages');
     final listView = find.byWidgetPredicate(
-      (w) => w is ListView && w.key == const PageStorageKey('messages-threads'),
+      (w) => w.key == const PageStorageKey('messages-threads'),
     );
     final scrollable = find
         .descendant(of: listView, matching: find.byType(Scrollable))

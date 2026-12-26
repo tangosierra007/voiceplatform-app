@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:dio/dio.dart' show DioException, RequestOptions;
 import 'package:fake_async/fake_async.dart';
@@ -10,6 +11,13 @@ import 'package:voiceplatform_app/shell/vp_tab_bar.dart';
 
 import '../support/app_harness.dart';
 import '../support/phone.dart';
+
+class _Longest implements Random {
+  @override
+  double nextDouble() => 1;
+  @override
+  Object? noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
 
 /// A scripted server: each connect() hands out a new controller the test drives.
 class FakeServer {
@@ -23,7 +31,9 @@ class FakeServer {
   int get connects => streams.length;
   int get open => streams.where((s) => s.hasListener).length;
 
-  LiveEvents build() => LiveEvents(
+  /// The longest wait each time, unless [random].
+  LiveEvents build([Random? random]) => LiveEvents(
+    random: random ?? _Longest(),
     connect: () {
       final c = StreamController<ServerEvent>();
       streams.add(c);
@@ -104,7 +114,7 @@ void main() {
       final live = s.build()..resume();
       for (var i = 1; i <= 5; i++) {
         s.last.add(const ServerEvent('reauth', {}));
-        async.elapse(const Duration(milliseconds: 999));
+        async.elapse(const Duration(milliseconds: 2999));
         expect(s.connects, i);
         async.elapse(const Duration(milliseconds: 1));
         expect(s.connects, i + 1);
@@ -118,34 +128,60 @@ void main() {
     });
   });
 
-  test(
-    'reconnects with backoff 1 s, 2 s, then falls back after three failures',
-    () {
-      fakeAsync((async) {
-        final s = FakeServer();
-        final live = s.build()..resume();
-        s.last.addError(Exception('refused'));
-        async.flushMicrotasks();
-        expect(live.consecutiveFailures, 1);
-        async.elapse(const Duration(milliseconds: 999));
-        expect(s.connects, 1);
-        async.elapse(const Duration(milliseconds: 1));
-        expect(s.connects, 2);
+  test('reconnects after 3 s at most, then 6 s, and falls back after three failures', () {
+    fakeAsync((async) {
+      final s = FakeServer();
+      final live = s.build()..resume();
+      s.last.addError(Exception('refused'));
+      async.flushMicrotasks();
+      expect(live.consecutiveFailures, 1);
+      async.elapse(const Duration(milliseconds: 2999));
+      expect(s.connects, 1);
+      async.elapse(const Duration(milliseconds: 1));
+      expect(s.connects, 2);
 
-        s.last.close(); // closed by the server counts as a failure too
-        async.flushMicrotasks();
-        async.elapse(const Duration(milliseconds: 1999));
-        expect(s.connects, 2);
-        async.elapse(const Duration(milliseconds: 1));
-        expect(s.connects, 3);
+      s.last.close(); // closed by the server counts as a failure too
+      async.flushMicrotasks();
+      async.elapse(const Duration(milliseconds: 5999));
+      expect(s.connects, 2);
+      async.elapse(const Duration(milliseconds: 1));
+      expect(s.connects, 3);
 
-        s.last.addError(Exception('refused'));
-        async.flushMicrotasks();
-        expect(live.inFallback, isTrue);
-        live.dispose();
-      });
-    },
-  );
+      s.last.addError(Exception('refused'));
+      async.flushMicrotasks();
+      expect(live.inFallback, isTrue);
+      live.dispose();
+    });
+  });
+
+  test('the platform restarts: 300 phones come back spread out, each within '
+      'a few seconds', () {
+    fakeAsync((async) {
+      final servers = [for (var i = 0; i < 300; i++) FakeServer()];
+      final phones = [
+        for (final (i, s) in servers.indexed) s.build(Random(i))..resume(),
+      ];
+      int back() => servers.where((s) => s.connects == 2).length;
+      for (final s in servers) {
+        s.last.add(_snapshot);
+        s.last.close();
+      }
+      async.elapse(const Duration(milliseconds: 999));
+      expect(back(), 0);
+      var most = 0;
+      for (var i = 0; i < 20; i++) {
+        final before = back();
+        async.elapse(const Duration(milliseconds: 100));
+        most = max(most, back() - before);
+      }
+      async.elapse(const Duration(milliseconds: 1));
+      expect(back(), 300);
+      expect(most, lessThan(45), reason: 'of 300, in any tenth of a second');
+      for (final p in phones) {
+        p.dispose();
+      }
+    });
+  });
 
   test('a stream that delivers resets the failure count', () {
     fakeAsync((async) {
@@ -153,10 +189,10 @@ void main() {
       final live = s.build()..resume();
       s.last.addError(Exception('x'));
       async.flushMicrotasks();
-      async.elapse(const Duration(seconds: 1));
+      async.elapse(const Duration(seconds: 3));
       s.last.addError(Exception('x'));
       async.flushMicrotasks();
-      async.elapse(const Duration(seconds: 2));
+      async.elapse(const Duration(seconds: 6));
       s.last.add(_snapshot);
       async.flushMicrotasks();
       expect(live.consecutiveFailures, 0);
@@ -175,7 +211,7 @@ void main() {
       for (var i = 0; i < 3; i++) {
         s.last.addError(Exception('down'));
         async.flushMicrotasks();
-        if (i < 2) async.elapse(LiveEvents.backoff(i + 1));
+        if (i < 2) async.elapse(LiveEvents.longestWait(i + 1));
       }
       expect(live.inFallback, isTrue);
       live
@@ -187,7 +223,7 @@ void main() {
       // The network is often a moment behind the app.
       s.last.addError(Exception('not up yet'));
       async.flushMicrotasks();
-      async.elapse(const Duration(seconds: 1));
+      async.elapse(const Duration(seconds: 3));
       expect(s.connects, 5);
       live.dispose();
     });
@@ -225,7 +261,7 @@ void main() {
         async.flushMicrotasks();
         expect(s.connects, 1);
         expect(live.consecutiveFailures, 1);
-        async.elapse(const Duration(seconds: 1));
+        async.elapse(const Duration(seconds: 3));
         expect(s.connects, 2);
         live.dispose();
       });
@@ -238,7 +274,7 @@ void main() {
       for (var i = 0; i < 3; i++) {
         s.last.addError(Exception('down'));
         async.flushMicrotasks();
-        if (i < 2) async.elapse(LiveEvents.backoff(i + 1));
+        if (i < 2) async.elapse(LiveEvents.longestWait(i + 1));
       }
       expect(live.inFallback, isTrue);
       return live;
@@ -273,38 +309,36 @@ void main() {
       });
     });
 
-    test(
-      'retries the stream every 2 minutes; the first event ends the fallback',
-      () {
-        fakeAsync((async) {
-          final s = FakeServer();
-          final live = failThrice(s, async);
-          live.presenceVisible = true;
-          async.flushMicrotasks();
-          expect(s.connects, 3);
-          async.elapse(const Duration(seconds: 119));
-          expect(s.connects, 3);
+    test('goes on trying the stream, at most 2 minutes apart; the first event ends '
+        'the fallback', () {
+      fakeAsync((async) {
+        final s = FakeServer();
+        final live = failThrice(s, async);
+        live.presenceVisible = true;
+        async.flushMicrotasks();
+        expect(s.connects, 3);
+        for (final (n, wait) in [12, 24, 48, 96, 120, 120].indexed) {
+          async.elapse(Duration(seconds: wait - 1));
+          expect(s.connects, 3 + n);
           async.elapse(const Duration(seconds: 1));
-          expect(s.connects, 4);
-
+          expect(s.connects, 4 + n);
+          if (n == 5) break;
           s.last.addError(Exception('still down'));
           async.flushMicrotasks();
-          async.elapse(const Duration(minutes: 2));
-          expect(s.connects, 5);
-          expect(live.isPolling, isTrue);
+        }
+        expect(live.isPolling, isTrue);
 
-          s.last.add(_snapshot);
-          async.flushMicrotasks();
-          expect(live.inFallback, isFalse);
-          expect(live.isPolling, isFalse);
-          final polls = s.polls.length;
-          async.elapse(const Duration(minutes: 5));
-          expect(s.polls.length, polls);
-          expect(s.connects, 5);
-          live.dispose();
-        });
-      },
-    );
+        s.last.add(_snapshot);
+        async.flushMicrotasks();
+        expect(live.inFallback, isFalse);
+        expect(live.isPolling, isFalse);
+        final polls = s.polls.length;
+        async.elapse(const Duration(minutes: 5));
+        expect(s.polls.length, polls);
+        expect(s.connects, 9);
+        live.dispose();
+      });
+    });
 
     test('background stops polling and retries', () {
       fakeAsync((async) {

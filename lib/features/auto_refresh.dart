@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/widgets.dart';
@@ -8,6 +9,7 @@ import '../auth/auth.dart';
 import '../calls/numbers.dart';
 import '../engine/engine_provider.dart';
 import '../net/api.dart';
+import '../net/live_events.dart';
 import '../shell/shell_status.dart';
 import 'messages/messages_data.dart';
 import 'recents/recents_data.dart';
@@ -26,13 +28,25 @@ enum RefreshPart {
 
 /// Fetches Recents, voicemail, Messages and their badges again when a call
 /// ends, when the app comes back to the front, when a `badges` event changes
-/// a count, and after a push. The app watches it once.
+/// a count, when the event stream is back after it was lost, and after a push.
+/// The app watches it once.
 ///
 /// It only marks lists out of date. Riverpod fetches the ones on screen; one
 /// on another tab, under a call or under another page waits until it is
 /// opened (its listeners are paused, or gone). A list keeps its last answer
 /// while the next one loads.
+///
+/// Back after a lost stream is spread out and limited ([AutoRefresh.spread],
+/// [AutoRefresh.rest]): when the platform restarts, every phone is back in the
+/// same second.
 final autoRefreshProvider = Provider<AutoRefresh>(AutoRefresh.new);
+
+/// How long this phone waits to refresh once the stream is back.
+final refreshSpreadProvider = Provider<Duration Function()>((_) {
+  final random = Random();
+  return () =>
+      Duration(milliseconds: random.nextInt(AutoRefresh.spread.inMilliseconds));
+});
 
 class AutoRefresh {
   AutoRefresh(this._ref) {
@@ -42,9 +56,14 @@ class AutoRefresh {
     _shown = state != AppLifecycleState.detached;
     final lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
     final calls = _ref.watch(callEngineProvider).calls.listen(_onCall);
+    final back = _ref
+        .watch(liveEventsProvider)
+        .back
+        .listen((_) => _onStreamBack());
     _ref
       ..onDispose(lifecycle.dispose)
       ..onDispose(calls.cancel)
+      ..onDispose(back.cancel)
       ..onDispose(_clear)
       ..listen(liveBadgesProvider, (_, b) => _onBadges(b))
       ..listen(accessTokenProvider, (_, t) => _onToken(t))
@@ -70,7 +89,17 @@ class AutoRefresh {
   /// from Recents this long after the refresh is looked for once more.
   static const lookAgain = Duration(seconds: 5);
 
+  /// After the stream is back, phones refresh spread over this long.
+  static const spread = Duration(seconds: 10);
+
+  /// And not again for this long, on a network that comes and goes. What is lost
+  /// meanwhile is fetched at the end of it.
+  static const rest = Duration(minutes: 1);
+
   final _parts = <RefreshPart>{};
+  Timer? _spread;
+  Timer? _rest;
+  bool _lostAgain = false;
   Timer? _window;
   Timer? _again;
   late bool _away;
@@ -111,10 +140,33 @@ class AutoRefresh {
     _window ??= Timer(settle, _refresh);
   }
 
+  void _onStreamBack() {
+    if (_away || _spread != null) return;
+    if (_rest != null) {
+      _lostAgain = true;
+      return;
+    }
+    _spread = Timer(_ref.read(refreshSpreadProvider)(), () {
+      _spread = null;
+      _ask(RefreshPart.values.toSet());
+      _rest = Timer(rest, () {
+        _rest = null;
+        if (!_lostAgain) return;
+        _lostAgain = false;
+        _onStreamBack();
+      });
+    });
+  }
+
   void _refresh() {
     _window = null;
     final parts = {..._parts};
     _parts.clear();
+    if (parts.length == RefreshPart.values.length) {
+      // Everything: the stream's own has nothing left to do.
+      _spread?.cancel();
+      _spread = null;
+    }
     if (parts.contains(RefreshPart.recents)) refreshRecents(_ref);
     if (parts.contains(RefreshPart.messages)) refreshThreads(_ref);
     if (parts.contains(RefreshPart.badges)) _askMe();
@@ -218,7 +270,13 @@ class AutoRefresh {
   /// A new access token fetches every list again by itself. Coming back
   /// after more than a few minutes brings one, so it isn't done twice.
   void _onToken(String? token) {
-    if (token == null || _window == null || !_onlyBack) return;
+    if (token == null) return;
+    if (_spread != null && _window == null) {
+      _spread!.cancel();
+      _spread = null;
+      return _expectMe();
+    }
+    if (_window == null || !_onlyBack) return;
     _clear();
     _expectMe();
   }
@@ -228,6 +286,11 @@ class AutoRefresh {
     _window = null;
     _again?.cancel();
     _again = null;
+    _spread?.cancel();
+    _spread = null;
+    _rest?.cancel();
+    _rest = null;
+    _lostAgain = false;
     _parts.clear();
   }
 

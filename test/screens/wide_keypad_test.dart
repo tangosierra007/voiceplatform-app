@@ -5,6 +5,7 @@
 // the phone sizes unchanged.
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
@@ -94,6 +95,7 @@ Future<void> _type(WidgetTester t, String digits) async {
 Future<_SpyEngine> _app(
   WidgetTester tester, {
   ThemePreference theme = ThemePreference.light,
+  List<HistoryEntry>? history,
 }) async {
   final e = _SpyEngine();
   await e.start();
@@ -104,6 +106,7 @@ Future<_SpyEngine> _app(
       theme: theme,
       clock: () => _now,
       api: FakeApi({}),
+      history: history,
     ),
   );
   await _settle(tester);
@@ -510,6 +513,43 @@ void main() {
       expect(e.activeCalls.single.state, CallState.connected);
       await _resize(tester, const Size(690, 1030));
       expect(find.byType(CallDetailsPanel), findsOneWidget);
+      await _end(tester, e);
+    });
+
+    // "Today 9:04 am" fits beside its label, "Yesterday 11:42 pm" doesn't:
+    // made in this machine's time zone, so it's yesterday everywhere.
+    testWidgets("a low window sideways: a wide value is whole, under its "
+        'label; a short one stays beside it', (tester) async {
+      _window(tester, const Size(640, 360));
+      final n = _now.toLocal();
+      final late = DateTime(n.year, n.month, n.day - 1, 23, 42);
+      final e = await _app(
+        tester,
+        history: [
+          HistoryEntry.fromJson({
+            ...fx.history[1],
+            'at': late.toUtc().toIso8601String(),
+          }),
+        ],
+      );
+      await answer(tester, e);
+      Finder inPanel(String text) => find.descendant(
+        of: find.byType(CallDetailsPanel),
+        matching: find.text(text),
+      );
+      final when = inPanel('Yesterday 11:42 pm, 4:12');
+      expect(
+        tester.renderObject<RenderParagraph>(when).didExceedMaxLines,
+        isFalse,
+      );
+      expect(
+        tester.getTopLeft(when).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(inPanel('Last call')).dy),
+      );
+      expect(
+        tester.getTopLeft(inPanel('Phone')).dy,
+        tester.getTopLeft(inPanel('Audio')).dy,
+      );
       await _end(tester, e);
     });
 

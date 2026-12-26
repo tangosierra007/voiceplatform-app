@@ -311,7 +311,12 @@ void main() {
           .descendant(
             of: find.byType(RecentsScreen),
             matching: find.byWidgetPredicate(
-              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+              // The list, not the page around it, which scrolls only in a low
+              // window.
+              (w) =>
+                  w is Scrollable &&
+                  w.axisDirection == AxisDirection.down &&
+                  w.controller != null,
             ),
           )
           .first;
