@@ -50,6 +50,25 @@ final class WiringSourceTests: XCTestCase {
     }
   }
 
+  /// What Dart's refresh waits for. Neither the scene's state nor Flutter's: one
+  /// meaning of "in the background", iOS's own.
+  func testTheBackgroundIsWhatIOSSays() throws {
+    XCTAssertTrue(
+      try body(of: "handle", in: plugin("PushChannel.swift")).contains(
+        #"if call.method == "inBackground" { return result(UIApplication.shared.applicationState == .background) }"#))
+  }
+
+  /// An account that is kept is told to the app all the same, which waits for it. A
+  /// push always registers: its call waits for that.
+  func testOnlyTheAppsRegisterMayKeepTheAccount() throws {
+    let s = try plugin("LinphoneEngine.swift")
+    try inOrder(
+      ["refuseNewCalls(false)", "keepsRunning(record)", "return emit(currentRegistration)", "store.save(record)"],
+      in: body(of: "register", in: s))
+    XCTAssertFalse(try body(of: "registerStored", in: s).contains("keepsRunning"))
+    XCTAssertFalse(try body(of: "registerNow", in: s).contains("keepsRunning"))
+  }
+
   /// The account goes first: a push in the middle of a sign-out can't bring it back.
   /// Then what the user tapped before and that isn't out yet: it would go out with
   /// the next user's account. Both ways to sign out do it, before the Core stops.

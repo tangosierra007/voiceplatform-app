@@ -269,7 +269,8 @@ final class DeviceKeyStoreTests: XCTestCase {
     XCTAssertNil(CallIntents.number(in: [person, person]))
   }
 
-  /// What iOS does with the app closed: no scene, no Flutter, only the receiver.
+  /// What must work with the app closed, also with no scene and no Flutter: only
+  /// the receiver.
   /// Simulator only, because it signs the engine out.
   func testSignedOutPushForgetsTheAccount() throws {
     #if targetEnvironment(simulator)

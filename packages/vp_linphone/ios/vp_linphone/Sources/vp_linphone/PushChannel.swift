@@ -1,5 +1,6 @@
 import Flutter
 import Foundation
+import UIKit
 import VpCore
 
 /// `voiceplatform/push`: PushKit's token for calls, the ordinary APNs token,
@@ -26,6 +27,8 @@ import VpCore
       PushKitReceiver.shared?.tokenAsked()
       return result(voipMessage(VpCallSystem.shared.token.current))
     }
+    if call.method == "hasPushedCall" { return result(VpCallSystem.shared.coordinator?.hasCalls ?? false) }
+    if call.method == "inBackground" { return result(UIApplication.shared.applicationState == .background) }
     let command: AlertCommand?
     do {
       command = try AlertCommand.parse(call.method, call.arguments)
@@ -81,7 +84,7 @@ import VpCore
 }
 
 /// Takes the ordinary notifications for the whole life of the app. iOS can
-/// start it in the background for one, with no scene, no Flutter and so no
+/// start it in the background for one, perhaps with no scene, no Flutter and so no
 /// plugin: a phone signed out remotely must forget its account even then.
 @MainActor final class AlertReceiver: AlertReceiving {
   static let shared = AlertReceiver()

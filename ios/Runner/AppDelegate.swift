@@ -4,8 +4,12 @@ import vp_linphone
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-  /// A push can start the app on a locked phone with no scene, so no Flutter
-  /// engine and no plugin registration. CallKit and PushKit must be ready before
+  /// iOS can start the app in the background, for a push or a task. Whether it
+  /// connects a scene then, and with it Flutter and the plugins, varies. In the
+  /// simulator (iOS 27.3) a finished download did: the scene and Flutter within
+  /// 0.2 s, Dart's first requests after 1 s, never in front. For a VoIP push on
+  /// an iPhone it isn't measured. So nothing here may count on Flutter, and Dart
+  /// may not take running for being open. CallKit and PushKit must be ready before
   /// this returns: iOS counts a push that finds neither against us. Ordinary
   /// notifications too, or the tap that started the app is lost, but only after
   /// `super`: Flutter takes a hook that is already there to mean its plugins
@@ -20,7 +24,8 @@ import vp_linphone
     return ok
   }
 
-  /// The engine exists only once a scene connects, so this is for channels alone.
+  /// The engine exists only once a scene connects, which can be in the background
+  /// or never, so this is for channels alone.
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     let messenger = engineBridge.applicationRegistrar.messenger()
     // First: the way to the phone's dialler for 000 must not wait for anything (APP6).

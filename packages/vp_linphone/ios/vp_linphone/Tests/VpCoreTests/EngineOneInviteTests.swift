@@ -132,4 +132,54 @@ import XCTest
     XCTAssertEqual(kit.told, told)
     XCTAssertEqual(first.did, [])
   }
+
+  // MARK: The same account again
+
+  private var account: EngineAccountRecord {
+    EngineAccountRecord(
+      authUsername: "app-abcde23456", password: "made-up", domain: "democo.sip.example.com",
+      outboundProxy: "sip:edge.example.com:5061;transport=tls", displayName: "Ava Nguyen", expiresSeconds: 2_592_000,
+      instanceId: "urn:uuid:60000000-0000-4000-8000-000000000001", pushProvider: "apns", pushPrid: "aa", pushParam: "p")
+  }
+
+  private func keeps(
+    _ given: EngineAccountRecord? = nil, running: EngineAccountRecord?, state: LpRegistrationState = .ok,
+    ago: TimeInterval? = 3, forPush: Bool = false, isUsable: Bool = true
+  ) -> Bool {
+    EngineRegistration.keeps(
+      running: running, given: given ?? account, state: state, ago: ago, forPush: forPush, isUsable: isUsable)
+  }
+
+  func testFlutterBringsTheAccountThePushRegistered() {
+    XCTAssertTrue(keeps(running: account))
+    XCTAssertTrue(keeps(running: account, state: .refreshing))
+    XCTAssertTrue(keeps(running: account, state: .progress, ago: nil, forPush: true), "its REGISTER is on the way")
+  }
+
+  func testAnyDifferenceRegistersAfresh() {
+    XCTAssertFalse(keeps(running: nil), "signed out and in as the same person")
+    let changes: [(inout EngineAccountRecord) -> Void] = [
+      { $0.authUsername = "app-zzzzz23456" }, { $0.password = "another" }, { $0.domain = "x.sip.example.com" },
+      { $0.outboundProxy = "sip:edge2.example.com:5061;transport=tls" }, { $0.displayName = "Mia Chen" },
+      { $0.expiresSeconds = 60 }, { $0.instanceId = "urn:uuid:60000000-0000-4000-8000-000000000002" },
+      { $0.pushPrid = "bb" }, { $0.pushPrid = nil }, { $0.pushParam = "q" }, { $0.pushProvider = nil },
+    ]
+    for (n, change) in changes.enumerated() {
+      var given = account
+      change(&given)
+      XCTAssertFalse(keeps(given, running: account), "\(n)")
+    }
+    var refused = account
+    refused.refusedAt = Date()
+    XCTAssertFalse(keeps(running: refused))
+  }
+
+  func testARegistrationInDoubtIsMadeAfresh() {
+    XCTAssertFalse(keeps(running: account, isUsable: false), "refused, 555, closed or signing out")
+    for state in [LpRegistrationState.none, .failed, .cleared, .unknown] {
+      XCTAssertFalse(keeps(running: account, state: state, forPush: true), "\(state)")
+    }
+    XCTAssertFalse(keeps(running: account, state: .progress), "no push: as before")
+    for ago in [nil, 31, -1] as [TimeInterval?] { XCTAssertFalse(keeps(running: account, ago: ago)) }
+  }
 }

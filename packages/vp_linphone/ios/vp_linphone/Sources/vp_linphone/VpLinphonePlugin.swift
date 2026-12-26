@@ -6,7 +6,7 @@ import VpCore
 /// The Flutter side of the engine: the Pigeon host API delegates to
 /// `LinphoneEngine`, and engine events go back through `VpLinphoneEventsApi`.
 ///
-/// The app delegate has a part as well, because a push can start the app with no
+/// The app delegate has a part as well, because a push may start the app with no
 /// scene and so no Flutter engine and no plugin: it calls `startAtLaunch` and
 /// `startAlerts`.
 public final class VpLinphonePlugin: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate {

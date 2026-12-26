@@ -74,6 +74,35 @@ public enum EngineRegistration {
     return old.lowercased() != new.lowercased()
   }
 
+  /// Longer than the edge holds a call for a phone it woke (8 s), and too short for
+  /// a connection to have died without a word.
+  public static let justRegistered: TimeInterval = 30
+
+  /// Whether `register` may leave the account that runs as it is: a push started the
+  /// app and registered, and Flutter then brings the same account. A second REGISTER
+  /// would have the edge fork the held call once more.
+  ///
+  /// Not so in the app today: it registers with a new password each time, never the
+  /// same account. What keeps a pushed call there is that Dart waits before it asks
+  /// for one (`pushedCallProvider`). This is for a caller that has the account still.
+  ///
+  /// Only for one just registered, or on its way for a push. Anything in doubt
+  /// registers afresh, as every register did before.
+  /// - `ago`: since the last 200; nil without one.
+  /// - `isUsable`: the connection is open, nothing was refused (555 too), and no
+  ///   sign-out is under way.
+  public static func keeps(
+    running: EngineAccountRecord?, given: EngineAccountRecord, state: LpRegistrationState, ago: TimeInterval?,
+    forPush: Bool, isUsable: Bool
+  ) -> Bool {
+    guard isUsable, running == given else { return false }
+    switch state {
+    case .ok, .refreshing: return ago.map { (0...justRegistered).contains($0) } ?? false
+    case .progress: return forPush
+    default: return false
+    }
+  }
+
   /// Whether a call may wait for the registration: somebody is signed in, and
   /// the last word on the account wasn't a refusal.
   public static func mayCome(signedIn: Bool, last: EngineRegistrationEvent?) -> Bool {

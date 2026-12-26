@@ -113,6 +113,9 @@ struct EngineCallQuality {
   private let logLines: CallLogQueue
   private var account: Account?
   private var accountDomain: String?
+  /// What the account was registered with, and when the edge last took it.
+  private var running: EngineAccountRecord?
+  private var registeredAt: Date?
   private var accountIdentity: String?
   /// The account's `pn-` parameters, also while the contact goes without them.
   private var contactPush: [AccountPlan.ContactUriParameter] = []
@@ -520,11 +523,24 @@ struct EngineCallQuality {
   /// account is kept for push wakes first, whatever the register itself does.
   func register(_ record: EngineAccountRecord) throws {
     calls.refuseNewCalls(false)
+    if keepsRunning(record) {
+      log("register: the account that runs already, kept as it is")
+      // What Dart waits for after a register.
+      return emit(currentRegistration)
+    }
     link.accountGiven()
     try AccountPlan.keepThenRegister(
       keep: { try store.save(record) },
       onKeepFailed: { log("account not kept for push wakes: \(($0 as? CredentialStore.Failure)?.status ?? 0)") },
       register: { try registerNow(record) })
+  }
+
+  private func keepsRunning(_ given: EngineAccountRecord) -> Bool {
+    EngineRegistration.keeps(
+      running: running, given: given, state: registrationState, ago: registeredAt.map { Date().timeIntervalSince($0) },
+      forPush: link.wakeInProgress,
+      isUsable: link.isOpen && reachable != false && !link.isRefused && !unregistering.isWaiting
+        && pushContact.state != .refused)
   }
 
   private func registerNow(_ given: EngineAccountRecord) throws {
@@ -582,6 +598,7 @@ struct EngineCallQuality {
       dropAccount()
       throw error as? VpEngineError ?? .invalidState("liblinphone refused the account")
     }
+    (running, registeredAt) = (given, nil)
     log("register \(withPush ? "with" : "without") push params, expires \(expires)")
     link.use()
   }
@@ -602,6 +619,10 @@ struct EngineCallQuality {
     let parameters = try AccountPlan.pushParameters(provider: provider, prid: prid, param: param)
     guard account != nil else { throw VpEngineError.notRegistered }
     contactPush = parameters
+    running?.pushProvider = provider
+    running?.pushPrid = prid
+    running?.pushParam = param
+    registeredAt = nil
     setContact(withPush: pushContact.registering(wantsPush: !parameters.isEmpty))
     link.use()
     log("push params updated")
@@ -680,6 +701,7 @@ struct EngineCallQuality {
     // The Core's own copy: the only one it has.
     let auth = c.authInfoList.first
     account = nil
+    running = nil
     accountDomain = nil
     accountIdentity = nil
     leaving = (acc, auth)
@@ -700,6 +722,7 @@ struct EngineCallQuality {
   private func dropAccount() {
     let acc = account
     account = nil
+    running = nil
     accountDomain = nil
     accountIdentity = nil
     leaving = nil
@@ -735,6 +758,7 @@ struct EngineCallQuality {
     // Not the answer to an un-REGISTER: that one is over, whatever it was.
     if !unregistering.isWaiting, pushContact.changed(lp, code: info?.protocolCode ?? 0, canRetry: canRetry) { return }
     if let event, !pushContact.hides(event, last: lastRegistration) { emit(event) }
+    if lp == .ok { registeredAt = Date() }
     if lp == .ok { refresh.registered(renewIn: pushContact.renewIn(expires: acc.params?.expires ?? 0), inFront: link.inFront) }
     link.registrationChanged(lp, canRetry: canRetry)
     calls.registrationChanged(lp, canRetry: canRetry)

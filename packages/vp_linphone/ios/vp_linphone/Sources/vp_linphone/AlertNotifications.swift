@@ -8,7 +8,7 @@ import VpCore
 ///
 /// It takes Flutter's application delegate hooks, added at launch and not at
 /// plugin registration: iOS can start the app in the background for a
-/// notification, with no scene and so no Flutter engine and no plugin. Nothing
+/// notification, perhaps with no scene, so no Flutter engine and no plugin. Nothing
 /// is swizzled, and there is no Firebase here to do it for us.
 @MainActor public final class AlertNotifications: NSObject, FlutterApplicationLifeCycleDelegate {
   /// Kept for good: Flutter and iOS both hold their delegates weakly.
