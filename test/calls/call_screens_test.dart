@@ -1287,31 +1287,32 @@ void main() {
 
       // The call screen's own buttons come up under the finger then.
       for (final button in ['Decline', 'To voicemail']) {
-        testWidgets('a double tap on $button leaves the call that is up alone', (
-          tester,
-        ) async {
-          final (e, first, second) = await two(tester);
-          await tester.runAsync(() async => e.answer(first));
-          await _settle(tester);
-          await tester.pump(touchable);
-          expect(here(tester), Routes.incoming(second));
-          final before = e.activeCalls.firstWhere((c) => c.id == first);
-          final at = tester.getCenter(find.bySemanticsLabel(button));
-          await tester.tapAt(at);
-          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 100));
-          expect(here(tester), Routes.inCall(first));
-          await tester.tapAt(at);
-          await _settle(tester);
-          expect(e.activeCalls.map((c) => (c.id, c.state, c.muted)), [
-            (first, before.state, before.muted),
-          ]);
-          await tester.pump(touchable);
-          await tester.tap(find.bySemanticsLabel('Hang up'));
-          await _settle(tester);
-          expect(e.activeCalls, isEmpty);
-        });
+        testWidgets(
+          'a double tap on $button leaves the call that is up alone',
+          (tester) async {
+            final (e, first, second) = await two(tester);
+            await tester.runAsync(() async => e.answer(first));
+            await _settle(tester);
+            await tester.pump(touchable);
+            expect(here(tester), Routes.incoming(second));
+            final before = e.activeCalls.firstWhere((c) => c.id == first);
+            final at = tester.getCenter(find.bySemanticsLabel(button));
+            await tester.tapAt(at);
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 100));
+            expect(here(tester), Routes.inCall(first));
+            await tester.tapAt(at);
+            await _settle(tester);
+            expect(e.activeCalls.map((c) => (c.id, c.state, c.muted)), [
+              (first, before.state, before.muted),
+            ]);
+            await tester.pump(touchable);
+            await tester.tap(find.bySemanticsLabel('Hang up'));
+            await _settle(tester);
+            expect(e.activeCalls, isEmpty);
+          },
+        );
       }
 
       Future<(SpyEngine, String, String)> bothUp(WidgetTester tester) async {

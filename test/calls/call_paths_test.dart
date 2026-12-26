@@ -68,6 +68,22 @@ class _Engine extends FakeCallEngine {
   }
 }
 
+/// CallKit refuses the first call as it starts.
+class _Refusing extends _Engine {
+  Completer<void>? refusal = Completer();
+
+  @override
+  Future<String> call(String number, {String? callerId}) async {
+    if (refusal case final r?) {
+      called++;
+      await r.future;
+      refusal = null;
+      throw const InvalidState('not started');
+    }
+    return super.call(number, callerId: callerId);
+  }
+}
+
 /// The phone takes its time to say whether the microphone is on.
 class _SlowMic extends FakeMic {
   _SlowMic({super.granted, super.grantOnRequest});
@@ -108,9 +124,10 @@ Future<_Engine> _open(
   FakeMic? mic,
   FakePhone? phone,
   DateTime Function()? clock,
+  _Engine? engine,
 }) async {
   usePhone(t);
-  final e = _Engine();
+  final e = engine ?? _Engine();
   await e.start();
   await e.register(
     const SipAccount(
@@ -219,6 +236,29 @@ void main() {
     expect(e.called, 2);
     await _close(t, e);
   }, variant: _both);
+
+  testWidgets(
+    'refused between the two taps of a double tap: one call goes out, '
+    'and nothing says that it failed',
+    (t) async {
+      final e = _Refusing();
+      await _open(t, engine: e);
+      await _dial(t, '0491570737');
+      final at = _callButton(t);
+      await t.tapAt(at);
+      await t.pump(const Duration(milliseconds: 40));
+      expect(e.activeCalls, isEmpty);
+      e.refusal!.complete();
+      await t.pump(const Duration(milliseconds: 40));
+      await t.tapAt(at);
+      await _settle(t);
+      expect(e.called, 2);
+      expect(_here(t), Routes.inCall(e.activeCalls.single.id));
+      expect(find.textContaining("didn't start"), findsNothing);
+      await _close(t, e);
+    },
+    variant: _both,
+  );
 
   testWidgets('a call comes as one is being made: it can be answered', (
     t,

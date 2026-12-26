@@ -257,6 +257,9 @@ Future<String?> startCallWith(
   final last = read(_placingProvider);
   if (last.single.ignoresTaps) return null;
   final placing = last.first = _Placing()..begin();
+  // What was said of the call before this one would stay on the call screen, as
+  // if this one had failed.
+  messenger?.clearSnackBars();
 
   final mic = read(micPermissionProvider);
   final bool allowed;
@@ -316,6 +319,8 @@ Future<String?> startCallWith(
         if (!context.mounted || placing.dropped) return null;
         await showMicrophoneSheet(context, number: number, callerId: callerId);
       default:
+        // Tapped again meanwhile: that call is the one that counts.
+        if (!identical(last.single, placing)) return null;
         final text = e is NotRegistered
             ? 'Not connected yet. Try again in a moment.'
             : "The call didn't start. Try again.";
