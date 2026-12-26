@@ -6,6 +6,34 @@ For TJ and mobile-lead together. Internal testing only; nothing else in Play Con
 
 - **1.0.1 (376):** first internal release, 4 Nov 2026, uploaded by hand.
 - **1.0.2:** tag `v1.0.2` on `49d00c6`, 10 Nov 2026. The app asks for full-screen access when it's off (task 2, #62; A53 tests passed 10 Nov). Run #390; the first upload attempt failed because the Google Play Android Developer API was off in the Cloud project (TJ enabled it 10 Nov). First release item: the full-screen intent declaration (`declarations.md`), which goes to Google's review only once the whole app dashboard is complete.
+- **1.0.8 (484):** in closed testing (Alpha), published 23 Dec 2026 08:17 after Google's first review (TJ chose v1.0.8 for that review, 23 Dec).
+
+**Play review status**
+
+- **Closed testing (Alpha) published 23 Dec 2026 08:17.** TJ's 16-change submission went in at 08:07 the same day, and Google approved and published it at 08:17. What went out:
+  - closed testing (Alpha): 1.0.8 (484) on full rollout, Australia only (unsynced from production), to the "Internal Testers" email list;
+  - the en-AU store listing (`listing.md`) and the Business app category;
+  - content rating, target audience 18 and over, the privacy policy link, ads, Data safety (`data-safety.md`), and the full-screen intent and health apps declarations (`declarations.md`);
+  - trader status.
+- Play Console shows no pending changes ("Last published on 23 December 2026"). TJ's later press at 11:24 found nothing pending.
+- **Reviewer account: stays on until the Production review result** (TJ's 06:45 rule, on from the submission until the result, now runs to the Production result, because a Production submission follows and Google reviews it too). If it was turned off after the Alpha result, it's turned back on before the Production submission. That's TJ's step on production. Its details are never written here (`reviewer-notes.md`).
+- **Next: Production,** Australia only, with managed publishing on (TJ, 23 Dec): after Google approves, the release waits until TJ presses Publish. Production stays in TJ's Play Console.
+- **Play Console changes stay TJ's job,** including any wording or declaration Google asks to change. Claude only writes up what Google asks for.
+
+**v1.0.9: what Google review needs again**
+
+v1.0.9 goes to the same closed testing track. Compared read-only with git diff on 23 Dec: the v1.0.8 tag (`820233f`, release 484) against the v1.0.9 candidate. There's no `check/sun27-1.0.9` branch, so the candidate is main (`cbc5550`) with #115 (`ce0b70c`, on #92 and #93, version 1.0.9+10) and #94 (`db45d44`). #94 isn't in #115 yet.
+
+| Item | Change from 1.0.8 (484) | Play declaration it touches |
+| --- | --- | --- |
+| Permissions | None. No `AndroidManifest.xml` changed (app main, debug and profile, and `vp_linphone`). #94's return after a call uses `moveTaskToBack` and the screen state, which need no permission. | None (permissions declaration) |
+| Foreground service types | None: phone call and microphone, as declared. | None (foreground service permissions) |
+| Full-screen intent | None. | None (full-screen intent) |
+| Target SDK | None: the app keeps targetSdk 36, minSdk 29 and compileSdk 37. `vp_linphone` now compiles against 37 too (compile only), for androidx core 1.20.0. | None (target API level) |
+| Data collected | No new data type. The licence refusal note (#80, on main: time, refusal code, app version) goes only with a log the user sends, and is already in the Diagnostics row of `data-safety.md`. | None (Data safety) |
+| New SDKs | None on Android. Version bumps only: Flutter 3.50.4; Firebase BoM 35.3.0 (firebase_core 5.3.0, firebase_messaging 17.2.0); google-services plugin 4.6.0; androidx core-ktx 1.20.0, work-runtime 2.12.0, coroutines 1.11.0; app packages flutter_svg, local_auth, flutter_contacts, record, path_provider, flutter_zxing. The lock file's only new package is `cli_util`, a build-time tool; `record_darwin` replaces `record_ios` and `record_macos` (Apple only). | None (Data safety SDK answers) |
+
+**No new declarations expected.** One check stays open, because dev-1 can't build the app: library bumps can add permissions through the merged manifest. Before v1.0.9 goes to the track, compare the 1.0.9 bundle's merged permissions with 484's (the release page in Play Console lists them, or `bundletool dump manifest`). Any new one needs its declaration first.
 
 1. **Before the run**
    - [ ] `main` is green; `pubspec.yaml` `version:` is the versionName wanted (for example `1.0.0`). The versionCode is the run number of `android.yml` (it only goes up).
