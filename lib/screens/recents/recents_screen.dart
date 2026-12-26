@@ -403,12 +403,19 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
     final banner =
         ref.watch(wrongClockProvider) ||
         ref.watch(shellStatusProvider.select((s) => s.meFailed));
+    // B994: signed in from the stored session but with no access token, under
+    // that banner (a cold start with no network): the empty page is no answer
+    // from the platform, so Recents says it didn't load, not "No calls yet.".
+    final noAnswer = banner && ref.watch(accessTokenProvider) == null;
     _stale.see(page);
     final loaded = ref.watch(loadedCallsProvider(filter));
     final list = ref.read(loadedCallsProvider(filter).notifier);
     final items = page.hasValue ? loaded.items : null;
     Future<void> refresh() {
       _stale.pulled();
+      // No access token: `GET /me` refreshes the session, and the list loads
+      // once a token comes.
+      if (ref.read(accessTokenProvider) == null) ref.invalidate(meProvider);
       return list.startOver();
     }
 
@@ -436,7 +443,8 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
                 ),
               ),
             ),
-          if (items == null && page.hasError)
+          if ((items == null && page.hasError) ||
+              (noAnswer && items != null && items.isEmpty))
             const VpEmpty("Recents didn't load. Pull down to try again.")
           else if (items == null)
             const SizedBox.shrink()
