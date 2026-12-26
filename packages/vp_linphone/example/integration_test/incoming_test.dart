@@ -53,6 +53,54 @@ void main() => benchSuite((phone) {
     expect(await finalAnswer(), 486);
   });
 
+  // A 6xx on one branch has the platform cancel the user's other phones, and
+  // liblinphone makes 603 of a call that is ended before it was answered.
+  benchTest('hung up before it was answered: 486', () async {
+    final id = await phone().rung(Incoming.plainCall);
+    await phone().engine.hangup(id);
+    await phone().ended(id, EndReason.local);
+    expect(await finalAnswer(), 486);
+  });
+
+  benchTest('answered and hung up at once, with another call up: never 6xx', () async {
+    final first = await phone().connect(Dial.echo);
+    final second = await phone().rung(Incoming.plainCall);
+    await phone().engine.hold(first);
+    await phone().state(first, CallState.heldByMe);
+    // The answer waits for the first call's sound.
+    final resumed = phone().engine.resume(first);
+    final answered = phone().engine.answer(second);
+    final hungUp = phone().engine.hangup(second);
+    await Future.wait([resumed, answered, hungUp].map((f) => f.catchError((Object _) {})));
+    await phone().ended(second, EndReason.local);
+    expect(await finalAnswer(), anyOf(200, 486));
+  });
+
+  benchTest('signed out while it rings: 480', () async {
+    final id = await phone().rung(Incoming.plainCall);
+    final clock = Stopwatch()..start();
+    await phone().engine.unregister();
+    await phone().engine.stop();
+    expect(clock.elapsed, lessThan(const Duration(seconds: 6)));
+    expect(await finalAnswer(), 480);
+    expect(phone().latest(id)!.state, CallState.ended);
+    await phone().register(phone().bench.account());
+  });
+
+  benchTest('the engine stops while one rings and another is up: 480 and BYE', () async {
+    final up = await phone().connect(Dial.echo);
+    final id = await phone().rung(Incoming.plainCall);
+    await phone().engine.stop();
+    expect(await finalAnswer(), 480);
+    for (final call in [up, id]) {
+      expect(phone().latest(call)!.state, CallState.ended);
+    }
+    final trace = await phone().bench.trace();
+    expect(trace.where((m) => m.fromApp && (m.status ?? 0) >= 600), isEmpty);
+    expect(trace.any((m) => m.fromApp && m.method == 'BYE'), isTrue);
+    await phone().register(phone().bench.account());
+  });
+
   benchTest('to voicemail: 302 to *97', () async {
     final id = await phone().rung(Incoming.plainCall);
     await phone().engine.toVoicemail(id);

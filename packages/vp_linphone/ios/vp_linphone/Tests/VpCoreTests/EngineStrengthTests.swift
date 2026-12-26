@@ -439,12 +439,15 @@ import XCTest
     XCTAssertEqual(host.events.last?.connectedAt, answered)
   }
 
-  func testACommandThatFailsAfterTheCallbackEndsTheCall() {
+  func testARefusalThatFailsAfterTheCallbackIsSentOnceMore() {
     kit.onInvite = { [unowned self] in try? calls.decline($0) }
     let leg = EngineFakeLeg(incoming: true)
     leg.refuses = ["486"]
     go(leg, .incomingReceived)
-    XCTAssertEqual(leg.did, ["486", "terminate"])
+    XCTAssertEqual(leg.did, ["486"])
+    leg.refuses = []
+    clock.advance(1)
+    XCTAssertEqual(leg.did, ["486", "486"], "never 603, which stops the user's other phones")
   }
 
   func testTheAppliedCallerIdIsTheFirstThatSaysSomethingAndShort() throws {

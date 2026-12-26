@@ -360,6 +360,8 @@ struct EngineCallQuality {
     guard let c = core else { return }
     stopTicking()
     if let coreDelegate { c.removeDelegate(delegate: coreDelegate) }
+    refuseRinging(c)
+    // Only what was answered is left, or is our own: BYE or CANCEL.
     try? c.terminateAllCalls()
     c.stop()
     core = nil
@@ -383,6 +385,20 @@ struct EngineCallQuality {
     reporting?.engineStopped(restarting: restarting)
     unregistering.finish()
     log("core stopped")
+  }
+
+  /// 480, and the time for it to leave. liblinphone would end a ringing call with
+  /// 603, which stops the user's other phones as well.
+  private func refuseRinging(_ c: Core) {
+    calls.refuseRinging()
+    if calls.refusalsAreOut { return }
+    let out = EngineExit.drain(
+      limit: EngineExit.refusalLimit, now: { ProcessInfo.processInfo.systemUptime }, isDone: { calls.refusalsAreOut },
+      turn: {
+        c.iterate()
+        usleep(Self.exitTurn)
+      })
+    log(out ? "ringing calls refused" : "ringing calls refused, no answer to it yet")
   }
 
   private func configure(_ c: Core) throws {
@@ -649,6 +665,7 @@ struct EngineCallQuality {
   func forgetStoredAccount() -> Bool { store.clear() }
 
   func unregister(_ done: @escaping () -> Void) {
+    calls.refuseRinging()
     forgetLocalData()
     guard let acc = account else {
       clearSecrets()
@@ -809,10 +826,13 @@ struct EngineCallQuality {
   }
 
   private func signOutFromPush() {
+    // The Core stays for a call that is up, not for one that rings.
+    let isFree = !calls.hasLiveCall || calls.onlyRings
+    calls.refuseRinging()
     forgetLocalData()
     dropAccount()
     log("signed out by push: account forgotten")
-    if !calls.hasLiveCall { stop() }
+    if isFree { stop() }
     // The notice may be an old one, and somebody has signed in again since:
     // the app then has to start and register again, so it must know. Also with
     // a call up, when the Core stays but the account is gone.
@@ -1422,6 +1442,7 @@ private final class LinphoneAccountParams: AccountPlanParams {
   }
 
   func declineBusy() throws { try call.decline(reason: .Busy) }
+  func declineUnavailable() throws { try call.decline(reason: .TemporarilyUnavailable) }
   func redirect(to uri: String) throws {
     try call.redirectTo(redirectAddress: Factory.Instance.createAddress(addr: uri))
   }

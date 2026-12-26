@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 
 @testable import VpCore
 
@@ -101,6 +102,11 @@ import Foundation
       phone.onDecline?(self)
       phone.over(self)
     }
+    func declineUnavailable() throws {
+      act("480")
+      guard isRinging else { throw EngineRefused() }
+      phone.over(self)
+    }
     func redirect(to uri: String) throws {
       act("302")
       phone.over(self)
@@ -110,6 +116,7 @@ import Foundation
     }
     func terminate() throws {
       act("terminate")
+      if isIncoming, isRinging { XCTFail("603: the user's other phones stop as well") }
       if isOver || refusesEnd { throw EngineRefused() }
       phone.over(self)
     }

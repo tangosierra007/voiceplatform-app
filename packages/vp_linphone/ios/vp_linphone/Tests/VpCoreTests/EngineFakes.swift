@@ -74,6 +74,7 @@ struct EngineRefused: Error {}
   func remoteHeader(_ name: String) -> String? { headers[name] }
   func accept() throws { try act("accept") }
   func declineBusy() throws { try act("486") }
+  func declineUnavailable() throws { try act("480") }
   func redirect(to uri: String) throws { try act("302 \(uri)") }
   func terminate() throws { try act("terminate") }
   var conference: EngineFakeConference?

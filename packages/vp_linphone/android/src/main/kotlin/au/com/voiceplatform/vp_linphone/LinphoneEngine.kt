@@ -55,6 +55,18 @@ object LinphoneEngine {
     private const val UNREGISTER_TIMEOUT_MS = 5000L
     private const val INSECURE_RETRY_MS = 1000L
 
+    /** For the 480 to a ringing call before the Core stops: one round trip. */
+    private const val REFUSAL_FLUSH_MS = 500L
+
+    /** An incoming call's states before its 200. */
+    private val UNANSWERED = setOf(
+        Call.State.IncomingReceived,
+        Call.State.PushIncomingReceived,
+        Call.State.IncomingEarlyMedia,
+        Call.State.EarlyUpdatedByRemote,
+        Call.State.EarlyUpdating,
+    )
+
     /** Longer than the edge holds a call for a phone it woke (8 s). */
     private const val SETTLED_MS = 30_000L
 
@@ -289,6 +301,8 @@ object LinphoneEngine {
         val c = core ?: return
         main.removeCallbacks(levelTick)
         c.removeListener(coreListener)
+        refuseRinging(c)
+        // Only what was answered is left, or is our own: BYE or CANCEL.
         c.terminateAllCalls()
         c.stop()
         // The listener is gone, so liblinphone sends no End: tell the app, Telecom
@@ -303,11 +317,29 @@ object LinphoneEngine {
         calls.clear()
         idByPointer.clear()
         copies.clear()
+        refused.clear()
         scrubber.clearSecrets()
         // No call is left: the screen comes back on (once nothing is at the sensor).
         // After the secrets are cleared, so the lock can never stand in their way.
         updateProximity()
         log("core stopped")
+    }
+
+    /**
+     * 480 before the Core stops, and up to [REFUSAL_FLUSH_MS] for it to leave:
+     * the edge's ACK releases the call. A sign-out waits no longer than that.
+     */
+    private fun refuseRinging(c: Core) {
+        declineRinging()
+        // A second INVITE on its way out isn't tracked.
+        copies.values.filter { isUnanswered(it) }.forEach { it.decline(Reason.Busy) }
+        if (refused.isEmpty()) return
+        val until = SystemClock.elapsedRealtime() + REFUSAL_FLUSH_MS
+        while (refused.values.any { it.state != Call.State.Released } && SystemClock.elapsedRealtime() < until) {
+            c.iterate()
+            Thread.sleep(10)
+        }
+        log("ringing calls refused before the core stops")
     }
 
 
@@ -662,6 +694,7 @@ object LinphoneEngine {
     }
 
     fun unregister(done: () -> Unit) {
+        declineRinging(Mapping.LocalIntent.HANGUP)
         appContext?.let { forgetLocalData(it) }
         val c = core
         val acc = account
@@ -928,9 +961,26 @@ object LinphoneEngine {
     fun hangup(callId: String) {
         val t = tracked(callId)
         t.intent = Mapping.LocalIntent.HANGUP
-        if (t.state == CallStateMsg.ENDED) return
-        t.call.terminate()
+        endByUser(t)
     }
+
+    /**
+     * BYE, or 486 for a call that isn't answered yet: liblinphone makes 603 of
+     * a terminate then, and a 6xx has the edge cancel the user's other phones.
+     * A 486 that fails is sent again; if it never can be, the edge's own timer
+     * ends the branch.
+     */
+    private fun endByUser(t: Tracked) {
+        if (t.state == CallStateMsg.ENDED) return
+        if (!isUnanswered(t.call)) {
+            t.call.terminate()
+        } else if (t.call.decline(Reason.Busy) != 0) {
+            main.postDelayed({ endByUser(t) }, 1_000)
+        }
+    }
+
+    /** An incoming call without a 200, by liblinphone's own state. */
+    private fun isUnanswered(call: Call): Boolean = call.dir == Call.Dir.Incoming && call.state in UNANSWERED
 
     fun hold(callId: String) {
         val t = tracked(callId)
@@ -1258,7 +1308,9 @@ object LinphoneEngine {
         },
         actions = object : HeadlessCore.Actions {
             override fun stopCore() = this@LinphoneEngine.stopCore()
-            override fun declineCalls() = declineRinging()
+            override fun declineCalls() {
+                declineRinging()
+            }
             override fun hasConnectedCall() = calls.values.any {
                 it.state != CallStateMsg.ENDED && (it.connectedAt != null || it.answering || it.state == CallStateMsg.CONNECTED)
             }
@@ -1272,16 +1324,26 @@ object LinphoneEngine {
     private var backgroundRetried = false
 
     /**
-     * 480 for every call still ringing on this device, before its Core stops:
-     * a bare stop could end them with a 603, which may stop the edge trying
-     * the user's other devices.
+     * 480 for every call nobody has answered on this device, before its Core
+     * stops: a bare stop ends them with a 603, and a 6xx has the edge cancel
+     * the user's other devices. This phone is going away, and 486 is the user's
+     * own no; the platform treats both as busy today, so nothing depends on it.
      */
-    private fun declineRinging() {
-        for (t in calls.values) {
-            if (t.state != CallStateMsg.INCOMING) continue
-            t.call.decline(Reason.TemporarilyUnavailable)
+    private fun declineRinging(intent: Mapping.LocalIntent? = null) {
+        for (t in calls.values.toList()) {
+            val ptr = t.call.nativePointer
+            if (t.state == CallStateMsg.ENDED || ptr in refused || !isUnanswered(t.call)) continue
+            if (t.intent == null) t.intent = intent
+            if (t.call.decline(Reason.TemporarilyUnavailable) == 0) {
+                refused[ptr] = t.call
+            } else {
+                logLine("ERROR", "call ${t.id} could not be refused")
+            }
         }
     }
+
+    /** Refused by [declineRinging], by native pointer, until the Core stops or they are released. */
+    private val refused = mutableMapOf<Long, Call>()
 
     /**
      * After a phone restart or an app update ([ReregisterWorker]): register
@@ -1414,6 +1476,9 @@ object LinphoneEngine {
     fun signOutFromPush(context: Context) {
         // A push may arrive with no Flutter running: nothing has attached the log yet.
         attach(context)
+        // The engine stays for a call that is up, not for one that rings.
+        val free = calls.values.none { it.state != CallStateMsg.ENDED && !isUnanswered(it.call) }
+        declineRinging(Mapping.LocalIntent.HANGUP)
         forgetLocalData(context)
         core?.let { dropAccount(it) }
         account = null
@@ -1421,7 +1486,7 @@ object LinphoneEngine {
         scrubber.clearSecrets()
         endBackgroundRefresh(BackgroundRegistration.Outcome.NO_ACCOUNT)
         log("signed out by push: account forgotten, engine stops")
-        if (!hasLiveCall) requestStop(context) {}
+        if (free) requestStop(context) {}
     }
 
     /** After a push wake that brought no call (or `call_cancelled`): stop unless the app started us. */
@@ -1619,6 +1684,7 @@ object LinphoneEngine {
         // On hold, in a transfer or ended: keys still waiting are dropped now.
         tones.onCallChanged(t.id)
         if (state == Call.State.Released) {
+            refused.remove(call.nativePointer)
             calls.remove(t.id)
             idByPointer.remove(call.nativePointer)
             updateService()
@@ -1704,9 +1770,10 @@ object LinphoneEngine {
     private fun endInsecureCall(t: Tracked) {
         val call = t.call
         val ending = MediaSecurity.endInsecure(
-            terminate = { call.terminate() },
+            terminate = { if (isUnanswered(call)) call.decline(Reason.Busy) else call.terminate() },
             stateNow = { call.state },
             beforeTerminateAll = {
+                declineRinging()
                 calls.values.filter { it.state != CallStateMsg.ENDED }
                     .forEach { it.intent = Mapping.LocalIntent.INSECURE_MEDIA }
             },
