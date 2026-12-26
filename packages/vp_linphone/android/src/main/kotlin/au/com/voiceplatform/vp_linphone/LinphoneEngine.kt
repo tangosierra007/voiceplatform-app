@@ -1009,6 +1009,25 @@ object LinphoneEngine {
         val up = setOf(CallStateMsg.CONNECTED, CallStateMsg.HELD_BY_ME)
         if (a.state !in up || b.state !in up) throw VpFlutterError("invalid_state", "Both calls must be up")
         val existing = a.call.conference ?: b.call.conference
+        // Before anything is touched: refused, both calls stay as they are.
+        val reversed = if (existing != null) {
+            b.call.conference != null
+        } else {
+            MergeRule.isReversed(party(a.call), party(b.call))
+        }
+        val (first, second) = if (reversed) b to a else a to b
+        // Both in it already (a second tap): liblinphone refuses that itself.
+        if (second.call.conference == null) {
+            val members = if (existing == null) {
+                listOf(first)
+            } else {
+                calls.values.filter { it.state != CallStateMsg.ENDED && it.call.conference != null }
+            }
+            MergeRule.refusal(party(second.call), members.map { party(it.call) })?.let {
+                log("merge ${a.id} ${b.id} refused: $it")
+                throw VpFlutterError("invalid_state", it)
+            }
+        }
         if (existing != null) {
             val other = if (a.call.conference == null) a.call else b.call
             if (existing.addParticipant(other) != 0) throw VpFlutterError("invalid_state", "Merge failed")
@@ -1023,11 +1042,23 @@ object LinphoneEngine {
             // addParticipants passes liblinphone's bool straight through (1 on
             // success), so `!= 0` threw on every merge that worked (3423 item 1).
             // liblinphone's plural adds the calls one by one too.
-            for (call in arrayOf(a.call, b.call)) {
+            for (call in arrayOf(first.call, second.call)) {
                 if (conference.addParticipant(call) != 0) throw VpFlutterError("invalid_state", "Merge failed")
             }
         }
         log("merge ${a.id} ${b.id}")
+    }
+
+    /** The far end of [call], for [MergeRule]. */
+    private fun party(call: Call): MergeRule.Party {
+        val remote = call.remoteAddress
+        return MergeRule.Party(
+            user = remote.username,
+            host = remote.domain,
+            port = remote.port,
+            displayName = remote.displayName,
+            contact = call.remoteContactAddress?.let { "${it.username.orEmpty()}@${it.domain.orEmpty()}:${it.port}" },
+        )
     }
 
     // ---------------------------------------------------------------- audio
