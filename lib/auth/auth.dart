@@ -23,6 +23,7 @@ import '../features/me/me_data.dart' show dndUntilProvider;
 import '../features/messages/messages_data.dart';
 import '../features/recents/greetings.dart'
     show deleteLeftoverGreetings, greetingCutProvider;
+import '../features/recents/media_player.dart' show mediaOwnerProvider;
 import '../features/recents/recents_data.dart'
     show
         openVoicemailProvider,
@@ -209,6 +210,12 @@ final localDataWipersProvider = Provider<List<Future<void> Function()>>(
       ref.invalidate(voicemailBoxProvider);
       ref.invalidate(openVoicemailProvider);
       ref.invalidate(recentsFilterProvider);
+    },
+    // A voicemail or recording that a call has paused.
+    () async {
+      if (ref.read(mediaOwnerProvider.exists)) {
+        await ref.read(mediaOwnerProvider.notifier).stop();
+      }
     },
     // A greeting recorded and not saved: the person's voice.
     deleteLeftoverGreetings,

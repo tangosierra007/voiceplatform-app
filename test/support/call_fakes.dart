@@ -205,10 +205,23 @@ class FakeMediaPlayer implements MediaPlayer {
   @override
   PlaybackState get state => _state;
 
+  /// The next ones wait for these.
+  Completer<void>? opening;
+  Completer<void>? switching;
+  Completer<void>? stopping;
+
+  /// As just_audio: one that plays goes on playing with what it opens next,
+  /// until it is paused or stopped.
   @override
   Future<void> open(Uri url, Map<String, String> headers) async {
     opened.add((url, headers));
-    emit(const PlaybackState(duration: Duration(seconds: 75)));
+    emit(
+      PlaybackState(
+        playing: _state.playing,
+        duration: const Duration(seconds: 75),
+      ),
+    );
+    await opening?.future;
   }
 
   @override
@@ -221,10 +234,16 @@ class FakeMediaPlayer implements MediaPlayer {
   Future<void> seek(Duration to) async => emit(_state.copyWith(position: to));
 
   @override
-  Future<void> setSpeaker(bool on) async => speaker.add(on);
+  Future<void> setSpeaker(bool on) async {
+    speaker.add(on);
+    await switching?.future;
+  }
 
   @override
-  Future<void> stop() async => emit(const PlaybackState());
+  Future<void> stop() async {
+    emit(const PlaybackState());
+    await stopping?.future;
+  }
 
   @override
   Future<void> dispose() => _out.close();

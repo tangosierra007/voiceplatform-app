@@ -99,7 +99,7 @@ Future<Widget> appUnderTest({
   /// iPhone: ordinary notifications, over a faked channel.
   VpAlerts? alerts,
   StatusStatus? myStatus = StatusStatus.available,
-  FakeMediaPlayer? player,
+  MediaPlayer? player,
   FixedPhoneContacts? phoneSource,
   Future<void> Function()? onHistorySeen,
 

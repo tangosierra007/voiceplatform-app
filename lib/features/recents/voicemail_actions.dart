@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../net/api.dart';
@@ -8,92 +7,44 @@ import '../../shell/shell_status.dart';
 import 'media_player.dart';
 import 'recents_data.dart';
 
-/// What the voicemail player card is doing: which message is loaded, and
-/// whether the loudspeaker is on.
-class VoicemailPlayerState {
-  const VoicemailPlayerState({this.loadedId, this.speaker = false});
-  final String? loadedId;
-  final bool speaker;
-}
+/// Whether voicemail plays on the loudspeaker. What is loaded is
+/// [mediaOwnerProvider]'s to say.
+final voicemailPlayerProvider = NotifierProvider<VoicemailPlayerNotifier, bool>(
+  VoicemailPlayerNotifier.new,
+);
 
-final voicemailPlayerProvider =
-    NotifierProvider<VoicemailPlayerNotifier, VoicemailPlayerState>(
-      VoicemailPlayerNotifier.new,
-    );
-
-class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
+class VoicemailPlayerNotifier extends Notifier<bool> {
   @override
-  VoicemailPlayerState build() {
-    // Another screen (Recordings, Greeting) took the player: the card is no
-    // longer loaded.
-    ref.listen<String?>(mediaOwnerProvider, (_, owner) {
-      if (state.loadedId != null && owner != 'voicemail:${state.loadedId}') {
-        state = VoicemailPlayerState(speaker: state.speaker);
-      }
-    });
-    return const VoicemailPlayerState();
-  }
+  bool build() => false;
 
   MediaPlayer get _player => ref.read(mediaPlayerProvider);
-
-  /// The message asked for last, while it loads; null once nobody waits for it.
-  VoicemailMessage? _wanted;
+  MediaOwnerNotifier get _owner => ref.read(mediaOwnerProvider.notifier);
 
   /// Play or pause [m]. Throws when it can't be played, unless by then nobody
-  /// waits for it: Recents was left, or another one asked for. A fresh signed URL each time it is loaded: the URL
-  /// lasts 5 minutes and the audio is streamed, never kept (APP8).
+  /// waits for it: Recents was left, or another one asked for. A fresh signed URL
+  /// each time it is loaded: the URL lasts 5 minutes and the audio is streamed,
+  /// never kept (APP8).
   Future<void> toggle(VoicemailMessage m) async {
-    final p = _player;
-    if (state.loadedId == m.id &&
-        ref.read(mediaOwnerProvider) == 'voicemail:${m.id}' &&
-        !p.state.failed) {
-      if (p.state.playing) return p.pause();
-      return p.play();
-    }
-    _wanted = m;
-    try {
-      await _load(m);
-    } catch (_) {
-      if (_wanted == m) rethrow;
-    }
-  }
-
-  Future<void> _load(VoicemailMessage m) async {
-    final p = _player;
-    final api = ref.read(appApiProvider);
-    final signed = await api.voicemail.postVoicemailMessagesIdMediaUrl(
-      id: m.id,
+    final starts = await _owner.toggle(
+      'voicemail:${m.id}',
+      () async =>
+          (await ref
+                  .read(appApiProvider)
+                  .voicemail
+                  .postVoicemailMessagesIdMediaUrl(id: m.id))
+              .url,
+      speaker: () => state,
     );
-    // Recents was left, or another was asked for, before the answer.
-    if (_wanted != m) return;
-    final (url, headers) = mediaRequest(
-      signed.url,
-      ref.read(apiConfigProvider),
-      ref.read(accessTokenProvider),
-    );
-    await p.open(url, headers);
-    if (_wanted != m) {
-      if (_wanted == null) await p.stop();
-      return;
-    }
-    ref.read(mediaOwnerProvider.notifier).set('voicemail:${m.id}');
-    state = VoicemailPlayerState(loadedId: m.id, speaker: state.speaker);
-    await p.setSpeaker(state.speaker);
-    unawaited(p.play());
     // Heard once it plays. If the server refuses, the counts are already
     // back to what it has, and the message stays new: the next play asks
     // again. Nothing to tell the person while it plays.
-    if (!m.heard) {
+    if (starts && !m.heard) {
       unawaited(markHeard(m, heard: true).catchError((Object _) {}));
     }
   }
 
-  @visibleForTesting
-  void debugLoad(String id) =>
-      state = VoicemailPlayerState(loadedId: id, speaker: state.speaker);
-
   Future<void> setSpeaker(bool on) async {
-    state = VoicemailPlayerState(loadedId: state.loadedId, speaker: on);
+    state = on;
     await _player.setSpeaker(on);
   }
 
@@ -133,11 +84,7 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
   /// Delete [m]; a new one takes one off the counts at once. Throws when
   /// the server refused it (the counts are back as the server has them).
   Future<void> delete(VoicemailMessage m) async {
-    if (_wanted?.id == m.id) _wanted = null;
-    if (state.loadedId == m.id) {
-      await _player.stop();
-      state = VoicemailPlayerState(speaker: state.speaker);
-    }
+    await _owner.stop('voicemail:${m.id}');
     await _counted(
       m,
       m.heard ? 0 : -1,
@@ -199,11 +146,6 @@ class VoicemailPlayerNotifier extends Notifier<VoicemailPlayerState> {
       ..remove(m.id);
   }
 
-  /// Leaving Recents stops playback.
-  Future<void> stop() async {
-    _wanted = null;
-    if (state.loadedId == null) return;
-    await _player.stop();
-    state = VoicemailPlayerState(speaker: state.speaker);
-  }
+  /// Recents was left, or what plays has gone from the screen.
+  Future<void> leave() => _owner.leave('voicemail');
 }

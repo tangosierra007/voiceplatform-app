@@ -12,8 +12,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/auth/local_wipe.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
-import 'package:voiceplatform_app/features/recents/media_player.dart';
-import 'package:voiceplatform_app/features/recents/voicemail_actions.dart';
 import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
@@ -693,20 +691,6 @@ void main() {
       await clearDiagnosticsOnDevice(cacheDir: dir);
       expect(Directory('${dir.path}/sentry').existsSync(), isFalse);
       expect(File('${dir.path}/other').existsSync(), isTrue);
-    });
-
-    test('another screen taking the player resets the voicemail card', () {
-      final c = ProviderContainer(
-        overrides: [mediaPlayerProvider.overrideWithValue(FakeMediaPlayer())],
-      );
-      addTearDown(c.dispose);
-      final vm = c.read(voicemailPlayerProvider.notifier);
-      c.listen(voicemailPlayerProvider, (_, _) {});
-      vm.debugLoad('v1');
-      c.read(mediaOwnerProvider.notifier).set('voicemail:v1');
-      expect(c.read(voicemailPlayerProvider).loadedId, 'v1');
-      c.read(mediaOwnerProvider.notifier).set('recording:r1');
-      expect(c.read(voicemailPlayerProvider).loadedId, isNull);
     });
   });
 }

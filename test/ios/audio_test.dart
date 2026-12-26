@@ -74,6 +74,31 @@ void main() {
       expect(p.state.playing, isTrue);
     });
 
+    for (final (what, end) in [
+      ('paused', (CallSafeMediaPlayer p) => p.pause()),
+      ('stopped', (CallSafeMediaPlayer p) => p.stop()),
+      ('another opened', (CallSafeMediaPlayer p) => p.open(url, const {})),
+    ]) {
+      test('$what while it waits for its route after a call: it does not '
+          'play', () async {
+        final inner = FakeMediaPlayer();
+        final p = CallSafeMediaPlayer(inner, engine, release: release);
+        await p.open(url, const {});
+        await p.setSpeaker(true);
+        final id = ring();
+        await pumpEventQueue();
+        engine.remoteHangup(id);
+        await pumpEventQueue();
+        final route = inner.switching = Completer<void>();
+        final plays = p.play();
+        await pumpEventQueue();
+        await end(p);
+        route.complete();
+        await plays;
+        expect(p.state.playing, isFalse);
+      });
+    }
+
     test('nothing touches the session during a call', () async {
       final inner = FakeMediaPlayer();
       final p = CallSafeMediaPlayer(inner, engine, release: release);

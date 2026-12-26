@@ -11,6 +11,7 @@ import '../../features/recents/media_player.dart';
 import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/leaving_stops_player.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
@@ -334,52 +335,20 @@ class _RecordingsState extends ConsumerState<RecordingsScreen> {
     return o != null && o.startsWith('recording:') ? o.substring(10) : null;
   }
 
-  late final MediaPlayer _player;
-  late final MediaOwnerNotifier _owner;
-
-  @override
-  void initState() {
-    super.initState();
-    _player = ref.read(mediaPlayerProvider);
-    _owner = ref.read(mediaOwnerProvider.notifier);
-  }
-
-  @override
-  void dispose() {
-    // Leaving Recordings stops a recording it was playing.
-    final o = _owner.owner;
-    if (o != null && o.startsWith('recording:')) {
-      unawaited(_player.stop().catchError((_) {}));
-      // After the frame: providers can't change while the tree unmounts.
-      final owner = _owner;
-      Future.microtask(() {
-        try {
-          owner.set(null);
-        } catch (_) {}
-      });
-    }
-    super.dispose();
-  }
-
   Future<void> _toggle(Recording r) async {
     try {
-      if (_playing == r.id) {
-        if (_player.state.playing) return await _player.pause();
-        return await _player.play();
-      }
-      final signed = await ref
-          .read(appApiProvider)
-          .recordings
-          .postRecordingsIdMediaUrl(id: r.id);
-      final (url, headers) = mediaRequest(
-        signed.url,
-        ref.read(apiConfigProvider),
-        ref.read(accessTokenProvider),
-      );
-      await _player.open(url, headers);
-      await _player.setSpeaker(true);
-      ref.read(mediaOwnerProvider.notifier).set('recording:${r.id}');
-      unawaited(_player.play());
+      await ref
+          .read(mediaOwnerProvider.notifier)
+          .toggle(
+            'recording:${r.id}',
+            () async =>
+                (await ref
+                        .read(appApiProvider)
+                        .recordings
+                        .postRecordingsIdMediaUrl(id: r.id))
+                    .url,
+            speaker: () => true,
+          );
     } catch (_) {
       if (mounted) _say(context, "This recording didn't play. Try again.");
     }
@@ -394,59 +363,62 @@ class _RecordingsState extends ConsumerState<RecordingsScreen> {
     final now = ref.watch(clockProvider)();
     final loaded = ref.watch(loadedRecordingsProvider);
     final items = list.hasValue ? loaded.items : null;
-    return _MePage(
-      title: 'Recordings',
-      rows: (header, padding) => VpLongList(
-        padding: padding,
-        what: 'recordings',
-        more: loaded.more,
-        failed: loaded.failed,
-        full: loaded.full,
-        onMore: ref.read(loadedRecordingsProvider.notifier).load,
-        header: header,
-        count: items?.length ?? 0,
-        idOf: (i) => items![i].id,
-        row: (context, i) {
-          final r = items![i];
-          return VpRow(
-            background: c.surface,
-            children: [
-              Expanded(
-                child: VpRowText(
-                  title: r.name ?? formatAuNumber(r.number),
-                  subtitle:
-                      '${r.direction == RecordingDirection.outgoing ? 'Outgoing' : 'Incoming'}'
-                      ' · ${recentsWhen(r.at, now)}'
-                      ' · ${minutesSeconds(r.durationSeconds)}',
+    return LeavingStopsPlayer(
+      whose: 'recording',
+      child: _MePage(
+        title: 'Recordings',
+        rows: (header, padding) => VpLongList(
+          padding: padding,
+          what: 'recordings',
+          more: loaded.more,
+          failed: loaded.failed,
+          full: loaded.full,
+          onMore: ref.read(loadedRecordingsProvider.notifier).load,
+          header: header,
+          count: items?.length ?? 0,
+          idOf: (i) => items![i].id,
+          row: (context, i) {
+            final r = items![i];
+            return VpRow(
+              background: c.surface,
+              children: [
+                Expanded(
+                  child: VpRowText(
+                    title: r.name ?? formatAuNumber(r.number),
+                    subtitle:
+                        '${r.direction == RecordingDirection.outgoing ? 'Outgoing' : 'Incoming'}'
+                        ' · ${recentsWhen(r.at, now)}'
+                        ' · ${minutesSeconds(r.durationSeconds)}',
+                  ),
                 ),
-              ),
-              VpRoundIconButton(
-                icon: _playing == r.id && (playback?.playing ?? false)
-                    ? VpIcon.pause
-                    : VpIcon.play,
-                label: _playing == r.id && (playback?.playing ?? false)
-                    ? 'Pause'
-                    : 'Play ${r.name ?? formatAuNumber(r.number)}',
-                onPressed: () => _toggle(r),
-              ),
-            ],
-          );
-        },
-      ),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-          child: Text(
-            'Your recorded calls from the last 90 days. They play here and '
-            'are never saved on this phone.',
-            style: vpMuted(context, size: 14, line: 20),
-          ),
+                VpRoundIconButton(
+                  icon: _playing == r.id && (playback?.playing ?? false)
+                      ? VpIcon.pause
+                      : VpIcon.play,
+                  label: _playing == r.id && (playback?.playing ?? false)
+                      ? 'Pause'
+                      : 'Play ${r.name ?? formatAuNumber(r.number)}',
+                  onPressed: () => _toggle(r),
+                ),
+              ],
+            );
+          },
         ),
-        if (items == null && list.hasError)
-          const VpEmpty("Recordings didn't load. Try again in a moment.")
-        else if (items != null && items.isEmpty)
-          const VpEmpty('No recorded calls.'),
-      ],
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(
+              'Your recorded calls from the last 90 days. They play here and '
+              'are never saved on this phone.',
+              style: vpMuted(context, size: 14, line: 20),
+            ),
+          ),
+          if (items == null && list.hasError)
+            const VpEmpty("Recordings didn't load. Try again in a moment.")
+          else if (items != null && items.isEmpty)
+            const VpEmpty('No recorded calls.'),
+        ],
+      ),
     );
   }
 }

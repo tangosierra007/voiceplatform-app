@@ -13,8 +13,9 @@ import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/features/loaded_list.dart';
 import 'package:voiceplatform_app/features/messages/messages_data.dart';
 import 'package:voiceplatform_app/features/recents/call_safe_audio.dart';
+import 'package:voiceplatform_app/features/recents/media_player.dart'
+    show mediaOwnerProvider;
 import 'package:voiceplatform_app/features/recents/recents_data.dart';
-import 'package:voiceplatform_app/features/recents/voicemail_actions.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/screens/recents/voicemail_view.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
@@ -356,7 +357,7 @@ class ListsModel {
     if (p && m.inFront && !m.engine.anyUp && !_showsCard) {
       _broken('voicemail plays with nothing on the screen to stop it');
     }
-    if (p && m.c.read(voicemailPlayerProvider).loadedId == null) {
+    if (p && m.c.read(mediaOwnerProvider) == null) {
       _broken('a voicemail plays that nothing on the screen can pause');
     }
     if (!m.inFront || !m.signedIn || m.engine.anyUp) {

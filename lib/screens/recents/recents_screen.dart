@@ -89,9 +89,7 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
         _opened = false;
         // Left over from a call that was gone before its screen could show.
         ref.read(returnFromCallProvider).take();
-        // Not for a call, which only pauses it.
-        if (ref.read(callEngineProvider).activeCalls.isNotEmpty) return;
-        unawaited(_player.stop().catchError((_) {}));
+        unawaited(_player.leave().catchError((_) {}));
       }
     });
   }
@@ -131,7 +129,7 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
   @override
   void dispose() {
     unawaited(_calls.cancel());
-    unawaited(_player.stop().catchError((_) {}));
+    unawaited(_player.leave().catchError((_) {}));
     _list?.dispose();
     super.dispose();
   }
@@ -180,7 +178,7 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
   /// Under Voicemail the list has the player itself.
   void _stopUnlessListed() {
     if (ref.read(recentsFilterProvider) == RecentsFilter.voicemail) return;
-    unawaited(Future(_player.stop).catchError((_) {}));
+    unawaited(Future(_player.leave).catchError((_) {}));
   }
 
   @override
@@ -248,7 +246,7 @@ class _RecentsScreenState extends ConsumerState<RecentsScreen> {
       value: filter,
       onChanged: (f) {
         if (f != RecentsFilter.voicemail) {
-          unawaited(_player.stop());
+          unawaited(_player.leave());
         }
         _opened = true;
         ref.read(recentsFilterProvider.notifier).set(f);

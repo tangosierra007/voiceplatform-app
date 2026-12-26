@@ -13,6 +13,7 @@ import '../../features/recents/media_player.dart';
 import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/leaving_stops_player.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
@@ -40,65 +41,68 @@ class GreetingScreen extends ConsumerWidget {
     final c = context.vp;
     final greetings = ref.watch(greetingsProvider);
     final byKind = {for (final g in greetings.value ?? const []) g.kind: g};
-    return Material(
-      color: c.canvas,
-      child: SafeArea(
-        bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(0, 0, 0, 24),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 20, 0),
-              child: Row(
-                children: [
-                  Semantics(
-                    button: true,
-                    label: 'Back',
-                    excludeSemantics: true,
-                    onTap: () => context.pop(),
-                    child: InkWell(
+    return LeavingStopsPlayer(
+      whose: 'greeting',
+      child: Material(
+        color: c.canvas,
+        child: SafeArea(
+          bottom: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(0, 0, 0, 24),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 20, 0),
+                child: Row(
+                  children: [
+                    Semantics(
+                      button: true,
+                      label: 'Back',
+                      excludeSemantics: true,
                       onTap: () => context.pop(),
-                      child: SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Center(
-                          child: VpSvgIcon(
-                            VpIcon.back,
-                            size: 22,
-                            colour: c.text,
+                      child: InkWell(
+                        onTap: () => context.pop(),
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Center(
+                            child: VpSvgIcon(
+                              VpIcon.back,
+                              size: 22,
+                              colour: c.text,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: VpPageTitle('Greeting'),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-              child: Text(
-                "Callers hear these when you don't pick up. Each can be up to "
-                '2 minutes.',
-                style: vpMuted(context, size: 14, line: 20),
-              ),
-            ),
-            if (greetings.hasError && greetings.value == null)
-              const VpEmpty("Greetings didn't load. Try again in a moment.")
-            else
-              for (final k in const [
-                GreetingKind.unavailable,
-                GreetingKind.busy,
-                GreetingKind.name,
-              ])
-                _GreetingRow(
-                  kind: k,
-                  greeting: byKind[k] ?? Greeting(kind: k, isCustom: false),
+                  ],
                 ),
-          ],
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: VpPageTitle('Greeting'),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: Text(
+                  "Callers hear these when you don't pick up. Each can be up to "
+                  '2 minutes.',
+                  style: vpMuted(context, size: 14, line: 20),
+                ),
+              ),
+              if (greetings.hasError && greetings.value == null)
+                const VpEmpty("Greetings didn't load. Try again in a moment.")
+              else
+                for (final k in const [
+                  GreetingKind.unavailable,
+                  GreetingKind.busy,
+                  GreetingKind.name,
+                ])
+                  _GreetingRow(
+                    kind: k,
+                    greeting: byKind[k] ?? Greeting(kind: k, isCustom: false),
+                  ),
+            ],
+          ),
         ),
       ),
     );
@@ -168,20 +172,20 @@ class _GreetingRow extends ConsumerWidget {
 
   Future<void> _play(BuildContext context, WidgetRef ref) async {
     try {
-      final signed = await ref
-          .read(appApiProvider)
-          .voicemail
-          .postVoicemailGreetingsKindMediaUrl(kind: _apiKind);
-      final (url, headers) = mediaRequest(
-        signed.url,
-        ref.read(apiConfigProvider),
-        ref.read(accessTokenProvider),
+      final owner = ref.read(mediaOwnerProvider.notifier);
+      // There is no Pause here: Play again is from the top, and after a call it
+      // goes on.
+      final again = ref.read(mediaPlayerProvider).state.playing;
+      await (again ? owner.play : owner.toggle)(
+        'greeting:${kind.json}',
+        () async =>
+            (await ref
+                    .read(appApiProvider)
+                    .voicemail
+                    .postVoicemailGreetingsKindMediaUrl(kind: _apiKind))
+                .url,
+        speaker: () => true,
       );
-      final p = ref.read(mediaPlayerProvider);
-      await p.open(url, headers);
-      ref.read(mediaOwnerProvider.notifier).set('greeting:${kind.json}');
-      await p.setSpeaker(true);
-      unawaited(p.play());
     } catch (_) {
       if (context.mounted) _say(context, "It didn't play. Try again.");
     }
@@ -193,11 +197,20 @@ class _GreetingRow extends ConsumerWidget {
           .read(appApiProvider)
           .voicemail
           .deleteVoicemailGreetingsKind(kind: _apiKind);
+      _silence(ref);
       ref.invalidate(greetingsProvider);
     } catch (_) {
       if (context.mounted) _say(context, "That didn't save. Try again.");
     }
   }
+
+  /// Not into the microphone, and not again once there is another.
+  void _silence(WidgetRef ref) => unawaited(
+    ref
+        .read(mediaOwnerProvider.notifier)
+        .stop('greeting')
+        .catchError((Object _) {}),
+  );
 
   Future<void> _record(BuildContext context, WidgetRef ref) async {
     final mic = ref.read(micPermissionProvider);
@@ -212,6 +225,7 @@ class _GreetingRow extends ConsumerWidget {
       return;
     }
     if (!context.mounted) return;
+    _silence(ref);
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,

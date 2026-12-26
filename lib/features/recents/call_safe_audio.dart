@@ -102,6 +102,7 @@ class CallSafeMediaPlayer implements MediaPlayer {
   }
 
   void _makeWay() {
+    _routed = false;
     if (inner.state.playing) unawaited(inner.pause());
   }
 
@@ -117,6 +118,12 @@ class CallSafeMediaPlayer implements MediaPlayer {
   bool? _speaker;
   bool _played = false;
 
+  /// The route is as [_speaker] says: no call has come since.
+  bool _routed = false;
+
+  /// Goes up with all that ends a [play] still waiting for its route.
+  int _turn = 0;
+
   @override
   Stream<PlaybackState> get states => inner.states;
 
@@ -126,23 +133,28 @@ class CallSafeMediaPlayer implements MediaPlayer {
   @override
   Future<void> open(Uri url, Map<String, String> headers) {
     if (_callHasIt) return Future.error(const CallInProgress());
+    _turn++;
     return inner.open(url, headers);
   }
 
-  /// Does nothing while a call is up. The route is set each time: a call
-  /// since the last play left the session its own way.
+  /// Does nothing while a call is up. The route is set again after one: a call
+  /// leaves the session its own way.
   @override
   Future<void> play() async {
     if (_callHasIt) return;
     final speaker = _speaker;
-    if (speaker != null) await inner.setSpeaker(speaker);
-    if (_callHasIt) return;
+    final mine = ++_turn;
+    if (speaker != null && !_routed) await setSpeaker(speaker);
+    if (_callHasIt || _turn != mine) return;
     _played = true;
     await inner.play();
   }
 
   @override
-  Future<void> pause() => inner.pause();
+  Future<void> pause() {
+    _turn++;
+    return inner.pause();
+  }
 
   @override
   Future<void> seek(Duration to) => inner.seek(to);
@@ -151,7 +163,9 @@ class CallSafeMediaPlayer implements MediaPlayer {
   @override
   Future<void> setSpeaker(bool on) async {
     _speaker = on;
-    if (!_callHasIt) await inner.setSpeaker(on);
+    if (_callHasIt) return;
+    _routed = true;
+    await inner.setSpeaker(on);
   }
 
   Future<void> _giveBack() async {
@@ -162,6 +176,7 @@ class CallSafeMediaPlayer implements MediaPlayer {
 
   @override
   Future<void> stop() async {
+    _turn++;
     await inner.stop();
     await _giveBack();
   }

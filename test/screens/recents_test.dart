@@ -362,6 +362,54 @@ void main() {
     );
   });
 
+  for (final ms in [50, 200]) {
+    testWidgets(
+      'Back from Greeting, and Play $ms ms after: it plays',
+      (tester) async {
+        usePhone(tester);
+        final player = FakeMediaPlayer();
+        final id = fx.voicemails.first['id'];
+        final api = FakeApi({
+          'POST /voicemail/messages/$id/media-url': (r) async {
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+            return {
+              'url': '/app/v1/media/x',
+              'expiresAt': '2026-12-23T10:35:00Z',
+            };
+          },
+          'POST /voicemail/messages/$id/read': (r) => null,
+        });
+        await tester.pumpWidget(
+          await appUnderTest(api: api, player: player, accessToken: 'tok-1'),
+        );
+        await _settle(tester);
+        await openRecents(tester);
+        await tester.tap(find.text('Voicemail 2'));
+        await _settle(tester);
+        await tester.tap(_button('Greeting'));
+        await _settle(tester);
+        await _settle(tester);
+        expect(find.byType(GreetingScreen), findsOneWidget);
+        await tester.tap(_button('Back'));
+        await tester.pump();
+        await tester.pump(Duration(milliseconds: ms));
+        final play = _button('Play').hitTestable();
+        if (play.evaluate().isEmpty) return;
+        await tester.tap(play);
+        await _settle(tester);
+        await _settle(tester);
+        expect(player.opened, isNotEmpty);
+        expect(player.state.playing, isTrue);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 2));
+      },
+      variant: TargetPlatformVariant(const {
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
+  }
+
   testWidgets('Greeting lists the three greetings and records one', (
     tester,
   ) async {

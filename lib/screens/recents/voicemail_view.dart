@@ -240,8 +240,8 @@ class VoicemailPlayerCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.vp;
     final m = message;
-    final player = ref.watch(voicemailPlayerProvider);
-    final loaded = player.loadedId == m.id;
+    final speaker = ref.watch(voicemailPlayerProvider);
+    final loaded = ref.watch(mediaOwnerProvider) == 'voicemail:${m.id}';
     final playback = loaded
         ? ref.watch(playbackProvider).value ??
               ref.read(mediaPlayerProvider).state
@@ -417,8 +417,8 @@ class VoicemailPlayerCard extends ConsumerWidget {
                           large: false,
                           dense: true,
                           height: 40,
-                          toggled: player.speaker,
-                          onPressed: () => actions.setSpeaker(!player.speaker),
+                          toggled: speaker,
+                          onPressed: () => actions.setSpeaker(!speaker),
                         ),
                       ),
                       const SizedBox(width: 8),
