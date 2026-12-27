@@ -418,7 +418,7 @@ f("call-mute-sticks", "the next call starts muted",
 f("call-mute-refused", "a mute CallKit refused is taken as shown",
   "      call.kitMuted = !muted\n", "")
 f("call-hold-refused", "a hold the engine refused is taken as done",
-  "    if !ok { (call.engineHeld, call.kitHeld) = before }\n", "    _ = before\n")
+  "    if !ok { (call.engineHeld, call.kitHeld, call.leftHeld) = before }\n", "    _ = before\n")
 f("call-hold-kit-refused", "a hold CallKit refused is taken as shown",
   "      call.kitHeld = !held\n", "")
 f("call-merge-refused", "a merge that failed is taken as done",
@@ -1236,7 +1236,7 @@ f("call-start-not-sent", "an outgoing call is never sent", "      let sent = tel
 f("call-start-failed", "a call that wasn't sent stays on screen", "        remove(call)\n        return done(false)\n      }\n    }\n    call.reported = true\n", "        return done(false)\n      }\n    }\n    call.reported = true\n")
 f("call-start-hang-up", "a call iOS refused is hung up, not refused", "      control?.startRefused(callId: callId)\n      return\n", "      _ = control\n")
 f("system-dialler-waiting", "a call from Siri that waits goes out behind the dialler", "        cancelWaitingCall()\n        return done(.useDialler", "        return done(.useDialler")
-f("system-cancel-system", "a call from Siri that waits is kept", "  public func cancelWaitingCall() {\n    dropSystemCall()\n", "  public func cancelWaitingCall() {\n")
+f("system-cancel-system", "a call from Siri that waits is kept", "    for call in calls where call.up { call.keepsQuiet = true }\n    dropSystemCall()\n", "    for call in calls where call.up { call.keepsQuiet = true }\n")
 f("system-cancel-answer", "a call answered before its INVITE connects later",
   "    for call in calls where call.callId == nil && call.intent == .answer {\n", "    for call in calls where call.callId != nil && call.intent == .answer {\n")
 f("system-cancel-held", "CallKit's answer is never completed", "      failHeldAnswer(call)\n      declineLater(call)\n", "      declineLater(call)\n")
