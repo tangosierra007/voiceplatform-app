@@ -105,15 +105,19 @@ class CallNotice extends Notifier<String?> {
 
   /// Runs an in-call [action]. Refused by the engine: [refused] shows on the
   /// call screen, and the answer is false. A call that ended meanwhile needs
-  /// no notice: its screen is closing.
-  Future<bool> guard(Future<void> Function() action, String refused) async {
+  /// no notice: its screen is closing. [why] may know better words than [refused].
+  Future<bool> guard(
+    Future<void> Function() action,
+    String refused, {
+    String Function(String reason)? why,
+  }) async {
     try {
       await action();
       return true;
     } on NoSuchCall {
       return false;
-    } on CallEngineError {
-      say(refused);
+    } on CallEngineError catch (e) {
+      say(why?.call(e.message) ?? refused);
       return false;
     }
   }

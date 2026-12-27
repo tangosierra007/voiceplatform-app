@@ -13,6 +13,7 @@ import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/transfer_screen.dart';
 import 'package:voiceplatform_app/theme/theme_preference.dart';
+import 'package:vp_linphone/vp_linphone.dart' show VpMergeRefusal;
 
 import '../support/app_harness.dart';
 import '../support/phone.dart';
@@ -327,6 +328,60 @@ void main() {
     expect(find.text(mergeRefused), findsNothing);
     expect(tester.takeException(), isNull);
     await _end(tester, e);
+  });
+
+  // liblinphone would hang up one of the two, so the engine doesn't ask it.
+  for (final (number, words) in [
+    ('+61491571266', mergeSameNumber),
+    ('anonymous', mergeHiddenNumber),
+  ]) {
+    testWidgets('Merge with two calls from $number: refused, and why', (
+      tester,
+    ) async {
+      final e = await _ringing(tester);
+      await tester.tap(find.bySemanticsLabel('Answer'));
+      await _settle(tester);
+      await tester.runAsync(() => e.hangup(e.activeCalls.single.id));
+      await _settle(tester);
+      for (var i = 0; i < 2; i++) {
+        await tester.runAsync(
+          () async => e.simulateIncoming(remoteNumber: number),
+        );
+        await _settle(tester);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(find.bySemanticsLabel('Answer'));
+        await _settle(tester);
+        if (i == 0) {
+          await tester.tap(find.bySemanticsLabel('Hold'));
+          await _settle(tester);
+        }
+      }
+      final before = [for (final c in e.activeCalls) (c.id, c.state)];
+      expect(
+        before.map((c) => c.$2),
+        unorderedEquals([CallState.heldByMe, CallState.connected]),
+      );
+      await tester.tap(find.bySemanticsLabel('Merge'));
+      await _settle(tester);
+      expect(find.text(words), findsOneWidget);
+      expect(find.text(mergeRefused), findsNothing);
+      expect([for (final c in e.activeCalls) (c.id, c.state)], before);
+      expect(e.merged, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 4));
+      await _end(tester, e);
+    });
+  }
+
+  test('the words for a refused merge are short, and plain', () {
+    expect(mergeRefusedText(VpMergeRefusal.sameNumber), mergeSameNumber);
+    expect(mergeRefusedText(VpMergeRefusal.hiddenNumber), mergeHiddenNumber);
+    expect(mergeRefusedText('Merge failed'), mergeRefused);
+    expect(mergeRefusedText(null), mergeRefused);
+    for (final words in [mergeSameNumber, mergeHiddenNumber]) {
+      expect(words.length, lessThanOrEqualTo(90));
+      expect(words, isNot(contains('\u2014')));
+    }
   });
 
   // The other call's bar stays after a merge, and so does Merge: a second tap is

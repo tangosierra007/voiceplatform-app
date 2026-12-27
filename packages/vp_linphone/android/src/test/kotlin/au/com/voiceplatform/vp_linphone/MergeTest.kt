@@ -21,10 +21,17 @@ class MergeTest {
 
     @Test
     fun eachCallIsAddedWithTheSingularAddCheckedForZero() {
-        assertTrue("for (call in arrayOf(a.call, b.call))" in merge)
+        assertTrue("for (call in arrayOf(first.call, second.call))" in merge)
         assertTrue("if (conference.addParticipant(call) != 0) throw VpFlutterError(\"invalid_state\", \"Merge failed\")" in merge)
         // The existing-conference path is unchanged.
         assertTrue("if (existing.addParticipant(other) != 0) throw" in merge)
+        // Refused before the conference is made or anything is added to it.
+        val plan = merge.indexOf("MergeRule.plan(leg(a), leg(b), ")
+        val refusal = merge.indexOf("plan.refusal?.let {")
+        assertTrue(plan >= 0 && plan < refusal)
+        assertTrue(refusal < merge.indexOf("addParticipant("))
+        assertTrue(refusal < merge.indexOf("createConferenceWithParams("))
+        assertTrue("val (first, second) = if (plan.reversed) b to a else a to b" in merge)
         assertEquals(2, Regex("""addParticipant\((call|other)\) != 0""").findAll(merge).count())
     }
 }
