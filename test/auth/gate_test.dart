@@ -189,10 +189,10 @@ void main() {
         goWith('/in-call/c1', const AuthStarting(), '/in-call/c1'),
         isNull,
       );
-      // Nothing else does.
+      // Nothing else does, and what leads elsewhere (Add call) stays with it.
       expect(
-        goWith(Routes.keypad, const AuthStarting(), '/incoming/c1'),
-        Routes.starting,
+        goWith(Routes.keypad, const AuthStarting(), '/in-call/c1'),
+        '/in-call/c1',
       );
     });
 
