@@ -109,6 +109,11 @@ Future<Widget> appUnderTest({
   /// connection (FU473).
   bool Function()? historyFails,
 
+  /// In place of [history]: Recents' page for the access token (null until
+  /// the refresh works) and the filter, asked again when the token comes, as
+  /// the app's provider is (B994).
+  Future<HistoryPage> Function(String? token, RecentsFilter filter)? historyFor,
+
   /// The scope's retry rule in place of none (the app's is `retryRequest`).
   Duration? Function(int count, Object error)? retry,
 
@@ -217,7 +222,9 @@ Future<Widget> appUnderTest({
                   ),
       ),
       historyProvider.overrideWith(
-        (ref, f) async => (historyFails?.call() ?? false)
+        (ref, f) async => historyFor != null
+            ? await historyFor(ref.watch(accessTokenProvider), f)
+            : (historyFails?.call() ?? false)
             ? throw DioException.connectionError(
                 requestOptions: RequestOptions(path: '/history'),
                 reason: 'GET /history failed',

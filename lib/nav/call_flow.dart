@@ -245,7 +245,12 @@ class _CallFlowState extends ConsumerState<CallFlow> {
           _backFrom(here);
         }
       default:
-        break;
+        // The app has started under a call that is on hold or rings there. With
+        // the sign-in still being read, or not to be read at all, there is
+        // nowhere else to end it.
+        if (prev == null && here == Routes.starting) {
+          router.go(_callOrRinging(c.id));
+        }
     }
   }
 

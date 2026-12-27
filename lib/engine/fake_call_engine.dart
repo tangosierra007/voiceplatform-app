@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:call_engine/call_engine.dart';
+import 'package:vp_linphone/vp_linphone.dart' show VpMergeRefusal;
 
 /// How the far end answers outgoing calls placed on a [FakeCallEngine].
 class OutgoingScript {
@@ -338,6 +339,14 @@ class FakeCallEngine implements CallEngine {
     const ok = {CallState.connected, CallState.heldByMe};
     _requireState(a, ok, 'merge');
     _requireState(b, ok, 'merge');
+    // As the real engine: liblinphone would hang up one of the two.
+    if (a.remoteNumber == b.remoteNumber) {
+      throw InvalidState(
+        a.remoteNumber == 'anonymous'
+            ? VpMergeRefusal.hiddenNumber
+            : VpMergeRefusal.sameNumber,
+      );
+    }
     merged.addAll([a.id, b.id]);
     if (a.state != CallState.connected) {
       _emit(_copy(a, state: CallState.connected));

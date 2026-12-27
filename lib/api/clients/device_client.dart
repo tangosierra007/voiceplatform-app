@@ -44,7 +44,7 @@ abstract class DeviceClient {
   @POST('/devices/me/sip-credentials')
   Future<SipCredentials> postDevicesMeSipCredentials();
 
-  /// Store or replace this device's FCM token (APNs later)
+  /// Store or replace this device's FCM token, or one of its two APNs tokens
   @PUT('/devices/me/push-token')
   Future<void> putDevicesMePushToken({
     @Body() required PushTokenInput body,

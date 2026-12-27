@@ -88,3 +88,11 @@ final class VpCallQuality {
   /// RTCP round trip, in milliseconds.
   final double roundTripMs;
 }
+
+/// Why the engine refuses a merge before it touches either call: liblinphone's
+/// conference would take one of them for the other's phone calling again, and
+/// hang up. The [InvalidState.message] of `merge`.
+abstract final class VpMergeRefusal {
+  static const sameNumber = 'merge_same_number';
+  static const hiddenNumber = 'merge_hidden_number';
+}

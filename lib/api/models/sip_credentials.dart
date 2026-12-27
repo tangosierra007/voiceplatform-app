@@ -30,7 +30,11 @@ class SipCredentials {
   final String domain;
   final String outboundProxy;
   final String displayName;
+
+  /// The Expires to ask for: 604800 (7 days); an iPhone given a `pushParam` gets the platform's APNs contact lifetime instead (2592000, 30 days, by default).
   final int expiresSeconds;
+
+  /// The contact's RFC 8599 `pn-param`, per platform: `voiceplatform-app` on Android (`pn-provider=fcm`), `<Team ID>.au.com.voiceplatform.app.voip` on iOS (`pn-provider=apns`). Absent on iOS while the platform has no Team ID: the app then registers without `pn-` parameters. The edge refuses any other. A 555 (Push Notification Service Not Supported) to a REGISTER with these `pn-` parameters means push is not available now, even with a `pushParam`: register again without `pn-` parameters, and try with push at the next registration.
   final String? pushParam;
 
   Map<String, Object?> toJson() => _$SipCredentialsToJson(this);

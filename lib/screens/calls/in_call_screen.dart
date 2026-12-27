@@ -4,6 +4,7 @@ import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:vp_linphone/vp_linphone.dart' show VpMergeRefusal;
 
 import '../../api/models/caller_id.dart';
 import '../../calls/call_actions.dart';
@@ -62,7 +63,11 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     _mergedWith = other.id;
     final merged = await ref
         .read(callNoticeProvider.notifier)
-        .guard(() => engine.merge(other.id, widget.callId), mergeRefused);
+        .guard(
+          () => engine.merge(other.id, widget.callId),
+          mergeRefused,
+          why: mergeRefusedText,
+        );
     if (!merged) _mergedWith = null;
   }
 
@@ -478,6 +483,10 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
 const holdRefused = "Couldn't put the call on hold.";
 const resumeRefused = "Couldn't take the call off hold.";
 const mergeRefused = "Couldn't merge the calls. Try again.";
+const mergeSameNumber =
+    "Calls with the same number can't be merged. Your calls are still up.";
+const mergeHiddenNumber =
+    "Calls with hidden numbers can't be merged. Your calls are still up.";
 const transferRefused =
     "The transfer didn't go through. The caller is still on hold.";
 const transferNotYet =
@@ -485,6 +494,14 @@ const transferNotYet =
 const _routeRefused = "Couldn't change where the call plays.";
 const _hangUpRefused = "Couldn't hang up. Try again.";
 const _keyRefused = "Couldn't send that key.";
+
+/// Why a merge was refused, from the engine's [reason]. Trying again helps only
+/// when it isn't one of [VpMergeRefusal]'s.
+String mergeRefusedText(String? reason) => switch (reason) {
+  VpMergeRefusal.sameNumber => mergeSameNumber,
+  VpMergeRefusal.hiddenNumber => mergeHiddenNumber,
+  _ => mergeRefused,
+};
 
 /// Where the call plays, in words.
 String audioRouteName(AudioRoute r) => switch (r) {
