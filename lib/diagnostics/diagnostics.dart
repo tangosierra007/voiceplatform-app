@@ -161,6 +161,9 @@ final testErrorProvider = Provider<bool>(
   ),
 );
 
+/// Whether this build sends crash reports, for the line that says so at sign-in.
+final crashReportsProvider = Provider<bool>((_) => Diagnostics.enabled);
+
 /// The last gate before the SDK's own transport (HTTP, or the native SDK's
 /// on-disk queue): events are scrubbed again as JSON, text attachments are
 /// scrubbed, other attachments and every other item type are dropped.

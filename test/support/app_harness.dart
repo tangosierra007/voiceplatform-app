@@ -128,6 +128,9 @@ Future<Widget> appUnderTest({
   /// The scope's retry rule in place of none (the app's is `retryRequest`).
   Duration? Function(int count, Object error)? retry,
 
+  /// A build that sends crash reports. Test builds have no address for them.
+  bool? crashReports,
+
   /// Voicemail that changes as the app hears and deletes it (counts tests).
   VoicemailServer? voicemail,
 
@@ -175,6 +178,8 @@ Future<Widget> appUnderTest({
       callEngineProvider.overrideWithValue(e),
       dialOnlyProvider.overrideWithValue(dialOnly),
       if (testError != null) testErrorProvider.overrideWithValue(testError),
+      if (crashReports != null)
+        crashReportsProvider.overrideWithValue(crashReports),
       liveEventsProvider.overrideWithValue(live ?? quietLiveEvents()),
       refreshSpreadProvider.overrideWithValue(() => refreshSpread),
       if (!realAuth)
