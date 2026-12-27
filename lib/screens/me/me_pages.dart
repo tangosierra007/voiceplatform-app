@@ -628,12 +628,11 @@ class _Words extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-    child: Text(text, style: _pageText(context)),
+    child: VpWordSafeText(text, heading: false, style: _pageText(context)),
   );
 }
 
-/// One of a list. The dot is for the eye only, and at the largest text it gives
-/// its room to the words.
+/// One of a list. The dot is for the eye only.
 class _Point extends StatelessWidget {
   const _Point(this.text);
   final String text;
@@ -644,11 +643,16 @@ class _Point extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (!vpLargestText(context)) ...[
-          ExcludeSemantics(child: Text('•', style: _pageText(context))),
-          const SizedBox(width: 10),
-        ],
-        Expanded(child: Text(text, style: _pageText(context))),
+        ExcludeSemantics(child: Text('•', style: _pageText(context))),
+        const SizedBox(width: 10),
+        Expanded(
+          child: VpWordSafeText(
+            text,
+            heading: false,
+            address: true,
+            style: _pageText(context),
+          ),
+        ),
       ],
     ),
   );

@@ -234,10 +234,13 @@ class _CrashReportsLine extends ConsumerWidget {
     if (!ref.watch(crashReportsProvider)) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 4),
-      child: Text(
-        crashReportsLine,
-        textAlign: TextAlign.center,
-        style: vpMuted(context, size: 12, line: 18),
+      child: Center(
+        child: VpBalancedText(
+          crashReportsLine,
+          // Its sides are 28, and it is measured before it is laid out.
+          width: math.min(420, MediaQuery.sizeOf(context).width) - 2 * 28,
+          style: vpMuted(context, size: 12, line: 18),
+        ),
       ),
     );
   }

@@ -97,13 +97,25 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     ref.watch(callsTogetherProvider);
     final together = ref.read(callsTogetherProvider.notifier);
     final merged = {for (final c in together.withCall(call.id)) c.id};
+    final mergedLarge = merged.isNotEmpty && _large(context);
 
     final avatar = FittedBox(child: CallAvatar(name: local, size: 96));
+    final title = Semantics(
+      header: true,
+      child: VpWordSafeText(
+        callTitle(call, local),
+        textAlign: TextAlign.center,
+        style: callName,
+      ),
+    );
     // Hang up stays put above the system bar. On a small phone the gaps and
     // the avatar give way, so every control shows without a scroll; only
     // large text still scrolls.
     final column = CallBody(
       side: 28,
+      // Clear of what scrolls: an End that is half out of view must not be a
+      // finger's width from the button that ends the call for everybody.
+      above: mergedLarge ? 16 : 0,
       pinned: CallTapGuard(
         key: ValueKey(call.id),
         waits: widget.afterAnother,
@@ -140,6 +152,18 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           ),
           const VpFit.gap(10, least: 6),
         ],
+        // Both callers and their Ends come first, in view without a scroll and
+        // far from Hang up.
+        if (mergedLarge) ...[
+          title,
+          const SizedBox(height: 6),
+          _EndOne(
+            key: ValueKey(call.id),
+            call: call,
+            name: callTitle(call, local),
+          ),
+          const VpFit.gap(16, least: 10),
+        ],
         Text(
           _lineCalled(call, book),
           textAlign: TextAlign.center,
@@ -152,7 +176,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           VpFit(
             least: 48,
             most: 96,
-            child: merged.isEmpty || _large(context)
+            child: merged.isEmpty || mergedLarge
                 ? avatar
                 // Beside the caller, where it takes no height from the controls.
                 : Stack(
@@ -171,15 +195,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
                   ),
           ),
         ],
-        const VpFit.gap(10 + 8, least: 4),
-        Semantics(
-          header: true,
-          child: VpWordSafeText(
-            callTitle(call, local),
-            textAlign: TextAlign.center,
-            style: callName,
-          ),
-        ),
+        if (!mergedLarge) ...[const VpFit.gap(10 + 8, least: 4), title],
         if (callSubtitle(call, local) case final sub?) ...[
           const VpFit.gap(10, least: 2),
           Text(sub, style: callText(16, colour: VpCallColours.soft)),
@@ -221,12 +237,6 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
                 ),
               if (call.encrypted) const CallTag('ENCRYPTED'),
               if (call.hdAudio) const CallTag('HD'),
-              if (merged.isNotEmpty && _large(context))
-                _EndOne(
-                  key: ValueKey(call.id),
-                  call: call,
-                  name: callTitle(call, local),
-                ),
             ],
           ),
         ),
@@ -655,6 +665,9 @@ class _HeldBar extends ConsumerWidget {
         ? '$name · calling'
         : '$name · on hold';
     final action = live ? 'Show' : 'Swap';
+    // Large text with an End: the name has the bar to itself, on two lines if
+    // it needs them, and how the call stands is under it.
+    final stacked = canEnd && _large(context);
     final bar = Semantics(
       button: true,
       label: live ? '$text. Show this call' : '$text. Swap to this call',
@@ -670,39 +683,41 @@ class _HeldBar extends ConsumerWidget {
             // 48 px to touch on both phones; larger text makes it higher.
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              children: [
-                VpSvgIcon(
-                  live || calling ? VpIcon.phone : VpIcon.hold,
-                  size: 18,
-                  colour: VpCallColours.muted,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: callText(13, colour: VpCallColours.muted),
+            child: stacked
+                ? _stacked(context, name, text.substring(name.length), action)
+                : Row(
+                    children: [
+                      VpSvgIcon(
+                        live || calling ? VpIcon.phone : VpIcon.hold,
+                        size: 18,
+                        colour: VpCallColours.muted,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: callText(13, colour: VpCallColours.muted),
+                        ),
+                      ),
+                      Text(
+                        action,
+                        style: callText(
+                          13,
+                          weight: FontWeight.w700,
+                          colour: VpCallColours.wave,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                Text(
-                  action,
-                  style: callText(
-                    13,
-                    weight: FontWeight.w700,
-                    colour: VpCallColours.wave,
-                  ),
-                ),
-              ],
-            ),
           ),
         ),
       ),
     );
     if (!canEnd) return bar;
     // Large text: beside the name it would leave nothing of it.
-    if (_large(context)) {
+    if (stacked) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -717,6 +732,47 @@ class _HeldBar extends ConsumerWidget {
         Expanded(child: bar),
         const SizedBox(width: 8),
         _EndOne(call: call, name: name),
+      ],
+    );
+  }
+
+  /// [state] as it follows the name on one line: " · on this call".
+  Widget _stacked(
+    BuildContext context,
+    String name,
+    String state,
+    String action,
+  ) {
+    // As headings: at twice its size a name is easy to read, and the other
+    // caller and both Ends still fit on a small phone.
+    final scaler = vpHeadScaler(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        VpWordSafeText(
+          name,
+          maxLines: 2,
+          style: callText(13, weight: FontWeight.w700),
+        ),
+        Wrap(
+          spacing: 12,
+          children: [
+            Text(
+              state.replaceFirst(' · ', ''),
+              textScaler: scaler,
+              style: callText(13, colour: VpCallColours.muted),
+            ),
+            Text(
+              action,
+              textScaler: scaler,
+              style: callText(
+                13,
+                weight: FontWeight.w700,
+                colour: VpCallColours.wave,
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -769,6 +825,8 @@ class _EndOne extends ConsumerWidget {
               heightFactor: 1,
               child: Text(
                 'End',
+                // As the words on every button.
+                textScaler: vpHeadScaler(context),
                 style: callText(
                   13,
                   weight: FontWeight.w700,

@@ -636,6 +636,7 @@ class CallBody extends StatelessWidget {
     required this.pinned,
     required this.side,
     this.gap = 20,
+    this.above = 0,
     this.minBottom = 34,
   });
 
@@ -645,6 +646,9 @@ class CallBody extends StatelessWidget {
 
   /// Left and right of everything.
   final double side;
+
+  /// Over [pinned], where nothing of the page shows.
+  final double above;
 
   /// Below [pinned], above the larger of [minBottom] and the system bar.
   final double gap;
@@ -659,7 +663,7 @@ class CallBody extends StatelessWidget {
           child: VpFitPage(side: side, children: children),
         ),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: side),
+          padding: EdgeInsets.fromLTRB(side, above, side, 0),
           child: pinned,
         ),
         SizedBox(height: gap + math.max(minBottom, bar)),
