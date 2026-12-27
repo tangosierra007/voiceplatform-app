@@ -32,6 +32,9 @@ class FakeAlertsChannel {
   final badges = <String>[];
   final calls = <String>[];
 
+  /// Runs while Dart waits for the token.
+  Future<void> Function()? duringToken;
+
   /// Runs while Dart waits for the step.
   Future<void> Function()? duringStep;
 
@@ -39,9 +42,11 @@ class FakeAlertsChannel {
     calls.add(call.method);
     switch (call.method) {
       case 'alertToken':
-        return token == null
+        final now = token;
+        await duringToken?.call();
+        return now == null
             ? null
-            : {'token': token, 'kind': 'alert', 'environment': ?environment};
+            : {'token': now, 'kind': 'alert', 'environment': ?environment};
       case 'alertStatus':
         return status;
       case 'alertStep':

@@ -56,7 +56,12 @@ final alertLinkProvider = Provider<void>((ref) {
 
   Future<void> sendOnce() async {
     if (!canSend()) return;
-    final t = latest ??= await alerts.token();
+    if (latest == null) {
+      final asked = await alerts.token();
+      // One that came meanwhile is newer.
+      latest ??= asked;
+    }
+    final t = latest;
     if (t == null || t.token == sent || t.token == refused || !canSend()) {
       return;
     }

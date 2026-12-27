@@ -566,6 +566,61 @@ void main() {
     variant: iphone,
   );
 
+  for (final fails in [false, true]) {
+    testWidgets(
+      'a VoIP token that comes while the one before it is on its way: '
+      'the platform has the new one last, ${fails ? 'though the old one '
+                'seemed to fail' : 'whichever got there first'}',
+      (t) async {
+        const channel = MethodChannel(PushKitTokenSource.channelName);
+        final messenger = t.binding.defaultBinaryMessenger;
+        var token = 'ab' * 32;
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async => call.method == 'voipToken' ? {'token': token} : null,
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        // What the platform keeps: the last one it is through with.
+        String? kept;
+        final slow = Completer<void>();
+        api.routes[_put] = (r) async {
+          final sent = (jsonDecode(r.body) as Map)['token'] as String;
+          if (sent == 'ab' * 32) await slow.future;
+          kept = sent;
+          return fails && sent == 'ab' * 32 ? (503, <String, Object?>{}) : null;
+        };
+        await run(
+          t,
+          push: (engine) {
+            final push = VpPushTokens(engine: engine);
+            addTearDown(push.dispose);
+            return push;
+          },
+        );
+        expect(asked(_put), 1);
+        token = 'cd' * 32;
+        unawaited(
+          messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(
+              MethodCall('onVoipToken', {'token': token}),
+            ),
+            (_) {},
+          ),
+        );
+        await _pass(t, 1);
+        expect(kept, token);
+        slow.complete();
+        await _pass(t, 1);
+        expect(kept, token);
+        final sent = asked(_put);
+        await _pass(t, 60);
+        expect(asked(_put), sent, reason: 'and that is the end of it');
+      },
+      variant: iphone,
+    );
+  }
+
   testWidgets('Android refreshes at once, wherever it is, and never asks', (
     t,
   ) async {

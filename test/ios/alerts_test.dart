@@ -365,9 +365,18 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
 
     Future<
-      ({ProviderContainer c, FakeApi api, ScriptedAuth auth, FakeAlertsChannel native, StreamController<void> resumes})
+      ({
+        ProviderContainer c,
+        FakeApi api,
+        ScriptedAuth auth,
+        FakeAlertsChannel native,
+        StreamController<void> resumes,
+      })
     >
-    start({AuthState auth = const AuthStarting(), Future<Me?> Function()? me}) async {
+    start({
+      AuthState auth = const AuthStarting(),
+      Future<Me?> Function()? me,
+    }) async {
       SharedPreferences.setMockInitialValues({});
       final sp = await SharedPreferences.getInstance();
       final native = FakeAlertsChannel()
@@ -430,6 +439,15 @@ void main() {
       s.c.read(accessTokenProvider.notifier).set('t3');
       await pumpEventQueue();
       expect(s.api.requests, hasLength(3));
+    });
+
+    test('a token that comes while the last one is asked for is the one '
+        'that goes', () async {
+      final s = await start(auth: signedIn);
+      s.native.duringToken = () => s.native.newToken(apnsToken('cd34'));
+      s.c.read(accessTokenProvider.notifier).set('t1');
+      await pumpEventQueue();
+      expect(s.api.requests.last.body, contains('cd34'));
     });
 
     test('a failed send is tried again when the app opens', () async {

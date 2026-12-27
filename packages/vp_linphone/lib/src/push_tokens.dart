@@ -253,7 +253,10 @@ final class VpPushTokens {
   }
 
   Future<String?> start() async {
-    _current = await _source.currentToken();
+    final before = _current;
+    final asked = await _source.currentToken();
+    // One that came meanwhile, or that iOS withdrew, is newer than the answer.
+    if (_current == before) _current = asked;
     _sub ??= _source.tokenRefresh.listen(_onRefresh);
     final source = _source;
     if (source is PushKitTokenSource) {

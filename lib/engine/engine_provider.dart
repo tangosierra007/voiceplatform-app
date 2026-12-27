@@ -414,6 +414,16 @@ final engineSessionProvider = Provider<void>((ref) {
 
   /// True when the API took it; the native "not yet sent" flag is cleared then.
   Future<bool> putPushToken(String token) async {
+    /// iPhone: another token came while [token] was on its way, and [token] may have
+    /// got to the platform after it. The new one goes once more.
+    bool isOld(int mine) {
+      if (!isIphone || !ref.mounted || mine != session) return false;
+      final now = ref.read(pushTokensProvider)?.current;
+      if (now == null || now == token) return false;
+      unawaited(putPushToken(now));
+      return true;
+    }
+
     // Null on an iPhone until the platform can send through APNs.
     final t = ref.read(pushTokensProvider)?.forApi(token);
     if (t == null) return false;
@@ -432,11 +442,13 @@ final engineSessionProvider = Provider<void>((ref) {
         refusedToken = token;
         if (owedToken == token) owedToken = null;
       }
+      isOld(mine);
       // Sent again with the next token or sign-in.
       return false;
     }
     // For the sign-in before this one: the platform has a new device now.
     if (isIphone && mine != session) return false;
+    if (isOld(mine)) return false;
     if (owedToken == token) owedToken = null;
     await ref.read(pushTokensProvider)?.markTokenSent();
     return true;

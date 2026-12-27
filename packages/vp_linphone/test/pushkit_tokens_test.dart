@@ -1,5 +1,7 @@
 // The iPhone's push token: PushKit over a channel, no Firebase, and no push
 // parameters until the platform serves an APNs one.
+import 'dart:async';
+
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -56,6 +58,25 @@ void main() {
   tearDown(() {
     debugDefaultTargetPlatformOverride = null;
     answer(null);
+  });
+
+  test('a token that comes while the last one is asked for is kept', () async {
+    answer(() => {'token': hex('ab12'), 'environment': 'sandbox'});
+    final tokens = VpPushTokens(engine: _Engine());
+    await tokens.start();
+    // The next sign-in asks again, and PushKit brings a new one before the answer.
+    final late = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      await late.future;
+      return {'token': hex('ab12'), 'environment': 'sandbox'};
+    });
+    final asked = tokens.start();
+    await native({'token': hex('cd34'), 'environment': 'sandbox'});
+    await pumpEventQueue();
+    late.complete();
+    expect(await asked, hex('cd34'));
+    expect(tokens.current, hex('cd34'));
+    await tokens.dispose();
   });
 
   test('the token, its environment and kind; Firebase is never touched', () async {
