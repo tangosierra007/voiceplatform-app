@@ -1,0 +1,38 @@
+[
+  {
+    "by": "iPhone's DeviceKeyStore.swift, a Mac's Secure Enclave",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEeFBYFRAW8JynBixfFZOx6l9tPBeEkb1sXC53zH248Y4Mx3_Jzo6M70C37U93ew_1U7wZbfjyL7UPO45b-OYDRw",
+    "message": "0b5e7a52-6d0c-4d8e-9a43-5f1c2b7d9e10.made-up-refresh-token_-.2026-12-22T11:30:00.123456Z",
+    "signature": "MEYCIQC1JG8xtOjBb9uKXEtl69Xz4qOmVhnox7JVj8pFHiMpKQIhAM3RotqiogRxKAkOD7_9FHmzAhFS663BSDzAQmNEsLZS"
+  },
+  {
+    "by": "iPhone's DeviceKeyStore.swift, a Mac's Secure Enclave",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEeFBYFRAW8JynBixfFZOx6l9tPBeEkb1sXC53zH248Y4Mx3_Jzo6M70C37U93ew_1U7wZbfjyL7UPO45b-OYDRw",
+    "message": "sign-out.0b5e7a52-6d0c-4d8e-9a43-5f1c2b7d9e10.made-up-refresh-token_-.2026-12-22T11:30:00.123456Z",
+    "signature": "MEQCICWHAjB-sk5Lu3QqDdF_ToBG6R16-J-0CUx0C6u1gLYSAiBwTlJNxxv_Q803wJUkeYhvCX-aJg1KBkXf-klrprFJiw"
+  },
+  {
+    "by": "Android's Java calls",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQVPlw1v2cz4EabjOYXhQ2JAB1lykHNLqFaSiHFr5BustMJpU4Vm3b4bwXsP87zVpXzWdQiMhkAm8hi1I5s_rJg",
+    "message": "0b5e7a52-6d0c-4d8e-9a43-5f1c2b7d9e10.made-up-refresh-token_-.2026-12-22T11:30:00.123456Z",
+    "signature": "MEYCIQDbDUCVEai1xJwfqLOjb4rtoi8B-_G6ecmvhYgKeqiaegIhALe0kGbVYGGI3vNmVOG5MREj_l3yF69Hwh03AVBgASTi"
+  },
+  {
+    "by": "Android's Java calls",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQVPlw1v2cz4EabjOYXhQ2JAB1lykHNLqFaSiHFr5BustMJpU4Vm3b4bwXsP87zVpXzWdQiMhkAm8hi1I5s_rJg",
+    "message": "sign-out.0b5e7a52-6d0c-4d8e-9a43-5f1c2b7d9e10.made-up-refresh-token_-.2026-12-22T11:30:00.123456Z",
+    "signature": "MEYCIQC0HE1I-3LURjzarhaaOk4-Z2CvP5TJZvsq8PU_SQGI0AIhAKn2vMeGHUd6yEvsKzZ61KFpq4atRPxpPQ_QIn0A5ZWS"
+  },
+  {
+    "by": "OpenSSL",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGapFvdu3N06DgriVj2wrJA2ODk0IQhqppqGFoWQrabazj_xhIF4W3sC2eSPJvEQDk2WDi_rnr3Ci40tXEXsKaA",
+    "message": "0b5e7a52-6d0c-4d8e-9a43-5f1c2b7d9e10.made-up-refresh-token_-.2026-12-22T11:30:00.123456Z",
+    "signature": "MEUCIGnAOX12dS9sLR0hXqURfq1ORvPwzsB-TJq3_CHtbchFAiEAh3wUojHjC76kLz0gblAdxf1W2reEQNEcPQvvvOZlpyg"
+  },
+  {
+    "by": "OpenSSL",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGapFvdu3N06DgriVj2wrJA2ODk0IQhqppqGFoWQrabazj_xhIF4W3sC2eSPJvEQDk2WDi_rnr3Ci40tXEXsKaA",
+    "message": "sign-out.0b5e7a52-6d0c-4d8e-9a43-5f1c2b7d9e10.made-up-refresh-token_-.2026-12-22T11:30:00.123456Z",
+    "signature": "MEYCIQCJEGkOTHk85fzhYRPImXNBY4hcXszZiXNYrtmmLKtR4AIhAO4J0VVC_KbvvYTGFmijziOeDWU6P9HzYZ-yLInsTO4y"
+  }
+]

@@ -14,6 +14,8 @@ import 'package:pigeon/pigeon.dart';
     dartOptions: DartOptions(),
     kotlinOut: 'android/src/main/kotlin/au/com/voiceplatform/vp_linphone/Messages.g.kt',
     kotlinOptions: KotlinOptions(package: 'au.com.voiceplatform.vp_linphone', errorClassName: 'VpFlutterError'),
+    swiftOut: 'ios/vp_linphone/Sources/vp_linphone/Messages.g.swift',
+    swiftOptions: SwiftOptions(errorClassName: 'VpFlutterError'),
     copyrightHeader: 'pigeons/copyright.txt',
     dartPackageName: 'vp_linphone',
   ),

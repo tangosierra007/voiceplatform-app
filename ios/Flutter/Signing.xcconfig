@@ -1,0 +1,8 @@
+// Signing for every configuration. The Team ID isn't in this public repo: copy
+// Signing.local.example.xcconfig to Signing.local.xcconfig (ignored by git) and
+// put it there. Without that file a --no-codesign or simulator build still works.
+//
+// Push: both entitlements files say aps-environment "development", as Xcode
+// writes it. Exporting for TestFlight or the App Store changes it to production.
+CODE_SIGN_STYLE = Automatic
+#include? "Signing.local.xcconfig"

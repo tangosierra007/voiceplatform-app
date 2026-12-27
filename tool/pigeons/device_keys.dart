@@ -15,6 +15,7 @@ import 'package:pigeon/pigeon.dart';
     dartPackageName: 'voiceplatform_app',
     kotlinOut: 'android/app/src/main/kotlin/au/com/voiceplatform/app/keys/DeviceKeysApi.g.kt',
     kotlinOptions: KotlinOptions(package: 'au.com.voiceplatform.app.keys'),
+    swiftOut: 'ios/Runner/Keys/DeviceKeysApi.g.swift',
     copyrightHeader: 'tool/pigeons/header.txt',
   ),
 )

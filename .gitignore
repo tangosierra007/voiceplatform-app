@@ -22,8 +22,13 @@ coverage/
 **/macos/Pods/
 xcuserdata/
 DerivedData/
+.build/
+.swiftpm/
+**/ios/Flutter/.last_build_id
 
 # Signing and secrets: never committed
+# The Apple Team ID (Signing.local.example.xcconfig shows the file)
+**/ios/Flutter/Signing.local.xcconfig
 key.properties
 *.jks
 *.keystore
@@ -51,3 +56,6 @@ play-upload-*.json
 
 # flutter test's golden diff output
 test/goldens/failures/
+
+# Flutter's widget previews
+.widget_preview/

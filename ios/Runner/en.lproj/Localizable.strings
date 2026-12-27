@@ -1,0 +1,11 @@
+/* The words of an ordinary notification. The platform sends only the key,
+   push.<type>, and iOS looks it up here (docs/ios/NOTIFICATIONS.md). Nothing
+   here may say who or what a notice is about (APP5). */
+
+"push.voicemail" = "New voicemail";
+"push.message" = "New message";
+"push.signed_out" = "You've been signed out";
+
+/* The platform sends config as a background push, which shows nothing. This is
+   there in case it ever comes as a visible one. */
+"push.config" = "Your settings have changed";

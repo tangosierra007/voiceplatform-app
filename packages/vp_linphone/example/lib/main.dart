@@ -1,10 +1,12 @@
 // A bench app for vp_linphone: starts and stops the engine (the foreground
 // service and its liblinphone Core) and shows what it reports. It never
-// registers; live SIP tests go through mobile-lead.
+// registers; live SIP tests go through mobile-lead. On iOS the calls are in
+// integration_test/, run by tool/ios/call_tests.sh.
 
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:vp_linphone/vp_linphone.dart';
@@ -97,56 +99,60 @@ class _BenchAppState extends State<BenchApp> {
                 ),
               ],
             ),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final (label, method, args) in [
-                  ('Fake incoming', 'fakeIncoming', <String, Object?>{}),
-                  ('Incoming in 10 s', 'fakeIncoming', <String, Object?>{'id': 'fake-3', 'delayMs': 10000}),
-                  ('Fake outgoing', 'fakeOutgoing', <String, Object?>{'id': 'fake-2'}),
-                  ('Remote end', 'fakeRemoteEnd', <String, Object?>{}),
-                  ('Answered elsewhere', 'fakeAnsweredElsewhere', <String, Object?>{}),
-                  ('Push incoming_call', 'simulatePush', <String, Object?>{'type': 'incoming_call'}),
-                  ('Push call_cancelled', 'simulatePush', <String, Object?>{'type': 'call_cancelled'}),
-                  ('Push voicemail', 'simulatePush', <String, Object?>{'type': 'voicemail'}),
-                ])
-                  OutlinedButton(
-                    onPressed: _busy ? null : () => _run(label, () => _bench.invokeMethod<Object?>(method, args)),
-                    child: Text(label),
-                  ),
-                OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _run('bench log', () async {
-                          final lines = await _bench.invokeListMethod<String>('log') ?? const [];
-                          for (final l in lines) {
-                            _add(l);
-                          }
-                          return lines.length;
-                        }),
-                  child: const Text('Bench log'),
-                ),
-                if (_engine is VpLinphoneEngine) ...[
+            // Native code of the Android bench app, and Android's own settings.
+            if (defaultTargetPlatform == TargetPlatform.android)
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final (label, method, args) in [
+                    ('Fake incoming', 'fakeIncoming', <String, Object?>{}),
+                    ('Incoming in 10 s', 'fakeIncoming', <String, Object?>{'id': 'fake-3', 'delayMs': 10000}),
+                    ('Fake outgoing', 'fakeOutgoing', <String, Object?>{'id': 'fake-2'}),
+                    ('Remote end', 'fakeRemoteEnd', <String, Object?>{}),
+                    ('Answered elsewhere', 'fakeAnsweredElsewhere', <String, Object?>{}),
+                    ('Push incoming_call', 'simulatePush', <String, Object?>{'type': 'incoming_call'}),
+                    ('Push call_cancelled', 'simulatePush', <String, Object?>{'type': 'call_cancelled'}),
+                    ('Push voicemail', 'simulatePush', <String, Object?>{'type': 'voicemail'}),
+                  ])
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _run(label, () => _bench.invokeMethod<Object?>(method, args)),
+                      child: Text(label),
+                    ),
                   OutlinedButton(
                     onPressed: _busy
                         ? null
-                        : () => _run('battery', () async {
-                            final b = await _engine.batteryStatus();
-                            return 'ignoring=${b.ignoringOptimizations} late=${b.lateWakesLastWeek} ${b.manufacturer}';
+                        : () => _run('bench log', () async {
+                            final lines = await _bench.invokeListMethod<String>('log') ?? const [];
+                            for (final l in lines) {
+                              _add(l);
+                            }
+                            return lines.length;
                           }),
-                    child: const Text('Battery'),
+                    child: const Text('Bench log'),
                   ),
-                  OutlinedButton(
-                    onPressed: _busy ? null : () => _run('full-screen intent', () => _engine.canUseFullScreenIntent()),
-                    child: const Text('FSI?'),
-                  ),
-                  OutlinedButton(
-                    onPressed: _busy ? null : () => _run('call 000', () => _engine.call('000')),
-                    child: const Text('Call 000'),
-                  ),
+                  if (_engine is VpLinphoneEngine) ...[
+                    OutlinedButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _run('battery', () async {
+                              final b = await _engine.batteryStatus();
+                              return 'ignoring=${b.ignoringOptimizations} late=${b.lateWakesLastWeek} ${b.manufacturer}';
+                            }),
+                      child: const Text('Battery'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _run('full-screen intent', () => _engine.canUseFullScreenIntent()),
+                      child: const Text('FSI?'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _run('call 000', () => _engine.call('000')),
+                      child: const Text('Call 000'),
+                    ),
+                  ],
                 ],
-              ],
-            ),
+              ),
             const Divider(),
             Expanded(
               child: ListView(children: [for (final l in _lines) ListTile(dense: true, title: Text(l))]),
