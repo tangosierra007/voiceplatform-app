@@ -58,6 +58,11 @@ class MergeTest {
         assertTrue(resume.indexOf("if (t.mergeHold.isOn) return resumeMerge(t)") in 0 until resume.indexOf("t.call.resume()"))
         assertTrue("conference?.enter() != 0" in resume)
         assertTrue("is EngineCommand.Hold -> holdFromOutside(command.callId)" in engine)
+        // Telecom asks once: refused now, the hold waits. Not with an emergency number.
+        val outside = engine.substringAfter("    private fun holdFromOutside(").substringBefore("    private fun leg(")
+        assertTrue(outside.indexOf("if (emergencySeen ||") in 0 until outside.indexOf("holdLater(t)"))
+        val back = engine.substringAfter("    private fun resumeMerge(").substringBefore("    private fun othersGiveWay(")
+        assertTrue(back.indexOf("conference?.enter() != 0") in 0 until back.indexOf("othersGiveWay(t)"))
         // Without the guard a new conference would count as left while it is made.
         assertTrue(merge.indexOf("merging = true") in 0 until merge.indexOf("addParticipant("))
         assertTrue("finally" in merge)

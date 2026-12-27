@@ -59,66 +59,149 @@ class MergeHoldTest {
         assertTrue(h.isOn)
     }
 
+    /** Its far end hasn't answered our resume yet, say, and the person has gone elsewhere. */
     @Test
-    fun telecomsOwnHoldAfterAMergeIsNobodysHold() {
-        assertTrue(MergeHold.isEcho(MergeState.JOINED, liveAtMs = 1_000, nowMs = 1_050))
-        assertFalse(MergeHold.isEcho(MergeState.JOINED, liveAtMs = 1_000, nowMs = 3_000))
-        assertFalse(MergeHold.isEcho(MergeState.LEFT, liveAtMs = 1_000, nowMs = 1_050))
-        assertFalse(MergeHold.isEcho(MergeState.NONE, liveAtMs = 1_000, nowMs = 1_050))
+    fun aHoldThatCantBeYetHasTheMicrophoneOffUntilItIs() {
+        val h = MergeHold()
+        h.want()
+        for (s in listOf(Call.State.Resuming, Call.State.PausedByRemote, Call.State.UpdatedByRemote)) {
+            assertFalse(h.follow(MergeState.NONE, s, emergency = false), "$s: not yet")
+            assertTrue(h.isMuted)
+            assertEquals(CallStateMsg.HELD_BY_ME, h.shown(CallStateMsg.CONNECTED))
+        }
+        assertTrue(h.follow(MergeState.NONE, running, emergency = false), "now")
+        assertTrue(h.isMuted)
+        // The next resume, or a merge, must find the microphone on.
+        assertFalse(h.follow(MergeState.NONE, Call.State.Pausing, emergency = false))
+        assertFalse(h.isMuted)
+        h.want()
+        h.follow(MergeState.JOINED, running, emergency = false)
+        assertFalse(h.isMuted || h.isOn)
     }
 
-    /** Telecom's side of the whole story, in the order the engine tells it. */
     @Test
-    fun telecomAgrees() {
-        val (a, b, c) = listOf("a", "b", "c").map { ConnectionMachine(it, incoming = true) }
-        listOf(a, b).forEach { it.onEngine(CallStateMsg.CONNECTED, null) }
-        c.onEngine(CallStateMsg.INCOMING, null)
-        // The third is answered: the merge is on hold before it is active.
-        listOf(a, b).forEach { assertEquals(TelecomAction.SetState(TelecomState.HOLDING), it.onEngine(CallStateMsg.HELD_BY_ME, null)) }
-        assertEquals(TelecomAction.SetState(TelecomState.ACTIVE), c.onEngine(CallStateMsg.CONNECTED, null))
-        // Telecom's own hold of what it had active finds it on hold.
-        assertNull(a.onUser(UserEvent.Hold))
-        c.onEngine(CallStateMsg.ENDED, EndReasonMsg.LOCAL)
-        assertEquals(EngineCommand.Resume("a"), a.onUser(UserEvent.Unhold))
-        listOf(a, b).forEach { assertEquals(TelecomAction.SetState(TelecomState.ACTIVE), it.onEngine(CallStateMsg.CONNECTED, null)) }
+    fun aMergeOnHoldIsNotMuted() {
+        // In it the callers hear each other through these streams.
+        val h = MergeHold()
+        h.follow(MergeState.LEFT, running, emergency = false)
+        assertFalse(h.isMuted)
+        h.follow(MergeState.NONE, Call.State.PausedByRemote, emergency = false)
+        assertTrue(h.isMuted)
     }
 
     /**
-     * Telecom as an A53 showed it (app 1.0.10, twice): a third call was answered during
-     * a merge, all three were active, and when the third caller hung up the two others
-     * got a hang up in the same second. One call on hold beside the active one stays.
+     * Telecom, told as the engine tells it. It lets one call be active, and holds that one
+     * itself when a second goes active (CallsManager.holdActiveCallForNewCall). And as an
+     * A53 showed it (app 1.0.10, twice): with several active, the end of one ended them all.
      */
-    private class Telecom(vararg ids: String) {
-        val calls = ids.associateWith { ConnectionMachine(it, incoming = true) }
+    private class Telecom {
+        val calls = LinkedHashMap<String, ConnectionMachine>()
         val asked = mutableListOf<EngineCommand>()
+        private val engine = LinkedHashMap<String, OneActive.Leg>()
+        private val oneActive = OneActive()
+        val active get() = calls.filterValues { it.state == TelecomState.ACTIVE }.keys.toList()
 
-        fun hears(id: String, state: CallStateMsg, reason: EndReasonMsg? = null) {
-            calls.getValue(id).onEngine(state, reason)
-            if (state != CallStateMsg.ENDED) return
-            val others = calls.values.filter { it.state != TelecomState.DISCONNECTED }
-            if (others.any { it.state == TelecomState.ACTIVE }) others.forEach { m -> m.onUser(UserEvent.Disconnect)?.let { asked += it } }
+        fun hears(vararg changes: Pair<String, CallStateMsg>, merged: Set<String> = emptySet(), emergency: Boolean = false) {
+            for ((id, state) in changes) engine[id] = OneActive.Leg(id, state, id in merged)
+            for ((id, state) in oneActive.of(engine.values.toList(), emergency)) {
+                val before = active
+                val m = calls.getOrPut(id) { ConnectionMachine(id, incoming = true) }
+                val action = m.onEngine(state, if (state == CallStateMsg.ENDED) EndReasonMsg.REMOTE else null)
+                if (action == TelecomAction.SetState(TelecomState.ACTIVE)) before.forEach { order(it, UserEvent.Hold) }
+                if (action is TelecomAction.Disconnect && before.size > 1) (before - id).forEach { order(it, UserEvent.Disconnect) }
+            }
+            engine.values.removeAll { it.state == CallStateMsg.ENDED }
+        }
+
+        fun order(id: String, event: UserEvent) {
+            calls.getValue(id).onUser(event)?.let { asked += it }
+        }
+    }
+
+    private val on = CallStateMsg.CONNECTED
+    private val held = CallStateMsg.HELD_BY_ME
+
+    private fun merged(): Telecom {
+        val telecom = Telecom()
+        telecom.hears("a" to on)
+        telecom.hears("a" to held)
+        telecom.hears("b" to on)
+        telecom.hears("a" to on, "b" to on, merged = setOf("a", "b"))
+        return telecom
+    }
+
+    @Test
+    fun aMergeHasOneActiveCallThere() {
+        val telecom = merged()
+        assertEquals(listOf("b"), telecom.active, "the one that had the sound")
+        assertEquals(emptyList(), telecom.asked, "nothing to hold")
+        // So a hold is an order, and it reaches the engine.
+        telecom.order("b", UserEvent.Hold)
+        assertEquals(listOf<EngineCommand>(EngineCommand.Hold("b")), telecom.asked)
+    }
+
+    @Test
+    fun theThirdCallAndTheWayBack() {
+        val telecom = merged()
+        val two = setOf("a", "b")
+        telecom.hears("c" to CallStateMsg.INCOMING)
+        telecom.hears("a" to held, "b" to held, "c" to on, merged = two)
+        assertEquals(listOf("c"), telecom.active)
+        // On an A53 that cut the two others off.
+        telecom.hears("c" to CallStateMsg.ENDED)
+        assertEquals(emptyList(), telecom.active)
+        telecom.hears("a" to on, "b" to on, merged = two)
+        assertEquals(1, telecom.active.size)
+        assertEquals(emptyList(), telecom.asked)
+    }
+
+    @Test
+    fun theThirdIsDeclined() {
+        val telecom = merged()
+        telecom.hears("c" to CallStateMsg.INCOMING)
+        telecom.hears("c" to CallStateMsg.ENDED)
+        assertEquals(listOf("b"), telecom.active)
+        assertEquals(emptyList(), telecom.asked)
+    }
+
+    @Test
+    fun theActiveOneGoesAndTheOtherTakesItsPlace() {
+        for (gone in listOf("a", "b")) {
+            val telecom = merged()
+            val stays = if (gone == "a") "b" else "a"
+            telecom.hears(gone to CallStateMsg.ENDED, stays to on)
+            assertEquals(listOf(stays), telecom.active)
+            assertEquals(emptyList(), telecom.asked)
         }
     }
 
     @Test
-    fun theThirdCallerHangsUpAndTheMergeIsStillThere() {
-        val telecom = Telecom("a", "b", "c")
-        val merge = mapOf("a" to MergeHold(), "b" to MergeHold())
-        fun engine(where: MergeState) = merge.forEach { (id, h) ->
-            h.follow(where, running, emergency = false)
-            telecom.hears(id, h.shown(CallStateMsg.CONNECTED))
-        }
-        engine(MergeState.JOINED)
-        telecom.hears("c", CallStateMsg.INCOMING)
-        engine(MergeState.LEFT)
-        telecom.hears("c", CallStateMsg.CONNECTED)
-        assertEquals(listOf("c"), telecom.calls.filterValues { it.state == TelecomState.ACTIVE }.keys.toList())
-        telecom.hears("c", CallStateMsg.ENDED, EndReasonMsg.REMOTE)
+    fun aThirdInTheMergeAndOneThatHoldsUs() {
+        val telecom = merged()
+        val all = setOf("a", "b", "c")
+        telecom.hears("c" to CallStateMsg.INCOMING)
+        telecom.hears("a" to held, "b" to held, "c" to on, merged = setOf("a", "b"))
+        telecom.hears("a" to on, "b" to on, "c" to on, merged = all)
+        assertEquals(listOf("c"), telecom.active)
+        telecom.hears("c" to CallStateMsg.HELD_BY_REMOTE, merged = all)
+        telecom.hears("c" to on, merged = all)
+        assertEquals(listOf("c"), telecom.active)
         assertEquals(emptyList(), telecom.asked)
-        merge.values.forEach { assertEquals(CallStateMsg.HELD_BY_ME, it.shown(CallStateMsg.CONNECTED)) }
-        // And the way back.
-        engine(MergeState.JOINED)
-        assertEquals(setOf("a", "b"), telecom.calls.filterValues { it.state == TelecomState.ACTIVE }.keys)
-        assertEquals(emptyList(), telecom.asked)
+    }
+
+    @Test
+    fun withAnEmergencyNumberAmongTheCallsTelecomHearsWhatItDid() {
+        val two = setOf("a", "b")
+        val telecom = Telecom()
+        telecom.hears("a" to on)
+        telecom.hears("a" to held)
+        telecom.hears("b" to on, emergency = true)
+        telecom.hears("a" to on, "b" to on, merged = two, emergency = true)
+        assertEquals(listOf("a", "b"), telecom.active)
+        // It comes during a merge: nothing changes for the merge there.
+        val before = merged()
+        before.hears("c" to CallStateMsg.INCOMING, emergency = true)
+        assertEquals(listOf("b"), before.active)
+        assertEquals(emptyList(), before.asked)
     }
 }
