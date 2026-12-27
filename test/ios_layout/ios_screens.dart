@@ -723,6 +723,10 @@ final iosScreens = <IosScreen>[
     await _signedIn(s);
     await s.go('/me/devices');
   }),
+  IosScreen('Ask to delete my account', phoneWidth: true, (s) async {
+    await _signedIn(s);
+    await s.go('/me/delete-account');
+  }),
   IosScreen('Sign out another device', (s) async {
     await _signedIn(s);
     await s.go('/me/devices');

@@ -27,6 +27,7 @@ import '../../widgets/privacy_link.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
+import 'me_pages.dart' show askDeleteTitle;
 
 /// The Me avatar's fill on dark (AppMeDark artboard; follow-up 48).
 const meAvatarDark = Color(0xFF3D3834);
@@ -90,6 +91,7 @@ class MeScreen extends ConsumerWidget {
   static const callSettingsPath = '/me/call-settings';
   static const recordingsPath = '/me/recordings';
   static const devicesPath = '/me/devices';
+  static const askDeletePath = '/me/delete-account';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -255,6 +257,13 @@ class MeScreen extends ConsumerWidget {
                 children: [
                   _SignOutButton(onPressed: () => _signOut(context, ref)),
                   const SizedBox(height: 4),
+                  // Easy to find, as App Review wants it (5.1.1(v)).
+                  Center(
+                    child: VpLink(
+                      askDeleteTitle,
+                      onTap: () => context.push(askDeletePath),
+                    ),
+                  ),
                   Wrap(
                     alignment: WrapAlignment.center,
                     crossAxisAlignment: WrapCrossAlignment.center,

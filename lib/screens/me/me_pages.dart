@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -10,8 +11,10 @@ import '../../features/me/me_data.dart';
 import '../../features/recents/media_player.dart';
 import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
+import '../../platform/phone.dart' show phoneLauncherProvider;
 import '../../theme/app_theme.dart';
 import '../../widgets/leaving_stops_player.dart';
+import '../../widgets/privacy_link.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
@@ -530,6 +533,144 @@ class DevicesScreen extends ConsumerWidget {
     );
   }
 }
+
+const askDeleteTitle = 'Ask to delete my account';
+const supportEmail = 'support@voiceplatform.com.au';
+
+/// Who can delete the account, and what stays whatever they decide. The app
+/// can't do it: the workplace's administrator makes the accounts, and the
+/// platform has no request for it. So the page promises nothing, and leaves
+/// what goes and by when to the people asked and to the privacy policy.
+class AskDeleteScreen extends ConsumerWidget {
+  const AskDeleteScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Without an answer yet, the same words with no names in them.
+    final me = ref.watch(meProvider).value;
+    final workplace = me?.tenantName.trim() ?? '';
+    final provider = me?.support.name.trim() ?? '';
+    // As the provider wrote it, which may be "03 5550 4000 (option 2)": words
+    // to read, never a link.
+    final phone = me?.support.phone?.trim() ?? '';
+    return _MePage(
+      title: askDeleteTitle,
+      children: [
+        _Words(
+          'Your account belongs to your workplace'
+          "${workplace.isEmpty ? '' : ', $workplace'}, so it can't be deleted "
+          'in the app. You can ask for that.',
+        ),
+        const _Heading('How to ask'),
+        const _Words('Ask one of these:'),
+        const _Point("Your workplace's administrator for VoicePlatform."),
+        _Point(
+          'Your phone provider'
+          "${provider.isEmpty ? '' : ', $provider'}"
+          "${phone.isEmpty ? '' : ', on $phone'}.",
+        ),
+        const _Point(
+          'Us, by email to $supportEmail, with the subject "Delete my data".',
+        ),
+        _PageLink(
+          'Copy our email address',
+          onTap: () async {
+            await Clipboard.setData(const ClipboardData(text: supportEmail));
+            if (context.mounted) _say(context, 'Email address copied.');
+          },
+        ),
+        const _Words(
+          "Give your name, your work email address and your workplace's name. "
+          'Your workplace and we then go through it with you.',
+        ),
+        const _Heading('What stays'),
+        const _Point('Call and billing records.'),
+        const _Point(
+          'Our record of account actions, such as signing in. It can have your '
+          'name, your email address and the numbers you entered in it.',
+        ),
+        const _Point(
+          'What belongs to your workplace, such as texts, call history and '
+          'call recordings on its lines.',
+        ),
+        const _Words('The privacy policy says more, and for how long.'),
+        _PageLink(
+          'Read the privacy policy',
+          onTap: () =>
+              ref.read(phoneLauncherProvider).openUrl(privacyPolicyDeletionUrl),
+        ),
+        const _Words(
+          "Signing out or removing the app doesn't delete your account.",
+        ),
+      ],
+    );
+  }
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+    child: Semantics(
+      header: true,
+      child: VpWordSafeText(text, style: vpTitle(context, size: 18, line: 24)),
+    ),
+  );
+}
+
+class _Words extends StatelessWidget {
+  const _Words(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+    child: Text(text, style: _pageText(context)),
+  );
+}
+
+/// One of a list. The dot is for the eye only, and at the largest text it gives
+/// its room to the words.
+class _Point extends StatelessWidget {
+  const _Point(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!vpLargestText(context)) ...[
+          ExcludeSemantics(child: Text('•', style: _pageText(context))),
+          const SizedBox(width: 10),
+        ],
+        Expanded(child: Text(text, style: _pageText(context))),
+      ],
+    ),
+  );
+}
+
+class _PageLink extends StatelessWidget {
+  const _PageLink(this.text, {required this.onTap});
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 0, 20, 6),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: VpLink(text, onTap: onTap),
+    ),
+  );
+}
+
+TextStyle _pageText(BuildContext context) =>
+    VpType.body.copyWith(color: context.vp.text);
 
 /// Which field a refused number is shown by.
 enum _Refused { mobile, forward, both }

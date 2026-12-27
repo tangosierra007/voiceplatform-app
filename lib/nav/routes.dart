@@ -277,6 +277,13 @@ final routerProvider = Provider<GoRouter>((ref) {
                           const PhoneWidth(child: DevicesScreen()),
                         ),
                       ),
+                      GoRoute(
+                        path: 'delete-account',
+                        pageBuilder: (context, state) => _pushed(
+                          state,
+                          const PhoneWidth(child: AskDeleteScreen()),
+                        ),
+                      ),
                     ],
                   ],
                   redirect: t == AppTab.messages
