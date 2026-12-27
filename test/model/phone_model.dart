@@ -137,6 +137,8 @@ class PhoneModel {
           keptSipAccountProvider.overrideWithValue(
             ios ? null : PhoneKept(engine),
           ),
+          commandFailuresProvider.overrideWithValue(engine.failures.stream),
+          refuseNewCallsProvider.overrideWithValue(engine.refuseNewCalls),
           engineUiProvider.overrideWithValue(_ui),
           liveEventsProvider.overrideWithValue(live ?? quietLiveEvents()),
           // The same every run of a seed.

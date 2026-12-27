@@ -14,7 +14,10 @@ import 'phone_model.dart';
 final _runs = int.tryParse(Platform.environment['VP_MODEL_RUNS'] ?? '') ?? 3;
 final _from = int.tryParse(Platform.environment['VP_MODEL_FROM'] ?? '') ?? 1;
 
-final _phones = TargetPlatformVariant.only(TargetPlatform.android);
+final _bothPhones = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
 
 void main() {
   setUpAll(loadAppFonts);
@@ -62,7 +65,7 @@ void main() {
         });
         fail('$b'.length > 9000 ? '$b'.substring(0, 9000) : '$b');
       },
-      variant: _phones,
+      variant: _bothPhones,
       timeout: const Timeout(Duration(minutes: 30)),
     );
   }

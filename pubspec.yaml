@@ -43,10 +43,21 @@ dependencies:
   record: ^7.2.0
   path_provider: ^2.1.7
 
+  # iOS only: these take the place of the Firebase and photo picker plugins'
+  # iOS halves, which the iPhone app doesn't use (IOS-5). Android is unchanged.
+  no_firebase_core_ios:
+    path: ios/stand_ins/no_firebase_core_ios
+  no_firebase_messaging_ios:
+    path: ios/stand_ins/no_firebase_messaging_ios
+  no_image_picker_ios:
+    path: ios/stand_ins/no_image_picker_ios
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # The mock server's check of the device key's signatures.
+  crypto: ^3.0.8
   build_runner: ^2.17.2
   json_serializable: ^6.15.2
   retrofit_generator: ^10.3.4

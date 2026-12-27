@@ -2,12 +2,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:vp_linphone/vp_linphone.dart' show VpLinphoneEngine;
 
+import '../../engine/engine_provider.dart';
 import '../../net/api.dart';
+import '../../net/api_log.dart';
 import '../../net/retry.dart';
+import 'call_safe_audio.dart';
 
 /// The longest greeting the platform takes (contract: up to 2 minutes, 5 MB).
 const greetingLimit = Duration(minutes: 2);
@@ -130,6 +135,10 @@ class DeviceGreetingRecorder implements GreetingRecorder {
     _path =
         '${dir.path}/$_filePrefix'
         '${DateTime.now().microsecondsSinceEpoch}$_fileSuffix';
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      // [CallSafeGreetingRecorder] looks after the audio session.
+      await _rec.ios?.manageAudioSession(false);
+    }
     await _rec.start(
       const RecordConfig(
         encoder: AudioEncoder.aacLc,
@@ -177,14 +186,20 @@ class DeviceGreetingRecorder implements GreetingRecorder {
   }
 }
 
-/// A call is on the screen that the engine doesn't have yet. Android has none
-/// such.
-final callsComingProvider = Provider<Stream<void>>(
-  (_) => const Stream.empty(),
-);
+/// A call is on the screen that the engine doesn't have yet. iPhone only.
+final callsComingProvider = Provider<Stream<void>>((ref) {
+  final engine = ref.watch(callEngineProvider);
+  return engine is VpLinphoneEngine ? engine.callsComing : const Stream.empty();
+});
 
 final greetingRecorderProvider = Provider.autoDispose<GreetingRecorder>((ref) {
-  final r = DeviceGreetingRecorder();
+  final GreetingRecorder r = defaultTargetPlatform == TargetPlatform.iOS
+      ? CallSafeGreetingRecorder(
+          DeviceGreetingRecorder(),
+          ref.watch(callEngineProvider),
+          coming: ref.watch(callsComingProvider),
+        )
+      : DeviceGreetingRecorder();
   ref.onDispose(r.dispose);
   return r;
 });
@@ -207,7 +222,7 @@ final greetingUploadProvider = Provider<GreetingUpload>((ref) {
             headers: {Headers.contentLengthHeader: bytes.length},
           ),
         );
-    final g = Greeting.fromJson(r.data!);
+    final g = readAnswer(ref.read(apiLogProvider), r, Greeting.fromJson);
     // Only once it is stored: a failed upload keeps the file so Save can be
     // tried again; the sheet deletes it on Cancel, Record again or close.
     try {

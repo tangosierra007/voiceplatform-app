@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,6 +34,22 @@ class _SlowKeys extends FakeDeviceKeys {
   Future<String> sign(String message) {
     onSign();
     return super.sign(message);
+  }
+}
+
+/// The phone's storage as Android's Keystore can leave it: some reads throw,
+/// and nothing is deleted (`resetOnError: false`).
+class _FaultyStore extends MemorySessionStore {
+  _FaultyStore(super.session);
+  int faults = 0;
+
+  @override
+  Future<StoredSession?> read() async {
+    if (faults > 0) {
+      faults--;
+      throw PlatformException(code: 'Exception encountered', message: 'read');
+    }
+    return super.read();
   }
 }
 
@@ -392,6 +409,93 @@ void main() {
           c.read(authProvider),
           isA<NotSignedIn>().having((s) => s.notice, 'notice', isNull),
         );
+        c.dispose();
+        async.flushTimers();
+      });
+    });
+  });
+
+  group("the storage can't be read under an app that is open", () {
+    late _FaultyStore faulty;
+
+    setUp(() {
+      phone = _right;
+      store = faulty = _FaultyStore(
+        const StoredSession(deviceId: 'd1', refreshToken: 'r1'),
+      );
+    });
+
+    test('once: still signed in, and the next refresh works', () async {
+      final c = await start();
+      expect(tokens(), ['r1']);
+      final auth = c.read(authProvider.notifier);
+
+      faulty.faults = 1;
+      expect(await auth.refresh(), isFalse);
+      await pumpEventQueue(times: 60);
+      expect(c.read(authProvider), isA<SignedIn>());
+      expect(store.session!.refreshToken, 'r2', reason: 'nothing deleted');
+      expect(tokens(), ['r1'], reason: 'nothing was sent without a token');
+
+      expect(await auth.refresh(), isTrue);
+      expect(tokens(), ['r1', 'r2']);
+      expect(c.read(authProvider), isA<SignedIn>());
+    });
+
+    test('once, for two that ask together: one answer for both', () async {
+      final c = await start();
+      final auth = c.read(authProvider.notifier);
+      faulty.faults = 1;
+      expect(await Future.wait([auth.refresh(), auth.refresh()]), [
+        false,
+        false,
+      ]);
+      expect(await auth.refresh(), isTrue);
+      expect(tokens(), ['r1', 'r2']);
+    });
+
+    test('while a request needs a new token: it fails, and works when asked '
+        'again', () async {
+      var expired = false;
+      api.routes['GET /me'] = (_) {
+        if (!expired) return fx.me(status: 'available');
+        return (401, {'error': 'unauthorized', 'message': 'x'});
+      };
+      api.routes['POST /auth/refresh'] = (r) {
+        expired = false;
+        return refresh(r);
+      };
+      final c = await start();
+      expired = true;
+      faulty.faults = 1;
+      await expectLater(
+        c.read(appApiProvider).me.getMe(),
+        throwsA(isA<DioException>()),
+      );
+      expect(c.read(authProvider), isA<SignedIn>());
+
+      await c.read(appApiProvider).me.getMe();
+      expect(c.read(authProvider), isA<SignedIn>());
+      expect(store.session, isNotNull);
+    });
+
+    test('empty first and then not readable: nobody is signed out', () {
+      fakeAsync((async) {
+        final c = open();
+        async.elapse(Duration.zero);
+        final held = store.session;
+        store.session = null;
+        final answers = <bool>[];
+        c.read(authProvider.notifier).refresh().then(answers.add);
+        async.elapse(const Duration(seconds: 1));
+        store.session = held;
+        faulty.faults = 1;
+        async.elapse(sessionComesBack);
+        expect(answers, [false]);
+        expect(c.read(authProvider), isA<SignedIn>());
+        c.read(authProvider.notifier).refresh().then(answers.add);
+        async.elapse(const Duration(seconds: 1));
+        expect(answers, [false, true]);
         c.dispose();
         async.flushTimers();
       });

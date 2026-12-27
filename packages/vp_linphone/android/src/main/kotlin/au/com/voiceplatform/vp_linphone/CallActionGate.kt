@@ -97,5 +97,7 @@ object LockScreenPolicy {
     fun showOverLock(kind: UiRequestKindMsg, callState: CallStateMsg?): Boolean = when (kind) {
         UiRequestKindMsg.SHOW_INCOMING -> callState == CallStateMsg.INCOMING
         UiRequestKindMsg.SHOW_CALL -> callState != null && callState != CallStateMsg.ENDED
+        // iPhone only: they show what a locked phone must not.
+        UiRequestKindMsg.SHOW_VOICEMAIL, UiRequestKindMsg.SHOW_MESSAGES -> false
     }
 }

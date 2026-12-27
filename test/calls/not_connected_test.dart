@@ -1,5 +1,5 @@
 // "Not connected": every registration failure that isn't a lost network, after
-// a grace, so a normal reconnect never shows it.
+// a grace, so a normal reconnect never shows it. The same on both phones.
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
@@ -271,6 +271,10 @@ void main() {
       expect(asked, 1, reason: 'a tap also tries again');
       h.dispose();
     },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
   );
 
   testWidgets('with no internet, only the offline words show', (tester) async {

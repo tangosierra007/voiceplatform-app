@@ -3,6 +3,7 @@
 // ignore_for_file: type=lint, unnecessary_cast, unused_import, invalid_annotation_target, unnecessary_import
 
 import 'package:dio/dio.dart';
+import 'package:retrofit/retrofit.dart';
 
 import 'clients/signin_client.dart';
 import 'clients/me_client.dart';
@@ -42,11 +43,14 @@ class AppApi {
   AppApi(
     Dio dio, {
     String? baseUrl,
+    ParseErrorLogger? errorLogger,
   })  : _dio = dio,
+        _errorLogger = errorLogger,
         _baseUrl = baseUrl;
 
   final Dio _dio;
   final String? _baseUrl;
+  final ParseErrorLogger? _errorLogger;
 
   static String get version => '0.1.0';
 
@@ -61,23 +65,23 @@ class AppApi {
   MessagesClient? _messages;
   DiagnosticsClient? _diagnostics;
 
-  SigninClient get signin => _signin ??= SigninClient(_dio, baseUrl: _baseUrl);
+  SigninClient get signin => _signin ??= SigninClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  MeClient get me => _me ??= MeClient(_dio, baseUrl: _baseUrl);
+  MeClient get me => _me ??= MeClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  CallsClient get calls => _calls ??= CallsClient(_dio, baseUrl: _baseUrl);
+  CallsClient get calls => _calls ??= CallsClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  DeviceClient get device => _device ??= DeviceClient(_dio, baseUrl: _baseUrl);
+  DeviceClient get device => _device ??= DeviceClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  DirectoryClient get directory => _directory ??= DirectoryClient(_dio, baseUrl: _baseUrl);
+  DirectoryClient get directory => _directory ??= DirectoryClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  HistoryClient get history => _history ??= HistoryClient(_dio, baseUrl: _baseUrl);
+  HistoryClient get history => _history ??= HistoryClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  VoicemailClient get voicemail => _voicemail ??= VoicemailClient(_dio, baseUrl: _baseUrl);
+  VoicemailClient get voicemail => _voicemail ??= VoicemailClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  RecordingsClient get recordings => _recordings ??= RecordingsClient(_dio, baseUrl: _baseUrl);
+  RecordingsClient get recordings => _recordings ??= RecordingsClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  MessagesClient get messages => _messages ??= MessagesClient(_dio, baseUrl: _baseUrl);
+  MessagesClient get messages => _messages ??= MessagesClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 
-  DiagnosticsClient get diagnostics => _diagnostics ??= DiagnosticsClient(_dio, baseUrl: _baseUrl);
+  DiagnosticsClient get diagnostics => _diagnostics ??= DiagnosticsClient(_dio, baseUrl: _baseUrl, errorLogger: _errorLogger);
 }

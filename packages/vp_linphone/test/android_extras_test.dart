@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vp_linphone/src/messages.g.dart';
 import 'package:vp_linphone/vp_linphone.dart';
@@ -104,6 +105,46 @@ void main() {
     host.ui = UiRequestMsg(kind: UiRequestKindMsg.showIncoming, callId: 'call-2');
     expect(await engine.takeUiRequest(), const VpUiRequest(VpUiRequestKind.showIncoming, 'call-2'));
     await sub.cancel();
+  });
+
+  test('a tapped notice on an iPhone is never taken for a call', () async {
+    host.ui = UiRequestMsg(kind: UiRequestKindMsg.showVoicemail, callId: '');
+    expect(await engine.takeUiRequest(), const VpUiRequest(VpUiRequestKind.showVoicemail, ''));
+    final got = <VpUiRequest>[];
+    final sub = engine.uiRequests.listen(got.add);
+    engine.events.onUiRequest(UiRequestMsg(kind: UiRequestKindMsg.showMessages, callId: ''));
+    await pumpEventQueue();
+    expect(got, const [VpUiRequest(VpUiRequestKind.showMessages, '')]);
+    await sub.cancel();
+  });
+
+  test('a call and a tapped notice, both waiting: the call first, then the tap', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const call = VpUiRequest(VpUiRequestKind.showCall, 'call-5');
+    const tap = VpUiRequest(VpUiRequestKind.showVoicemail, '');
+    final callMsg = UiRequestMsg(kind: UiRequestKindMsg.showCall, callId: 'call-5');
+    final tapMsg = UiRequestMsg(kind: UiRequestKindMsg.showVoicemail, callId: '');
+    // Both told before anything listens, whichever came last; or one told and
+    // the other still with the native side.
+    for (final (told, kept) in [
+      ([callMsg, tapMsg], null),
+      ([tapMsg, callMsg], null),
+      ([callMsg], tapMsg),
+      ([tapMsg], callMsg),
+    ]) {
+      told.forEach(engine.events.onUiRequest);
+      host.ui = kept;
+      final got = <VpUiRequest>[];
+      final sub = engine.uiRequests.listen(got.add);
+      expect(await engine.takeUiRequest(), call);
+      expect(got, isEmpty, reason: 'the call is dealt with first');
+      await pumpEventQueue();
+      expect(got, const [tap]);
+      host.ui = null;
+      expect(await engine.takeUiRequest(), isNull);
+      await sub.cancel();
+    }
   });
 
   test('a cold start: a request before anything listens is kept for takeUiRequest', () async {

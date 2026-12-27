@@ -25,7 +25,7 @@ part 'voicemail_client.g.dart';
 
 @RestApi()
 abstract class VoicemailClient {
-  factory VoicemailClient(Dio dio, {String? baseUrl}) = _VoicemailClient;
+  factory VoicemailClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _VoicemailClient;
 
   /// All, Mine and shared boxes with counts (AppVoicemail)
   @GET('/voicemail/boxes')

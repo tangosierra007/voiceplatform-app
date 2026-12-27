@@ -181,6 +181,11 @@ class IncomingCallUiTest {
             assertFalse(LockScreenPolicy.showOverLock(incoming, s), s.name)
         }
         assertFalse(LockScreenPolicy.showOverLock(incoming, null))
+        // The iPhone's kinds are never a call.
+        for (kind in listOf(UiRequestKindMsg.SHOW_VOICEMAIL, UiRequestKindMsg.SHOW_MESSAGES)) {
+            for (s in CallStateMsg.values()) assertFalse(LockScreenPolicy.showOverLock(kind, s), s.name)
+            assertFalse(LockScreenPolicy.showOverLock(kind, null))
+        }
         val plugin = src("VpLinphonePlugin.kt")
         assertTrue("LockScreenPolicy.showOverLock(request.kind, LinphoneEngine.callState(request.callId))" in plugin)
         // Cleared when the last call ends.

@@ -13,6 +13,8 @@ import 'package:voiceplatform_app/auth/app_lock.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
+import 'package:voiceplatform_app/engine/engine_provider.dart';
+import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/platform/device_keys.dart';
 import 'package:voiceplatform_app/theme/app_theme.dart';
@@ -121,6 +123,37 @@ void main() {
       });
     });
 
+    // Signing out stops the engine, and that ends every call.
+    for (final (what, lose) in <(String, void Function())>[
+      ('missing', () => keys.signError = PlatformException(code: 'no_key')),
+      ('there but the stored session gone', () => store.session = null),
+    ]) {
+      test('$what, with a call up: signed out only after the call', () async {
+        final sp = await settings();
+        fakeAsync((async) {
+          final c = open(async, sp);
+          final engine = c.read(callEngineProvider) as FakeCallEngine;
+          unawaited(engine.start());
+          async.flushMicrotasks();
+          final id = engine.simulateIncoming(remoteNumber: '0491570156');
+          unawaited(engine.answer(id));
+          async.flushMicrotasks();
+          expect(engine.activeCalls, hasLength(1));
+
+          lose();
+          unawaited(c.read(authProvider.notifier).refresh());
+          async.elapse(const Duration(minutes: 5));
+          expect(c.read(authProvider), isA<SignedIn>());
+
+          engine.remoteHangup(id);
+          async.elapse(keyMissingFor + const Duration(seconds: 10));
+          expect(c.read(authProvider), signInAgain);
+          expect(store.session, isNull);
+          c.dispose();
+        });
+      });
+    }
+
     test('back within the minute: still signed in, and a later fault gets a '
         'minute of its own', () async {
       final sp = await settings();
@@ -177,7 +210,7 @@ void main() {
     test('that only can\'t be read now (locked, a busy keystore): still signed '
         'in, and the next refresh works', () async {
       for (final e in <Object>[
-        PlatformException(code: 'keystore', message: 'busy'),
+        PlatformException(code: 'keychain', message: 'Keychain error -25308'),
         PlatformException(code: 'channel-error'),
         StateError('keystore'),
       ]) {

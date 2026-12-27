@@ -1,0 +1,21 @@
+name: no_image_picker_ios
+description: >-
+  Keeps the photo picker out of the iPhone app. flutter_zxing brings it; the app never opens the photo library.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.7
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    implements: image_picker
+    platforms:
+      ios:
+        # Nothing to build or register: no class, no Package.swift, no podspec.
+        ffiPlugin: true

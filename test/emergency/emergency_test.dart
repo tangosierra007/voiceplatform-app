@@ -214,31 +214,34 @@ void main() {
 
   final callNow = find.text('Call 000 now');
 
-  testWidgets('not opened, for any reason: says what to do, and the button '
-      'works again', (tester) async {
-    final asked = await openSheet(tester);
-    for (final (i, e) in [
-      PlatformException(code: 'error'),
-      MissingPluginException(),
-    ].indexed) {
+  for (final p in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('not opened, for any reason: says what to do, and the button '
+        'works again (${p.name})', (tester) async {
+      final asked = await openSheet(tester);
+      for (final (i, e) in [
+        PlatformException(code: 'error'),
+        MissingPluginException(),
+        const DiallerNotOpened(),
+      ].indexed) {
+        await tester.tap(callNow);
+        expect(asked, hasLength(i + 1), reason: 'asked at once');
+        asked.last.completeError(e);
+        await tester.pump();
+        expect(
+          find.text(
+            "For 000, use your phone's own dialler.\n"
+            'It works without the app.',
+          ),
+          findsOneWidget,
+        );
+      }
       await tester.tap(callNow);
-      expect(asked, hasLength(i + 1), reason: 'asked at once');
-      asked.last.completeError(e);
-      await tester.pump();
-      expect(
-        find.text(
-          "For 000, use your phone's own dialler.\n"
-          'It works without the app.',
-        ),
-        findsOneWidget,
-      );
-    }
-    await tester.tap(callNow);
-    asked.last.complete();
-    await tester.pumpAndSettle();
-    expect(find.byType(EmergencySheet), findsNothing);
-    expect(find.text('dial 000'), findsOneWidget);
-  });
+      asked.last.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(EmergencySheet), findsNothing);
+      expect(find.text('dial 000'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(p));
+  }
 
   testWidgets('taps while the dialler opens are ignored, but a phone that '
       'never answers does not leave the button dead', (tester) async {

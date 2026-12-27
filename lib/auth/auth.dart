@@ -30,6 +30,7 @@ import '../features/recents/recents_data.dart'
         recentsFilterProvider,
         voicemailBoxProvider;
 import '../net/api.dart';
+import '../net/api_log.dart';
 import '../platform/device_keys.dart';
 import '../screens/contacts/colleague_detail.dart'
     show
@@ -44,6 +45,7 @@ import '../shell/shell_status.dart';
 import '../theme/theme_preference.dart';
 import 'account_cache.dart';
 import 'app_lock.dart';
+import 'first_run.dart';
 import 'local_wipe.dart';
 import 'pending_sign_out.dart';
 import 'session_store.dart';
@@ -139,14 +141,22 @@ class SignInFailure implements Exception {
   static const unexpected = 'Something went wrong. Start again.';
 
   /// Spec 22, Sign-in item 3: a link for a request this app doesn't hold. Most
-  /// often the phone is the right one and the app was ended meanwhile, and the
-  /// secret went with it.
+  /// often the phone is the right one and the app was ended meanwhile, as iOS
+  /// does while the email is read; the secret goes with it.
   static const notThisPhone =
       'This sign-in link has expired or was opened after the app closed. Ask '
       'for a new one.';
 
   @override
   String toString() => 'SignInFailure($code)';
+}
+
+/// The settings have gone from the phone: from memory too.
+void _settingsCleared(Ref ref) {
+  ref.invalidate(themePreferenceProvider);
+  ref.invalidate(lastKnownShellProvider);
+  ref.invalidate(biometricUnlockProvider);
+  ref.invalidate(fullScreenPromptProvider);
 }
 
 /// Everything else kept on the phone that must go at sign-out.
@@ -157,10 +167,10 @@ final localDataWipersProvider = Provider<List<Future<void> Function()>>(
     // to a new install.
     () async {
       await ref.read(sharedPreferencesProvider).clear();
-      ref.invalidate(themePreferenceProvider);
-      ref.invalidate(lastKnownShellProvider);
-      ref.invalidate(biometricUnlockProvider);
-      ref.invalidate(fullScreenPromptProvider);
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        await ref.read(sharedPreferencesProvider).setBool(installedKey, true);
+      }
+      _settingsCleared(ref);
     },
     // The address-book values held for the scrubber, and the contacts read:
     // signed in again, they are read and registered afresh.
@@ -331,9 +341,14 @@ class AuthController extends Notifier<AuthState> {
     );
   }
 
+  /// iPhone: the keychain is closed from a restart until the first unlock,
+  /// and a call push can start the app in between. True once a read has failed
+  /// with the app not in front, when that may be why.
+  bool _restoreHeld = false;
+
   /// Reads that failed with the app in front are tried again after these
   /// waits: the phone is unlocked, so it is a hiccup.
-  static const _storageWaits = [
+  static const _keychainWaits = [
     Duration(milliseconds: 300),
     Duration(seconds: 1),
     Duration(seconds: 2),
@@ -349,45 +364,50 @@ class AuthController extends Notifier<AuthState> {
   /// in: said after it, if nobody is.
   String? _startNotice;
 
-  /// The storage has not been read yet; [_epoch] when that began.
+  /// The keychain has not been read yet; [_epoch] when that began.
   int? _unreadSince;
 
   Future<void> _restore() =>
       _restoring ??= _readSession().whenComplete(() => _restoring = null);
 
   /// The start screen's "Try again", and each return to the front, until the
-  /// storage has been read or someone has signed in.
+  /// keychain has been read or someone has signed in.
   Future<void> restoreAgain() async {
     if (!ref.mounted || _unreadSince != _epoch) return;
     if (state is AuthStarting) state = const AuthStarting();
     await _restore();
   }
 
-  /// The start screen's "Sign in again": a Keystore key can be gone
+  /// The start screen's "Sign in again" (Android): a Keystore key can be gone
   /// for good, and then neither trying again nor a restart helps.
   Future<void> startOver() async {
     if (!ref.mounted || _unreadSince != _epoch) return;
     await signOutLocally(notice: SignInFailure.signInAgain);
   }
 
-  /// What the phone's storage holds, or null when it can't be read for now. A
-  /// failure is never taken for signed out.
-  Future<({StoredSession? session})?> _readStorage() async {
+  /// What the keychain holds, or Android's Keystore; null when it can't be read
+  /// for now.
+  /// A failure is never taken for signed out.
+  Future<({StoredSession? session})?> _readKeychain() async {
     final epoch = _unreadSince = _epoch;
     for (var i = 0; ; i++) {
+      // Android's Keystore isn't closed before the first unlock.
+      final inFront = defaultTargetPlatform != TargetPlatform.iOS || _inFront;
       try {
         final session = await _store.read();
         if (!ref.mounted || epoch != _epoch) return null;
         _unreadSince = null;
         return (session: session);
-      } catch (_) {}
+      } catch (_) {
+        if (!inFront) _restoreHeld = true;
+      }
       if (!ref.mounted || epoch != _epoch) return null;
       if (!_inFront) break;
-      if (i == _storageWaits.length) {
+      if (i == _keychainWaits.length) {
         if (state is AuthStarting) state = const AuthStarting(unreadable: true);
         break;
       }
-      await Future<void>.delayed(_storageWaits[i]);
+      await Future<void>.delayed(_keychainWaits[i]);
       if (!ref.mounted || epoch != _epoch) return null;
     }
     if (_resumes == null) {
@@ -404,7 +424,7 @@ class AuthController extends Notifier<AuthState> {
     StoredSession? stored;
     final bool unfinished;
     try {
-      final read = await _readStorage();
+      final read = await _readKeychain();
       if (read == null) return;
       stored = read.session;
       unfinished = await _signOutUnfinished(stored);
@@ -420,6 +440,34 @@ class AuthController extends Notifier<AuthState> {
         notice: s is NotSignedIn ? s.notice : _startNotice,
         deviceId: stored?.deviceId,
       );
+    }
+    // Not after a start before the first unlock: iOS may go on showing that run
+    // no settings at all, and a phone in use would look like a new install.
+    if (defaultTargetPlatform == TargetPlatform.iOS && !_restoreHeld) {
+      try {
+        final wiped = await wipeIfNewInstall(
+          prefs: ref.read(sharedPreferencesProvider),
+          store: _store,
+          keys: _keys,
+        );
+        if (wiped) stored = null;
+      } catch (_) {
+        // Couldn't tell, or couldn't wipe: someone else's session is worse
+        // than signing in again.
+        stored = null;
+      }
+      if (stored == null) {
+        try {
+          final cleared = await clearRestoredSettings(
+            prefs: ref.read(sharedPreferencesProvider),
+            store: _store,
+          );
+          if (cleared && ref.mounted) _settingsCleared(ref);
+        } catch (_) {
+          // The keychain isn't open: the next start looks again.
+        }
+      }
+      if (!ref.mounted || epoch != _epoch) return;
     }
     if (stored == null) {
       if (state is AuthStarting) state = NotSignedIn(notice: _startNotice);
@@ -1336,5 +1384,7 @@ Dio buildSessionDio(Ref ref) {
       },
     ),
   );
+  final log = ref.watch(apiLogProvider);
+  if (log != null) dio.interceptors.insert(0, log.interceptor);
   return dio;
 }

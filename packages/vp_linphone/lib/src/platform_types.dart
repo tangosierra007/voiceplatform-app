@@ -25,6 +25,13 @@ enum VpUiRequestKind {
 
   /// The call was answered from the notification: show the in-call screen.
   showCall,
+
+  /// A voicemail notice was tapped (iPhone): Recents, on Voicemail. Names no
+  /// call, so [VpUiRequest.callId] is empty.
+  showVoicemail,
+
+  /// A message notice was tapped (iPhone): Messages. Names no call either.
+  showMessages,
 }
 
 final class VpUiRequest {
@@ -95,4 +102,13 @@ final class VpCallQuality {
 abstract final class VpMergeRefusal {
   static const sameNumber = 'merge_same_number';
   static const hiddenNumber = 'merge_hidden_number';
+}
+
+enum VpCommand { hold, resume, transfer, merge }
+
+/// A command on [callId] that had begun and has failed.
+final class VpCommandFailure {
+  const VpCommandFailure(this.callId, this.command);
+  final String callId;
+  final VpCommand command;
 }

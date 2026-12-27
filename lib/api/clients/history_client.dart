@@ -13,7 +13,7 @@ part 'history_client.g.dart';
 
 @RestApi()
 abstract class HistoryClient {
-  factory HistoryClient(Dio dio, {String? baseUrl}) = _HistoryClient;
+  factory HistoryClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _HistoryClient;
 
   /// Recents from CDRs (AppRecents).
   ///

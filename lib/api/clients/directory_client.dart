@@ -16,7 +16,7 @@ part 'directory_client.g.dart';
 
 @RestApi()
 abstract class DirectoryClient {
-  factory DirectoryClient(Dio dio, {String? baseUrl}) = _DirectoryClient;
+  factory DirectoryClient(Dio dio, {String? baseUrl, ParseErrorLogger? errorLogger}) = _DirectoryClient;
 
   /// Colleagues in the tenant with presence (AppContacts, AppTransfer)
   @GET('/directory/colleagues')

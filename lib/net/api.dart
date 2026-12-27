@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/export.dart';
 import '../auth/auth.dart';
 import '../shell/shell_status.dart';
+import 'api_log.dart';
 import 'test_ca.dart';
 
 export '../api/app_api.dart';
@@ -45,10 +46,20 @@ class ApiConfig {
   /// The `X-VP-App` header every request carries (APP7).
   String get appHeader => '$platform/$appVersion';
 
-  static const defaultBaseUrl = String.fromEnvironment(
+  static const _builtBaseUrl = String.fromEnvironment(
     'VP_API_BASE',
     defaultValue: kReleaseMode ? '' : 'http://10.0.2.2:3000/app/v1',
   );
+
+  /// The iOS simulator shares the Mac's own address; 10.0.2.2 is only the
+  /// Android emulator's name for its host.
+  static String get defaultBaseUrl {
+    if (const bool.hasEnvironment('VP_API_BASE') ||
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return _builtBaseUrl;
+    }
+    return kDebugMode ? 'http://127.0.0.1:3000/app/v1' : '';
+  }
 
   static String platformName(TargetPlatform p) => switch (p) {
     TargetPlatform.iOS => 'ios',
@@ -133,7 +144,8 @@ class AccessTokenNotifier extends Notifier<String?> {
 /// retries; a 426 switches to AppUpdate (see SessionInterceptor).
 final dioProvider = Provider<Dio>(buildSessionDio);
 final appApiProvider = Provider<AppApi>(
-  (ref) => AppApi(ref.watch(dioProvider)),
+  (ref) =>
+      AppApi(ref.watch(dioProvider), errorLogger: ref.watch(apiLogProvider)),
 );
 
 /// `GET /me` could not be asked: signed in from the stored session, but the

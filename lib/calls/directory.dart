@@ -1,13 +1,16 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show RequestOptions, Response;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_contacts/flutter_contacts.dart';
+import 'package:flutter_contacts/flutter_contacts.dart' hide PermissionStatus;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../auth/account_cache.dart';
 import '../diagnostics/scrubber.dart';
 import '../net/api.dart';
+import '../net/api_log.dart';
 import '../net/events.dart';
 import '../net/live_events.dart';
 import '../net/read_each.dart';
@@ -78,15 +81,25 @@ class PresenceNotifier extends Notifier<Map<String, PresenceEntry>> {
   void _onEvent(ServerEvent e) {
     switch (e.type) {
       case 'presence.snapshot':
-        final items = (e.data['items'] as List?) ?? const [];
+        final log = ref.read(apiLogProvider);
+        // Its place in the contract; the event itself has no request.
+        final from = RequestOptions(method: 'GET', path: '/events');
+        final data = log?.follow(e.data, from) ?? e.data;
         try {
+          final items = (data as Map)['items'] as List?;
           state = {
             ...state,
-            for (final p in readEach(items, PresenceEntry.fromJson))
+            for (final p in readEach(items ?? const [], PresenceEntry.fromJson))
               p.extensionValue: p,
           };
-        } catch (_) {
-          // None can be read: what was known stays.
+        } catch (error, s) {
+          // What was known stays.
+          log?.logError(
+            error,
+            s,
+            from,
+            response: Response(requestOptions: from, data: data),
+          );
         }
       case 'presence':
         final p = PresenceEntry.fromJson(e.data);
@@ -178,8 +191,12 @@ String phoneLabelText(PhoneLabel label, String? custom) => switch (label) {
 /// request, and every name and number is registered with the diagnostics
 /// scrubber so no log or crash report can carry it either.
 abstract interface class PhoneContactsSource {
-  /// Granted already; never shows a dialog.
+  /// Granted already, in full or in part; never shows a dialog.
   Future<bool> isGranted();
+
+  /// iPhone (iOS 18 and later): the person let the app see only the contacts
+  /// they picked ("limited access"). Never on Android.
+  Future<bool> isLimited();
 
   /// Shows the system dialog once; true when granted.
   Future<bool> request();
@@ -190,10 +207,22 @@ abstract interface class PhoneContactsSource {
 class DevicePhoneContacts implements PhoneContactsSource {
   const DevicePhoneContacts();
 
+  static bool _readable(PermissionStatus s) => s.isGranted || s.isLimited;
+
   @override
   Future<bool> isGranted() async {
     try {
-      return await Permission.contacts.isGranted;
+      return _readable(await Permission.contacts.status);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> isLimited() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return false;
+    try {
+      return await Permission.contacts.isLimited;
     } catch (_) {
       return false;
     }
@@ -202,7 +231,7 @@ class DevicePhoneContacts implements PhoneContactsSource {
   @override
   Future<bool> request() async {
     try {
-      return (await Permission.contacts.request()).isGranted;
+      return _readable(await Permission.contacts.request());
     } catch (_) {
       return false;
     }

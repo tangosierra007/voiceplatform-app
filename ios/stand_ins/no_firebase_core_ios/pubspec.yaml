@@ -1,0 +1,21 @@
+name: no_firebase_core_ios
+description: >-
+  Keeps Firebase out of the iPhone app. Push there is Apple's own (PushKit and APNs).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.7
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    implements: firebase_core
+    platforms:
+      ios:
+        # Nothing to build or register: no class, no Package.swift, no podspec.
+        ffiPlugin: true

@@ -27,7 +27,10 @@ import '../../tool/mock_server/fixtures.dart' as fx;
 import '../support/app_harness.dart';
 import '../support/phone.dart';
 
-final _phones = TargetPlatformVariant.only(TargetPlatform.android);
+final _both = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
 
 class _Store extends MemorySessionStore {
   _Store([super.session]);
@@ -102,7 +105,7 @@ void main() {
   testWidgets('the phone cannot read its storage at a start: it says so, and '
       'Try again works', (t) async {
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'vp.installed': true});
     final sp = await SharedPreferences.getInstance();
     final store = _Store(const StoredSession(deviceId: 'd1', refreshToken: 'r'))
       ..refuses = true;
@@ -131,13 +134,17 @@ void main() {
     }
     expect(t.takeException(), isNull);
     expect(find.textContaining('signed out'), findsOneWidget);
+    expect(
+      find.textContaining('iPhone'),
+      defaultTargetPlatform == TargetPlatform.iOS ? findsWidgets : findsNothing,
+    );
     store.refuses = false;
     await t.tap(find.text('Try again'));
     await t.pump();
     final c = ProviderScope.containerOf(t.element(find.byType(StartingScreen)));
     expect(c.read(authProvider), isA<SignedIn>());
     await t.pump(const Duration(seconds: 1));
-  }, variant: _phones);
+  }, variant: _both);
 
   test(
     'a session the phone cannot keep is ended on the platform too',
@@ -238,7 +245,7 @@ void main() {
               ? const StoredSession(deviceId: 'd1', refreshToken: 'r')
               : null,
         )..refuses = true;
-        SharedPreferences.setMockInitialValues({});
+        SharedPreferences.setMockInitialValues({'vp.installed': true});
         final c = ProviderContainer(
           retry: (_, _) => null,
           overrides: [
@@ -289,7 +296,7 @@ void main() {
         c.dispose();
         await t.pump(const Duration(minutes: 1));
       },
-      variant: _phones,
+      variant: _both,
     );
   }
 
@@ -317,7 +324,7 @@ void main() {
       expect(find.text(words).hitTestable(), findsOneWidget);
     }
     await t.pumpWidget(const SizedBox());
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('and on the QR page, with no camera as well', (t) async {
     final links = StreamController<Uri>.broadcast();
@@ -340,7 +347,7 @@ void main() {
     expect(find.textContaining(SignInFailure.notThisPhone), findsOneWidget);
     expect(find.textContaining("The camera isn't available"), findsOneWidget);
     await t.pumpWidget(const SizedBox());
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('Back from the licence page, then another address: its code page '
       'opens, not the licence page again', (t) async {
@@ -383,7 +390,7 @@ void main() {
     expect(find.byType(BasicScreen), findsNothing);
     expect(find.byType(CodeScreen), findsOneWidget);
     await t.pumpWidget(const SizedBox());
-  }, variant: _phones);
+  }, variant: _both);
 
   for (final signsIn in [true, false]) {
     testWidgets('the link opened from the licence page: '
@@ -424,7 +431,7 @@ void main() {
       }
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(minutes: 1));
-    }, variant: _phones);
+    }, variant: _both);
   }
 
   testWidgets('a double tap on Send again sends one email, and says nothing', (
@@ -446,7 +453,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(find.textContaining('Wait'), findsNothing);
     await t.pumpWidget(const SizedBox());
-  }, variant: _phones);
+  }, variant: _both);
 
   test('Send again answered after another address was asked for: the last one '
       'counts', () async {
@@ -495,7 +502,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(sent(), 2, reason: 'a new code is another matter');
     await t.pumpWidget(const SizedBox());
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets("a QR code is tried again after an answer that isn't the "
       "platform's", (t) async {
@@ -523,7 +530,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(sent(), 2, reason: 'it says to try again');
     await t.pumpWidget(const SizedBox());
-  }, variant: _phones);
+  }, variant: _both);
 
   test('a late first sign-in with the device id that is in use does not sign '
       'that one out', () async {

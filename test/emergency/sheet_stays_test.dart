@@ -19,7 +19,10 @@ import 'package:vp_linphone/vp_linphone.dart' show VpUiRequest, VpUiRequestKind;
 import '../support/app_harness.dart';
 import '../support/phone.dart';
 
-final _phones = TargetPlatformVariant.only(TargetPlatform.android);
+final _both = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
 
 const _caller = '+61491570006';
 const _other = '+61491570156';
@@ -134,7 +137,7 @@ void main() {
     await _settle(t);
     expect(app.here, Routes.keypad);
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets("the phone's dialler opens from it all the same", (t) async {
     final app = _App(t);
@@ -147,7 +150,7 @@ void main() {
     expect(app.here, Routes.incoming(id));
     expect(app.engine.activeCalls.single.state, CallState.incoming);
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('a double tap on Cancel neither answers nor refuses the call', (
     t,
@@ -167,7 +170,7 @@ void main() {
     ]);
     expect(app.here, Routes.incoming(id));
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('the caller gives up meanwhile: back on the keypad', (t) async {
     final app = _App(t);
@@ -182,7 +185,7 @@ void main() {
     final next = await app.ring(_other);
     expect(app.here, Routes.incoming(next));
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('a call that was up already leaves the user on the keypad', (
     t,
@@ -198,7 +201,7 @@ void main() {
     await app.tap(find.text('Cancel'));
     expect(app.here, Routes.keypad);
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('over Transfer: its caller hangs up, and another rings', (
     t,
@@ -223,7 +226,22 @@ void main() {
     await _settle(t);
     expect(app.here, Routes.keypad);
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
+
+  testWidgets("iPhone: answered on iOS's own screen, the sheet stays, and then "
+      'the call shows', (t) async {
+    final app = _App(t);
+    await app.open();
+    await app.sheet();
+    final id = await app.ring();
+    await app.engine.answer(id);
+    app.ui.out.add(VpUiRequest(VpUiRequestKind.showCall, id));
+    await _settle(t);
+    app.stays();
+    await app.tap(find.text('Cancel'));
+    expect(app.here, Routes.inCall(id));
+    await app.close();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets("Android: opened from the call's own notification, the call "
       'shows', (t) async {
@@ -281,7 +299,7 @@ void main() {
     expect(find.bySemanticsLabel('Answer').hitTestable(), findsOneWidget);
     expect(app.c.read(emergencyOpenProvider), isFalse);
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
 
   testWidgets('a sign-out closes it, as before, and later calls show', (
     t,
@@ -298,7 +316,25 @@ void main() {
     final id = await app.ring();
     expect(app.here, Routes.incoming(id));
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
+
+  testWidgets('a notice was tapped as well: the ringing call comes first', (
+    t,
+  ) async {
+    final app = _App(t);
+    await app.open();
+    await app.sheet();
+    final id = await app.ring();
+    app.ui.out.add(const VpUiRequest(VpUiRequestKind.showMessages, ''));
+    await _settle(t);
+    app.stays();
+    await app.tap(find.text('Cancel'));
+    expect(app.here, Routes.incoming(id));
+    app.engine.remoteHangup(id);
+    await _settle(t);
+    expect(app.here, Routes.messages);
+    await app.close();
+  }, variant: _both);
 
   for (final how in ['Back', 'a swipe down', 'a tap beside it']) {
     testWidgets('closed with $how: the ringing call shows', (t) async {
@@ -323,7 +359,7 @@ void main() {
       expect(find.byType(EmergencySheet), findsNothing);
       expect(app.here, Routes.incoming(id));
       await app.close();
-    }, variant: _phones);
+    }, variant: _both);
   }
 
   testWidgets('one is answered and a second rings: the one ringing shows, then '
@@ -340,5 +376,5 @@ void main() {
     await _settle(t);
     expect(app.here, Routes.inCall(one));
     await app.close();
-  }, variant: _phones);
+  }, variant: _both);
 }

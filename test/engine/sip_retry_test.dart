@@ -101,6 +101,11 @@ class _Auth extends ScriptedAuth {
   void leave() => state = const NotSignedIn();
 }
 
+final bothPhones = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
+
 void main() {
   group('SipRetry', () {
     late DateTime now;
@@ -369,7 +374,7 @@ void main() {
       await pass(t, const Duration(seconds: 6));
       expect(posts(), 2);
       expect(engine.registrationState, RegistrationState.ok);
-    });
+    }, variant: bothPhones);
 
     testWidgets('refused with a call up: opening the app again in the call '
         'waits for its end too', (t) async {
@@ -383,7 +388,27 @@ void main() {
       await pass(t, const Duration(seconds: 6));
       expect(posts(), 2);
       expect(engine.registrationState, RegistrationState.ok);
-    });
+    }, variant: bothPhones);
+
+    testWidgets('iPhone, refused with a call up: a minimum version taken back '
+        'in the call waits for its end too', (t) async {
+      await start(t);
+      final id = engine.simulateIncoming(remoteNumber: '+61491570737');
+      await pass(t, const Duration(seconds: 1));
+      final required = c.read(updateRequiredProvider.notifier);
+      required.set(configWithMinimum('9.0.0'));
+      await pass(t, const Duration(seconds: 1));
+      engine.simulateRefused(RegistrationFailure.forbidden);
+      await pass(t, const Duration(seconds: 1));
+      required.set(null);
+      await pass(t, const Duration(seconds: 30));
+      expect(posts(), 1);
+      expect(engine.activeCalls, hasLength(1));
+      engine.remoteHangup(id);
+      await pass(t, const Duration(seconds: 6));
+      expect(posts(), 2);
+      expect(engine.registrationState, RegistrationState.ok);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('below the minimum version it asks for nothing by itself', (
       t,
@@ -408,7 +433,7 @@ void main() {
       await pass(t, const Duration(seconds: 15));
       expect(engine.registrationState, RegistrationState.ok);
       expect(c.read(notConnectedProvider), isFalse);
-    });
+    }, variant: bothPhones);
 
     testWidgets('the kept account refused: new credentials at once, and it is '
         'the first of the two refusals in 10 minutes', (t) async {
@@ -476,7 +501,7 @@ void main() {
       expect(posts(), 1);
       expect(engine.registrationState, RegistrationState.ok);
       expect(keptAccount!.registers, 1);
-    });
+    }, variant: bothPhones);
 
     // Found by the independent review.
     testWidgets('the kept account refused while its push token is still on the '

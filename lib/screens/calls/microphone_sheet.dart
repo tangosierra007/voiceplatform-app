@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,6 +22,9 @@ import 'incoming_screen.dart' show answerRefused;
 ///
 /// For an incoming call ([answerCallId]) there is no desk phone option: back
 /// from Settings with the microphone on, the call is answered.
+///
+/// iOS normally ends the app when its microphone switch changes, and the sheet
+/// and the call go with it, so on an iPhone the words don't promise either.
 Future<void> showMicrophoneSheet(
   BuildContext context, {
   required String number,
@@ -41,14 +45,36 @@ Future<void> showMicrophoneSheet(
   ),
 );
 
+/// iPhone: a call answered on the lock screen was lost because the microphone is
+/// off. The app wasn't there to say so then, so it does when it next opens.
+Future<void> showLostAnswerSheet(BuildContext context) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useRootNavigator: true,
+      useSafeArea: true,
+      barrierColor: VpPalette.ink900.withValues(alpha: 0.45),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      builder: (_) => const MicrophoneSheet.lostAnswer(),
+    );
+
 class MicrophoneSheet extends ConsumerStatefulWidget {
   const MicrophoneSheet({
     super.key,
-    required this.number,
+    required String this.number,
     this.callerId,
     this.answerCallId,
   });
-  final String number;
+
+  /// Explains a call already lost: nothing to place or answer.
+  const MicrophoneSheet.lostAnswer({super.key})
+    : number = null,
+      callerId = null,
+      answerCallId = null;
+
+  /// Null only for [MicrophoneSheet.lostAnswer].
+  final String? number;
   final CallerId? callerId;
 
   /// Set for an incoming call: answer it instead of placing a call.
@@ -91,28 +117,30 @@ class _MicrophoneSheetState extends ConsumerState<MicrophoneSheet> {
       }
       return;
     }
+    final number = widget.number;
+    if (number == null) return Navigator.of(context).pop();
     final read = ProviderScope.containerOf(context).read;
     final root = Navigator.of(context, rootNavigator: true).context;
     Navigator.of(context).pop();
     if (root.mounted) {
-      await startCallWith(root, read, widget.number, callerId: widget.callerId);
+      await startCallWith(root, read, number, callerId: widget.callerId);
     }
   }
 
-  Future<void> _deskPhone() async {
+  Future<void> _deskPhone(String number) async {
     setState(() {
       _busy = true;
       _message = null;
     });
     try {
       final desk = await ref.read(deskPhoneCallProvider)(
-        widget.number,
+        number,
         widget.callerId,
       );
       if (!mounted) return;
       setState(
         () => _message =
-            '$desk is ringing. Pick it up to call ${formatAuNumber(widget.number)}.',
+            '$desk is ringing. Pick it up to call ${formatAuNumber(number)}.',
       );
     } catch (_) {
       if (mounted) {
@@ -128,6 +156,15 @@ class _MicrophoneSheetState extends ConsumerState<MicrophoneSheet> {
   @override
   Widget build(BuildContext context) {
     final c = context.vp;
+    final number = widget.number;
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    final then = number == null
+        ? '.'
+        : !ios
+        ? '. Come back here and the call starts.'
+        : widget.answerCallId == null
+        ? ', then call again.'
+        : '. This call may end, so call them back.';
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
@@ -176,7 +213,9 @@ class _MicrophoneSheetState extends ConsumerState<MicrophoneSheet> {
             ),
             const SizedBox(height: 14),
             Text(
-              "Without it, people can't hear you on calls. It's only used during a call, never in the background.",
+              number == null
+                  ? "A call you answered was lost because the microphone is off. Until it's on, calls can't be answered on this phone."
+                  : "Without it, people can't hear you on calls. It's only used during a call, never in the background.",
               style: vpMuted(context),
             ),
             const SizedBox(height: 14),
@@ -187,9 +226,9 @@ class _MicrophoneSheetState extends ConsumerState<MicrophoneSheet> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text.rich(
-                const TextSpan(
+                TextSpan(
                   children: [
-                    TextSpan(
+                    const TextSpan(
                       text: 'In Settings:',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
@@ -197,7 +236,8 @@ class _MicrophoneSheetState extends ConsumerState<MicrophoneSheet> {
                       ),
                     ),
                     TextSpan(
-                      text: ' VoicePlatform, then turn on Microphone. Come back here and the call starts.',
+                      text:
+                          ' VoicePlatform, then turn on Microphone$then',
                     ),
                   ],
                 ),
@@ -224,14 +264,22 @@ class _MicrophoneSheetState extends ConsumerState<MicrophoneSheet> {
               onPressed: () => ref.read(micPermissionProvider).openSettings(),
             ),
             const SizedBox(height: 14),
-            if (widget.answerCallId == null)
+            if (number == null)
+              VpButton(
+                label: 'Not now',
+                kind: VpButtonKind.ghost,
+                large: false,
+                height: VpSize.controlHeight,
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
+            else if (widget.answerCallId == null)
               VpButton(
                 label: 'Call from my desk phone instead',
                 kind: VpButtonKind.ghost,
                 large: false,
                 height: VpSize.controlHeight,
                 busy: _busy,
-                onPressed: _deskPhone,
+                onPressed: () => _deskPhone(number),
               ),
             const SizedBox(height: 24),
           ],

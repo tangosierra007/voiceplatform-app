@@ -1,10 +1,13 @@
 import 'dart:async' show Timer;
 
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:permission_handler/permission_handler.dart';
+import 'package:vp_linphone/vp_linphone.dart'
+    show VpCommandFailure, VpLinphoneEngine;
 
 import '../auth/version.dart' show updateRequiredProvider;
 import '../emergency/emergency.dart';
@@ -13,6 +16,7 @@ import '../nav/routes.dart' show isCallRoute, routerProvider;
 import '../net/api.dart';
 import '../screens/calls/call_widgets.dart' show callNoticeProvider;
 import '../screens/calls/microphone_sheet.dart';
+import 'dial_only.dart';
 import 'me_state.dart';
 
 /// RECORD_AUDIO: asked once at sign-in, after notifications and before the
@@ -21,10 +25,14 @@ import 'me_state.dart';
 abstract interface class MicPermission {
   Future<bool> isGranted();
 
+  /// Refused, so that only Settings can turn it on. False while it hasn't
+  /// been asked for. Told apart on an iPhone only.
+  Future<bool> isRefused();
+
   /// Asks the system once; true when granted.
   Future<bool> request();
 
-  /// The app's page in Android Settings.
+  /// The app's page in the phone's Settings.
   Future<void> openSettings();
 
   /// POST_NOTIFICATIONS (Android 13+), asked once after sign-in: without it
@@ -33,7 +41,8 @@ abstract interface class MicPermission {
 
   /// BLUETOOTH_CONNECT (Android 12+), asked once a call connects (never
   /// before answering), so headsets and car kits can carry it. Refusing
-  /// leaves the earpiece and speaker.
+  /// leaves the earpiece and speaker. Nothing to ask on an iPhone: call audio
+  /// over Bluetooth needs no permission there.
   Future<void> requestBluetooth();
 }
 
@@ -42,6 +51,18 @@ class DeviceMicPermission implements MicPermission {
 
   @override
   Future<bool> isGranted() => Permission.microphone.isGranted;
+
+  /// On an iPhone permission_handler says "denied" for "not asked yet".
+  @override
+  Future<bool> isRefused() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return false;
+    try {
+      final s = await Permission.microphone.status;
+      return s.isPermanentlyDenied || s.isRestricted;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// A prompt already open (Answer while the sign-in ask is up) makes
   /// permission_handler throw; then the answer is whatever is granted now.
@@ -68,6 +89,7 @@ class DeviceMicPermission implements MicPermission {
 
   @override
   Future<void> requestBluetooth() async {
+    if (defaultTargetPlatform == TargetPlatform.iOS) return;
     try {
       if (!await Permission.bluetoothConnect.isGranted) {
         await Permission.bluetoothConnect.request();
@@ -128,6 +150,30 @@ class CallBookNotifier extends Notifier<CallBook> {
   void endTransfer() => state = state.copyWith(clearTransfer: true);
 }
 
+/// Holds, resumes, transfers and merges that the engine had accepted and that
+/// then failed. Only `CallFlow` says them, so each is said once. Only the
+/// iPhone's engine sends any: Android's and the fake never do.
+final commandFailuresProvider = Provider<Stream<VpCommandFailure>>((ref) {
+  final engine = ref.watch(callEngineProvider);
+  return engine is VpLinphoneEngine
+      ? engine.commandFailures
+      : const Stream.empty();
+});
+
+/// True, and said, when this is a test build that may not call [number]
+/// ([dialOnlyProvider]). Asked after the emergency check.
+bool refusedByTestBuild(
+  BuildContext context,
+  ProviderRead read,
+  String number,
+) {
+  if (mayDial(read(dialOnlyProvider), number)) return false;
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    const SnackBar(content: Text("This test build can't call that number.")),
+  );
+  return true;
+}
+
 /// Places a call from any screen (keypad, Recents, contacts, add call).
 ///
 /// 1. Emergency numbers go to AppEmergency and the phone's dialler, before
@@ -142,8 +188,8 @@ Future<String?> startCall(
   CallerId? callerId,
 }) => startCallWith(
   context,
-  // Not ref.read: the engine may answer after the call screen has taken the
-  // place of this widget.
+  // Not ref.read: on an iPhone the engine answers once CallKit has let the call
+  // out, and by then the call screen has taken the place of this widget.
   ProviderScope.containerOf(context, listen: false).read,
   number,
   callerId: callerId,
@@ -196,6 +242,7 @@ Future<String?> startCallWith(
     await sheet;
     return null;
   }
+  if (refusedByTestBuild(context, read, number)) return null;
   // APP7: only the call that was up when the update became required goes on.
   if (read(updateRequiredProvider) != null) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -203,8 +250,8 @@ Future<String?> startCallWith(
     );
     return null;
   }
-  // Kept from here: the call can be refused once its call screen is up, and
-  // the screen the call was made from has gone by then.
+  // Kept from here: an iPhone can refuse the call once the call screen is up,
+  // and the screen the call was made from has gone by then.
   final messenger = ScaffoldMessenger.maybeOf(context);
   // Over before any sheet: the call can be made again from there.
   final last = read(_placingProvider);
@@ -302,6 +349,10 @@ typedef DeskPhoneCall = Future<String> Function(
 
 final deskPhoneCallProvider = Provider<DeskPhoneCall>((ref) {
   return (number, callerId) async {
+    // The platform would make the call, so the engine never sees it.
+    if (!mayDial(ref.read(dialOnlyProvider), number)) {
+      throw const InvalidState('This test build may not call that number');
+    }
     final r = await ref
         .read(appApiProvider)
         .calls

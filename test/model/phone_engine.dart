@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:call_engine/call_engine.dart';
 import 'package:voiceplatform_app/engine/kept_account.dart';
+import 'package:vp_linphone/vp_linphone.dart' show VpCommand, VpCommandFailure;
 
 /// One thing the app asked of a call.
 class Asked {
@@ -43,7 +44,7 @@ class PhoneEngine implements CallEngine {
   final Random random;
   final DateTime Function() now;
 
-  /// The iPhone's rules where they differ. Its runs come with its engine.
+  /// The iPhone's rules where they differ.
   final bool ios;
 
   /// Whether the platform takes this sign-in.
@@ -68,6 +69,7 @@ class PhoneEngine implements CallEngine {
   final _calls = StreamController<CallSnapshot>.broadcast();
   final _registration = StreamController<RegistrationEvent>.broadcast();
   final _audio = StreamController<AudioState>.broadcast();
+  final failures = StreamController<VpCommandFailure>.broadcast();
   final _native = <String, _Call>{};
   final _heard = <String, CallSnapshot>{};
   final _timers = <Timer>{};
@@ -263,13 +265,16 @@ class PhoneEngine implements CallEngine {
     throw const InvalidState('refused');
   }
 
-  /// Accepted, and refused by the far end afterwards. Android's engine says
-  /// nothing of it.
-  bool _willFail(_Call c, void Function() after) {
+  /// Accepted, and refused by the far end afterwards. Only the iPhone says so.
+  bool _willFail(_Call c, VpCommand command, void Function() after) {
     if (!failNext) return false;
     failNext = false;
     later(_lag(400), () {
       if (!_native.containsKey(c.id)) return;
+      if (ios) {
+        final id = c.id;
+        _up(() => failures.add(VpCommandFailure(id, command)));
+      }
       after();
     });
     return true;
@@ -384,7 +389,7 @@ class PhoneEngine implements CallEngine {
       }
       return;
     }
-    if (_willFail(c, () => _set(c, CallState.connected))) {
+    if (_willFail(c, VpCommand.hold, () => _set(c, CallState.connected))) {
       if (ios) _set(c, CallState.heldByMe);
       return;
     }
@@ -400,7 +405,7 @@ class PhoneEngine implements CallEngine {
     final c = _call(callId);
     _in(c, {CallState.heldByMe});
     _mayRefuse();
-    if (_willFail(c, () {})) return;
+    if (_willFail(c, VpCommand.resume, () {})) return;
     if (c.merged) {
       for (final o in _native.values.where((o) => o.merged)) {
         _set(o, CallState.connected);
@@ -436,7 +441,7 @@ class PhoneEngine implements CallEngine {
       final c = _call(callId);
       if (c.state == CallState.incoming) throw const InvalidState('ringing');
       _mayRefuse();
-      if (_willFail(c, () {})) return;
+      if (_willFail(c, VpCommand.transfer, () {})) return;
       later(_lag(400), () => _end(c, EndReason.local));
     });
   }
@@ -449,7 +454,11 @@ class PhoneEngine implements CallEngine {
         _in(consult, {CallState.connected, CallState.heldByMe});
         _mayRefuse();
         _set(c, CallState.transferring);
-        final failed = _willFail(c, () => _set(c, CallState.heldByMe));
+        final failed = _willFail(
+          c,
+          VpCommand.transfer,
+          () => _set(c, CallState.heldByMe),
+        );
         if (failed) return;
         later(_lag(400), () {
           _end(consult, EndReason.local);
@@ -466,7 +475,7 @@ class PhoneEngine implements CallEngine {
         _in(a, ok);
         _in(b, ok);
         _mayRefuse();
-        if (_willFail(a, () {})) return;
+        if (_willFail(a, VpCommand.merge, () {})) return;
         for (final c in [a, b]) {
           c.merged = true;
           if (c.state != CallState.connected) _set(c, CallState.connected);

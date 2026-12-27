@@ -9,6 +9,7 @@ import 'call_diagnostics.dart';
 import 'incoming_headers.dart';
 import 'messages.g.dart';
 import 'platform_types.dart';
+import 'push_channel.dart';
 
 /// Maps liblinphone's record volume (dBm0) to the 0..1 waveform level:
 /// -60 dBm0 and below is 0, 0 dBm0 is 1, linear in between.
@@ -98,7 +99,11 @@ final class VpLinphoneEngine implements CallEngine {
   @override
   Future<String> call(String number, {String? callerId}) {
     if (isEmergencyNumber(number)) return Future.error(const EmergencyNumberUseDialler());
-    return _guard(() => _host.call(number, callerId));
+    return _guard(() async {
+      final id = await _host.call(number, callerId);
+      await _whenSent(id);
+      return id;
+    });
   }
 
   @override
@@ -246,15 +251,28 @@ final class VpLinphoneEngine implements CallEngine {
   /// from the full-screen intent) is not lost.
   void _onUiRequest(UiRequestMsg m) {
     final r = _uiFrom(m);
+    final tap = _isTap(r);
     if (_ui.hasListener) {
-      _held = null;
+      if (tap) {
+        _heldTap = null;
+      } else {
+        _held = null;
+      }
       _ui.add(r);
+    } else if (tap) {
+      _heldTap = r;
     } else {
       _held = r;
     }
   }
 
+  /// A call's request and a tapped notice are kept apart: neither may take the
+  /// other's place.
   VpUiRequest? _held;
+  VpUiRequest? _heldTap;
+
+  static bool _isTap(VpUiRequest r) =>
+      r.kind == VpUiRequestKind.showVoicemail || r.kind == VpUiRequestKind.showMessages;
 
   static VpPushMessage? _pushFrom(PushMsg m) {
     final type = switch (m.type) {
@@ -268,10 +286,74 @@ final class VpLinphoneEngine implements CallEngine {
     return VpPushMessage(type, m.pushId, sentAt: m.sentAt == null ? null : DateTime.tryParse(m.sentAt!)?.toUtc());
   }
 
-  static VpUiRequest _uiFrom(UiRequestMsg m) => VpUiRequest(
-    m.kind == UiRequestKindMsg.showIncoming ? VpUiRequestKind.showIncoming : VpUiRequestKind.showCall,
-    m.callId,
+  static VpUiRequest _uiFrom(UiRequestMsg m) => VpUiRequest(switch (m.kind) {
+    UiRequestKindMsg.showIncoming => VpUiRequestKind.showIncoming,
+    UiRequestKindMsg.showCall => VpUiRequestKind.showCall,
+    UiRequestKindMsg.showVoicemail => VpUiRequestKind.showVoicemail,
+    UiRequestKindMsg.showMessages => VpUiRequestKind.showMessages,
+  }, m.callId);
+
+  // ------------------------------------------------------------ iPhone extras
+
+  /// `MicrophoneChannel` in Swift, which the Pigeon API that Android shares has
+  /// no part in.
+  static const _iphone = MethodChannel('voiceplatform/microphone');
+
+  /// iPhone: CallKit must accept a call before it goes out, and iOS can refuse.
+  /// Until then the call shows as dialling. Then [call] throws like any other
+  /// call that didn't start, with the same codes, also when the phone didn't
+  /// register in time. Hung up while it waits, it isn't an error.
+  Future<void> _whenSent(String callId) async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    try {
+      await _iphone.invokeMethod<void>('whenSent', callId);
+    } on MissingPluginException {
+      // Tests with no iPhone behind them.
+    }
+  }
+
+  /// The app must be updated: the calls that are up may finish, and new ones are
+  /// refused by the engine itself, a call from a contact's card or a car too.
+  /// [register] turns it off again. Nothing happens on Android, which has no
+  /// such call yet: there the app declines a new call once it hears of it.
+  Future<void> refuseNewCalls(bool on) async {
+    try {
+      await _iphone.invokeMethod<void>('refuseNewCalls', on);
+    } on MissingPluginException {
+      // Android.
+    } on PlatformException {
+      // As if it weren't there.
+    }
+  }
+
+  /// A hold, resume, transfer or merge that the engine had accepted and that then
+  /// failed: the far end refused it, or didn't answer in 10 seconds. The call's
+  /// state is right already. iPhone only.
+  Stream<VpCommandFailure> get commandFailures => _failures.stream;
+
+  late final _failures = StreamController<VpCommandFailure>.broadcast(
+    onListen: () => PushChannel.listen(_iphone, 'onCommandFailed', _onCommandFailed),
+    onCancel: () => PushChannel.stop(_iphone, 'onCommandFailed', _onCommandFailed),
   );
+
+  void _onCommandFailed(Object? m) {
+    if (m is! Map) return;
+    final (id, command) = (m['callId'], VpCommand.values.asNameMap()[m['command']]);
+    if (id is String && command != null) _failures.add(VpCommandFailure(id, command));
+  }
+
+  /// A push has put a call on the screen that isn't in [calls] yet: the user can
+  /// answer it before the platform sends it. Whatever records must stop now.
+  /// iPhone only.
+  Stream<void> get callsComing => _coming.stream;
+
+  late final _coming = StreamController<void>.broadcast(
+    onListen: () => PushChannel.listen(_push, 'onCallComing', _onCallComing),
+    onCancel: () => PushChannel.stop(_push, 'onCallComing', _onCallComing),
+  );
+  static const _push = MethodChannel(PushChannel.name);
+
+  void _onCallComing(Object? _) => _coming.add(null);
 
   // ------------------------------------------------------------ Android extras (WS4)
 
@@ -288,19 +370,36 @@ final class VpLinphoneEngine implements CallEngine {
   ];
 
   /// Screen requests from the incoming-call notification (the route hook for
-  /// AppIncoming and AppInCall).
+  /// AppIncoming and AppInCall) and, on an iPhone, from a tapped notice.
   Stream<VpUiRequest> get uiRequests => _ui.stream;
 
   /// The request the app was launched with (a cold start from the
   /// notification), once; null when there is none.
+  ///
+  /// On an iPhone a call and a tapped notice can both be waiting. The call is the
+  /// answer, and the tap follows on [uiRequests], so its tab opens after the
+  /// call.
   Future<VpUiRequest?> takeUiRequest() async {
-    final held = _held;
-    if (held != null) {
-      _held = null;
-      return held;
+    var call = _held;
+    var tap = _heldTap;
+    _held = _heldTap = null;
+    // An iPhone may still have the other of the two.
+    if (call == null || defaultTargetPlatform == TargetPlatform.iOS) {
+      try {
+        final m = await _guard(_host.takeUiRequest);
+        final asked = m == null ? null : _uiFrom(m);
+        if (asked != null && _isTap(asked)) {
+          tap = asked;
+        } else {
+          call ??= asked;
+        }
+      } on CallEngineError {
+        if (call == null && tap == null) rethrow;
+      }
     }
-    final m = await _guard(_host.takeUiRequest);
-    return m == null ? null : _uiFrom(m);
+    // Once the caller has dealt with the call.
+    if (call != null && tap != null) Timer.run(() => _ui.add(tap!));
+    return call ?? tap;
   }
 
   /// Call ids shown as a heads-up notification because Android 14+ refused
@@ -350,6 +449,14 @@ final class VpLinphoneEngine implements CallEngine {
 
   /// Deletes the kept account from the phone (the sign-out wipe).
   Future<void> forgetKeptAccount() => _guard(_host.forgetKeptAccount);
+
+  /// iPhone: how many lines the user has. With more than one, the system's call
+  /// screen says which was called. Kept until the sign-out.
+  Future<void> userHasLines(int count) => PushChannel.tellLines(count);
+
+  /// iPhone: one of the app's own lines, among the engine's in the call log.
+  static Future<void> addToCallLog(String line, {required bool signingIn}) =>
+      PushChannel.addToCallLog(line, signingIn: signingIn);
 
   static DateTime? _time(int? ms) => ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
 }
