@@ -647,7 +647,9 @@ class MockServer {
       );
     }
     if (state.rotated) {
-      // Reuse of an old refresh token revokes the device (theft signal).
+      // Reuse of an old refresh token revokes the device (theft signal). The platform
+      // makes one exception, for a lost answer, up to 24 hours. This server doesn't:
+      // the app may never count on it.
       _refreshTokens.removeWhere((_, s) => s.email == state.email);
       return r.json(401, {
         'error': 'device_revoked',

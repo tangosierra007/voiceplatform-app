@@ -72,7 +72,12 @@ abstract class SigninClient {
   /// New access token; rotates the refresh token.
   ///
   /// Signed with the device key. Re-checks the licence (APP3), the device's revocation and.
-  /// the minimum version. Reuse of an old refresh token revokes the device.
+  /// the minimum version. Reuse of an old refresh token revokes the device, with one exception.
+  /// for a lost answer (decisions 505 and 511): for 24 hours after a rotation, the refresh.
+  /// token that rotation spent, sent again with a valid signature from the same device's key.
+  /// while its replacement has never been used and has not expired, answers 200 with that same.
+  /// replacement and no new rotation, after the same checks as a refresh; the access token is.
+  /// the rotation's own while it is live, else a new one.
   @POST('/auth/refresh')
   Future<Tokens> postAuthRefresh({
     @Body() required RefreshInput body,
