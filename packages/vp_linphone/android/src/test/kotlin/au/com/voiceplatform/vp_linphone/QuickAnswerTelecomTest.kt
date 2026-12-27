@@ -30,6 +30,7 @@ class QuickAnswerTelecomTest {
         muted = false,
         encrypted = false,
         hdAudio = false,
+        merged = false,
     )
 
     private fun connect(id: String) {

@@ -326,6 +326,8 @@ struct CallMsg: Hashable, CustomStringConvertible {
   /// Outgoing calls: X-VP-Caller-Applied from the platform's 18x or 200
   /// (follow-up 51), raw; parsed on the Dart side.
   var headerCallerApplied: String? = nil
+  /// In the conference that this phone mixes for a merge.
+  var merged: Bool
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -346,6 +348,7 @@ struct CallMsg: Hashable, CustomStringConvertible {
     let headerRepeat: String? = nilOrValue(pigeonVar_list[13])
     let headerLastAnswered: String? = nilOrValue(pigeonVar_list[14])
     let headerCallerApplied: String? = nilOrValue(pigeonVar_list[15])
+    let merged = pigeonVar_list[16] as! Bool
 
     return CallMsg(
       id: id,
@@ -363,7 +366,8 @@ struct CallMsg: Hashable, CustomStringConvertible {
       headerAlsoRinging: headerAlsoRinging,
       headerRepeat: headerRepeat,
       headerLastAnswered: headerLastAnswered,
-      headerCallerApplied: headerCallerApplied
+      headerCallerApplied: headerCallerApplied,
+      merged: merged
     )
   }
   func toList() -> [Any?] {
@@ -384,13 +388,14 @@ struct CallMsg: Hashable, CustomStringConvertible {
       headerRepeat,
       headerLastAnswered,
       headerCallerApplied,
+      merged,
     ]
   }
   static func == (lhs: CallMsg, rhs: CallMsg) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.incoming, rhs.incoming) && MessagesPigeonInternal.deepEquals(lhs.state, rhs.state) && MessagesPigeonInternal.deepEquals(lhs.remoteNumber, rhs.remoteNumber) && MessagesPigeonInternal.deepEquals(lhs.remoteName, rhs.remoteName) && MessagesPigeonInternal.deepEquals(lhs.startedAtMs, rhs.startedAtMs) && MessagesPigeonInternal.deepEquals(lhs.connectedAtMs, rhs.connectedAtMs) && MessagesPigeonInternal.deepEquals(lhs.muted, rhs.muted) && MessagesPigeonInternal.deepEquals(lhs.encrypted, rhs.encrypted) && MessagesPigeonInternal.deepEquals(lhs.hdAudio, rhs.hdAudio) && MessagesPigeonInternal.deepEquals(lhs.endReason, rhs.endReason) && MessagesPigeonInternal.deepEquals(lhs.headerCalled, rhs.headerCalled) && MessagesPigeonInternal.deepEquals(lhs.headerAlsoRinging, rhs.headerAlsoRinging) && MessagesPigeonInternal.deepEquals(lhs.headerRepeat, rhs.headerRepeat) && MessagesPigeonInternal.deepEquals(lhs.headerLastAnswered, rhs.headerLastAnswered) && MessagesPigeonInternal.deepEquals(lhs.headerCallerApplied, rhs.headerCallerApplied)
+    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.incoming, rhs.incoming) && MessagesPigeonInternal.deepEquals(lhs.state, rhs.state) && MessagesPigeonInternal.deepEquals(lhs.remoteNumber, rhs.remoteNumber) && MessagesPigeonInternal.deepEquals(lhs.remoteName, rhs.remoteName) && MessagesPigeonInternal.deepEquals(lhs.startedAtMs, rhs.startedAtMs) && MessagesPigeonInternal.deepEquals(lhs.connectedAtMs, rhs.connectedAtMs) && MessagesPigeonInternal.deepEquals(lhs.muted, rhs.muted) && MessagesPigeonInternal.deepEquals(lhs.encrypted, rhs.encrypted) && MessagesPigeonInternal.deepEquals(lhs.hdAudio, rhs.hdAudio) && MessagesPigeonInternal.deepEquals(lhs.endReason, rhs.endReason) && MessagesPigeonInternal.deepEquals(lhs.headerCalled, rhs.headerCalled) && MessagesPigeonInternal.deepEquals(lhs.headerAlsoRinging, rhs.headerAlsoRinging) && MessagesPigeonInternal.deepEquals(lhs.headerRepeat, rhs.headerRepeat) && MessagesPigeonInternal.deepEquals(lhs.headerLastAnswered, rhs.headerLastAnswered) && MessagesPigeonInternal.deepEquals(lhs.headerCallerApplied, rhs.headerCallerApplied) && MessagesPigeonInternal.deepEquals(lhs.merged, rhs.merged)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -411,10 +416,11 @@ struct CallMsg: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: headerRepeat, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: headerLastAnswered, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: headerCallerApplied, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: merged, hasher: &hasher)
   }
 
   public var description: String {
-    return "CallMsg(id: \(String(describing: id)), incoming: \(String(describing: incoming)), state: \(String(describing: state)), remoteNumber: \(String(describing: remoteNumber)), remoteName: \(String(describing: remoteName)), startedAtMs: \(String(describing: startedAtMs)), connectedAtMs: \(String(describing: connectedAtMs)), muted: \(String(describing: muted)), encrypted: \(String(describing: encrypted)), hdAudio: \(String(describing: hdAudio)), endReason: \(String(describing: endReason)), headerCalled: \(String(describing: headerCalled)), headerAlsoRinging: \(String(describing: headerAlsoRinging)), headerRepeat: \(String(describing: headerRepeat)), headerLastAnswered: \(String(describing: headerLastAnswered)), headerCallerApplied: \(String(describing: headerCallerApplied)))"
+    return "CallMsg(id: \(String(describing: id)), incoming: \(String(describing: incoming)), state: \(String(describing: state)), remoteNumber: \(String(describing: remoteNumber)), remoteName: \(String(describing: remoteName)), startedAtMs: \(String(describing: startedAtMs)), connectedAtMs: \(String(describing: connectedAtMs)), muted: \(String(describing: muted)), encrypted: \(String(describing: encrypted)), hdAudio: \(String(describing: hdAudio)), endReason: \(String(describing: endReason)), headerCalled: \(String(describing: headerCalled)), headerAlsoRinging: \(String(describing: headerAlsoRinging)), headerRepeat: \(String(describing: headerRepeat)), headerLastAnswered: \(String(describing: headerLastAnswered)), headerCallerApplied: \(String(describing: headerCallerApplied)), merged: \(String(describing: merged)))"
   }
 }
 

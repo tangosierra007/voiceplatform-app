@@ -97,7 +97,7 @@ const account = SipAccount(
   push: PushParams(provider: 'fcm', prid: 'token-1', param: 'voiceplatform-app'),
 );
 
-CallMsg msg(String id, CallStateMsg state, {bool incoming = false, EndReasonMsg? end}) => CallMsg(
+CallMsg msg(String id, CallStateMsg state, {bool incoming = false, bool merged = false, EndReasonMsg? end}) => CallMsg(
   id: id,
   incoming: incoming,
   state: state,
@@ -108,6 +108,7 @@ CallMsg msg(String id, CallStateMsg state, {bool incoming = false, EndReasonMsg?
   muted: false,
   encrypted: true,
   hdAudio: true,
+  merged: merged,
   endReason: end,
   headerCalled: incoming ? '+61355501201;label="Sales group"' : null,
   headerRepeat: incoming ? '3' : null,
@@ -339,9 +340,10 @@ void main() {
   test('outgoing calls have no IncomingInfo; flags pass through', () async {
     final got = <CallSnapshot>[];
     final sub = engine.calls.listen(got.add);
-    engine.events.onCall(msg('call-2', CallStateMsg.connected));
+    engine.events.onCall(msg('call-2', CallStateMsg.connected, merged: true));
     await pumpEventQueue();
     expect(got.single.incoming, isNull);
+    expect(got.single.merged, isTrue);
     expect(got.single.encrypted, isTrue);
     expect(got.single.hdAudio, isTrue);
     expect(got.single.connectedAt, isNotNull);

@@ -111,6 +111,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   public var repeatCount: String?
   public var lastAnswered: String?
   public var callerApplied: String?
+  /// In a merge, live or on hold.
+  public var merged = false
 }
 
 /// The Core and the account, as the calls need them.
@@ -1119,6 +1121,14 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       t.state = shown
       publish(t)
     }
+    // Two live calls are live before a merge and after it, so no state says it. For
+    // the app only: nothing changes for CallKit.
+    for t in calls where !t.isHidden && t.state != .ended && !t.awaitingMedia {
+      let call = snapshot(t)
+      if call.merged == t.saidMerged { continue }
+      t.saidMerged = call.merged
+      host?.emit(call)
+    }
   }
 
   /// On hold until the sound runs again. An offer on its way, ours or theirs,
@@ -1771,6 +1781,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     var saidConnecting = false
     var saidConnected = false
     var saidHeld = false
+    var saidMerged = false
 
     lazy var enforcer = MediaSecurity.Enforcer(call: self, scheduler: owner.scheduler)
 
@@ -1871,6 +1882,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   private func publish(_ t: Tracked) {
     if t.isHidden { return }
     let call = snapshot(t)
+    t.saidMerged = call.merged
     report(t, call)
     host?.callsChanged()
     if !t.awaitingMedia { host?.emit(call) }
@@ -1924,7 +1936,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       alsoRinging: t.alsoRinging,
       repeatCount: t.repeatCount,
       lastAnswered: t.lastAnswered,
-      callerApplied: t.callerApplied)
+      callerApplied: t.callerApplied,
+      merged: !ended && t.leg.merged != .none)
   }
 
   private func snapshot(_ w: Waiting, ended: VpEndReason? = nil) -> EngineCallSnapshot {

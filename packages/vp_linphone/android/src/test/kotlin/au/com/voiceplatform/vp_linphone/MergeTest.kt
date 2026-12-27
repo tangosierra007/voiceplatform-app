@@ -34,4 +34,13 @@ class MergeTest {
         assertTrue("val (first, second) = if (plan.reversed) b to a else a to b" in merge)
         assertEquals(2, Regex("""addParticipant\((call|other)\) != 0""").findAll(merge).count())
     }
+
+    /** The app ends a merged call for everybody, so it has to hear of the merge. */
+    @Test
+    fun theAppHearsOfAMergeAndOfItsEnd() {
+        assertTrue(merge.indexOf("emitMerges()") > merge.lastIndexOf("addParticipant("))
+        val changed = engine.substringAfter("    private fun onCallState(").substringBefore("    /** The call's liblinphone state")
+        assertTrue(changed.indexOf("emitMerges()") > changed.lastIndexOf("emitCall(t)"))
+        assertTrue("merged = t.state != CallStateMsg.ENDED && isMerged(call)" in engine)
+    }
 }

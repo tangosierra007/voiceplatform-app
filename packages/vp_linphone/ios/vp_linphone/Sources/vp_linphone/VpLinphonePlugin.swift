@@ -422,7 +422,7 @@ extension EngineCallSnapshot {
       startedAtMs: Self.millis(startedAt), connectedAtMs: connectedAt.map(Self.millis), muted: muted,
       encrypted: encrypted, hdAudio: hdAudio, endReason: endReason?.message, headerCalled: called,
       headerAlsoRinging: alsoRinging, headerRepeat: repeatCount, headerLastAnswered: lastAnswered,
-      headerCallerApplied: callerApplied)
+      headerCallerApplied: callerApplied, merged: merged)
   }
 
   private static func millis(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }

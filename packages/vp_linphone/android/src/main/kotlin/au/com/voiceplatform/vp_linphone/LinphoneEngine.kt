@@ -16,6 +16,7 @@ import org.linphone.core.AudioDevice
 import org.linphone.core.AuthInfo
 import org.linphone.core.Call
 import org.linphone.core.CallParams
+import org.linphone.core.Conference
 import org.linphone.core.Core
 import org.linphone.core.CoreListenerStub
 import org.linphone.core.Factory
@@ -120,6 +121,7 @@ object LinphoneEngine {
         var hdrRepeat: String? = null
         var hdrLastAnswered: String? = null
         var hdrCallerApplied: String? = null
+        var saidMerged = false
         var announced = false
         var answering = false
         val retry = MediaSecurity.Retry()
@@ -1158,6 +1160,19 @@ object LinphoneEngine {
             }
         }
         log("merge ${a.id} ${b.id}")
+        emitMerges()
+    }
+
+    /**
+     * In the conference this phone mixes. The first test is liblinphone's own: a
+     * call that has come out of a conference may still name it. As on the iPhone.
+     */
+    private fun isMerged(call: Call): Boolean =
+        call.params.localConferenceMode && call.conference?.state == Conference.State.Created
+
+    /** Two live calls are live before a merge and after it, so no state says it. */
+    private fun emitMerges() {
+        calls.values.filter { it.state != CallStateMsg.ENDED && isMerged(it.call) != it.saidMerged }.forEach { emitCall(it) }
     }
 
     private fun leg(t: Tracked) =
@@ -1688,6 +1703,7 @@ object LinphoneEngine {
             headerRepeat = t.hdrRepeat,
             headerLastAnswered = t.hdrLastAnswered,
             headerCallerApplied = t.hdrCallerApplied,
+            merged = t.state != CallStateMsg.ENDED && isMerged(call),
         )
     }
 
@@ -1705,6 +1721,7 @@ object LinphoneEngine {
 
     private fun emitCall(t: Tracked) {
         val msg = snapshot(t)
+        t.saidMerged = msg.merged
         appContext?.let { TelecomBridge.onSnapshot(it, msg) }
         updateService()
         // A waiting call rings properly once no other call is up.
@@ -1817,6 +1834,7 @@ object LinphoneEngine {
             }
         }
         emitCall(t)
+        emitMerges()
     }
 
     /** The call's liblinphone state while it is tracked and not ended, else null. */

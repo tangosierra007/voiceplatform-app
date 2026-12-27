@@ -406,7 +406,7 @@ import XCTest
     host.mergeRefused = false
     host.order = []
     try calls.merge("c1", "c2")
-    XCTAssertEqual(host.order, ["merging c1 c2", "merge"])
+    XCTAssertEqual(Array(host.order.prefix(2)), ["merging c1 c2", "merge"])
     assertCode("invalid_state") { try calls.merge("c1", "c1") }
   }
 

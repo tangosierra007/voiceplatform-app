@@ -38,6 +38,7 @@ class MainActivity : FlutterActivity() {
             CallMsg(
                 id = id, incoming = incoming, state = state, remoteNumber = "0491570737", remoteName = "Ava Nguyen",
                 startedAtMs = System.currentTimeMillis(), muted = false, encrypted = false, hdAudio = false, endReason = end,
+                merged = false,
             ),
         )
     }

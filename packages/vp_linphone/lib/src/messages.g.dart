@@ -186,6 +186,7 @@ class CallMsg {
     this.headerRepeat,
     this.headerLastAnswered,
     this.headerCallerApplied,
+    required this.merged,
   });
 
   String id;
@@ -222,6 +223,9 @@ class CallMsg {
   /// (follow-up 51), raw; parsed on the Dart side.
   String? headerCallerApplied;
 
+  /// In the conference that this phone mixes for a merge.
+  bool merged;
+
   List<Object?> _toList() {
     return <Object?>[
       id,
@@ -240,6 +244,7 @@ class CallMsg {
       headerRepeat,
       headerLastAnswered,
       headerCallerApplied,
+      merged,
     ];
   }
 
@@ -266,6 +271,7 @@ class CallMsg {
       headerRepeat: result[13] as String?,
       headerLastAnswered: result[14] as String?,
       headerCallerApplied: result[15] as String?,
+      merged: result[16]! as bool,
     );
   }
 
@@ -293,7 +299,8 @@ class CallMsg {
         _deepEquals(headerAlsoRinging, other.headerAlsoRinging) &&
         _deepEquals(headerRepeat, other.headerRepeat) &&
         _deepEquals(headerLastAnswered, other.headerLastAnswered) &&
-        _deepEquals(headerCallerApplied, other.headerCallerApplied);
+        _deepEquals(headerCallerApplied, other.headerCallerApplied) &&
+        _deepEquals(merged, other.merged);
   }
 
   @override
@@ -302,7 +309,7 @@ class CallMsg {
 
   @override
   String toString() {
-    return 'CallMsg(id: $id, incoming: $incoming, state: $state, remoteNumber: $remoteNumber, remoteName: $remoteName, startedAtMs: $startedAtMs, connectedAtMs: $connectedAtMs, muted: $muted, encrypted: $encrypted, hdAudio: $hdAudio, endReason: $endReason, headerCalled: $headerCalled, headerAlsoRinging: $headerAlsoRinging, headerRepeat: $headerRepeat, headerLastAnswered: $headerLastAnswered, headerCallerApplied: $headerCallerApplied)';
+    return 'CallMsg(id: $id, incoming: $incoming, state: $state, remoteNumber: $remoteNumber, remoteName: $remoteName, startedAtMs: $startedAtMs, connectedAtMs: $connectedAtMs, muted: $muted, encrypted: $encrypted, hdAudio: $hdAudio, endReason: $endReason, headerCalled: $headerCalled, headerAlsoRinging: $headerAlsoRinging, headerRepeat: $headerRepeat, headerLastAnswered: $headerLastAnswered, headerCallerApplied: $headerCallerApplied, merged: $merged)';
   }
 }
 
