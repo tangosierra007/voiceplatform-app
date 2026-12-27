@@ -2,4 +2,4 @@ tags:
   golden:
     description: Pixel comparisons at 390 x 844, drawn on Windows.
   ios-layout:
-    description: Every screen at many sizes, for both phones. Takes minutes.
+    description: Every iPhone screen at many sizes. Takes minutes.

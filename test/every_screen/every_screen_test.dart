@@ -2,12 +2,10 @@
 // platforms, as small and as large as text and windows get. A fault that isn't
 // in [knownFaults] fails.
 //
-// Tagged ios-layout, as test/ios_layout: it takes minutes. The normal run has
+// The iPhone's are tagged ios-layout, as test/ios_layout: they take minutes.
+// Android's aren't, so a run without that tag still has them. The normal run has
 // the windows that find the most. All of them:
 //   flutter test test/every_screen --dart-define=EVERY=true
-@Tags(['ios-layout'])
-library;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -75,6 +73,14 @@ const _most = {
   '360 x 640', '360 x 640, typing', '412 x 366, split', '640 x 360, sideways',
 };
 
+void _testOn(TargetPlatform on, String name, WidgetTesterCallback body) =>
+    testWidgets(
+      name,
+      body,
+      variant: TargetPlatformVariant.only(on),
+      tags: on == TargetPlatform.iOS ? 'ios-layout' : null,
+    );
+
 void main() {
   setUpAll(loadAppFonts);
 
@@ -85,7 +91,7 @@ void main() {
     final ios = platform == TargetPlatform.iOS;
     for (final screen in iosScreens) {
       if (ios ? screen.androidOnly : screen.iosOnly) continue;
-      testWidgets('${ios ? 'iPhone' : 'Android'}: ${screen.name}', (
+      _testOn(platform, '${ios ? 'iPhone' : 'Android'}: ${screen.name}', (
         tester,
       ) async {
         final h = tester.ensureSemantics();
@@ -187,7 +193,7 @@ void main() {
           if (known == null) fresh.add(line);
         }
         if (!_list) expect(fresh, isEmpty, reason: screen.name);
-      }, variant: TargetPlatformVariant.only(platform));
+      });
     }
   }
 }
