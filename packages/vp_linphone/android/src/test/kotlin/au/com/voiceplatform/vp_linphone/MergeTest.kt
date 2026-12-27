@@ -40,8 +40,26 @@ class MergeTest {
     fun theAppHearsOfAMergeAndOfItsEnd() {
         assertTrue(merge.indexOf("emitMerges()") > merge.lastIndexOf("addParticipant("))
         val changed = engine.substringAfter("    private fun onCallState(").substringBefore("    /** The call's liblinphone state")
-        assertTrue(changed.indexOf("emitMerges()") > changed.lastIndexOf("emitCall(t)"))
+        // A merge that this call took the sound from is on hold first: Telecom has one active call.
+        val others = changed.indexOf("emitMerges(but = t)")
+        assertTrue(others >= 0 && others < changed.lastIndexOf("emitCall(t)"))
+        assertTrue(changed.indexOf("t.mergeHold.shown(mapped)") in 0 until changed.indexOf("t.state = mapped"))
         assertTrue("merged = t.state != CallStateMsg.ENDED && isMerged(call)" in engine)
         assertTrue("is EngineCommand.Hangup -> hangupFromOutside(command.callId)" in engine)
+    }
+
+    /** liblinphone refuses to pause a call in a conference (MediaSession::pause). */
+    @Test
+    fun holdLeavesAndResumeEnters() {
+        val hold = engine.substringAfter("    fun hold(").substringBefore("    fun resume(")
+        assertTrue("if (!emergencySeen && mergeOf(t.call) == MergeState.JOINED) {" in hold)
+        assertTrue(hold.indexOf("conference?.leave() != 0") in 0 until hold.indexOf("t.call.pause()"))
+        val resume = engine.substringAfter("    fun resume(").substringBefore("    fun setMuted(")
+        assertTrue(resume.indexOf("if (t.mergeHold.isOn) return resumeMerge(t)") in 0 until resume.indexOf("t.call.resume()"))
+        assertTrue("conference?.enter() != 0" in resume)
+        assertTrue("is EngineCommand.Hold -> holdFromOutside(command.callId)" in engine)
+        // Without the guard a new conference would count as left while it is made.
+        assertTrue(merge.indexOf("merging = true") in 0 until merge.indexOf("addParticipant("))
+        assertTrue("finally" in merge)
     }
 }

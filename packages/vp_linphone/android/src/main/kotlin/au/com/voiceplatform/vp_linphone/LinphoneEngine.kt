@@ -122,6 +122,8 @@ object LinphoneEngine {
         var hdrLastAnswered: String? = null
         var hdrCallerApplied: String? = null
         var saidMerged = false
+        var saidState: CallStateMsg? = null
+        val mergeHold = MergeHold()
         var announced = false
         var answering = false
         val retry = MediaSecurity.Retry()
@@ -131,6 +133,12 @@ object LinphoneEngine {
 
     /** An emergency number is among the calls, or was since there last were none. As in the app (calls_together.dart). */
     private var emergencySeen = false
+
+    /** While a merge is being made, its conference may not have us in it yet. */
+    private var merging = false
+
+    /** When a call in a merge last went live ([MergeHold.isEcho]). */
+    private var mergeLiveAt = -MergeHold.ECHO_MS
     private val idByPointer = HashMap<Long, String>()
 
     /** Second INVITEs of a call that is here, being ended: nobody hears of them ([endCopy]). */
@@ -1052,13 +1060,37 @@ object LinphoneEngine {
         if (t.state != CallStateMsg.CONNECTED && t.state != CallStateMsg.HELD_BY_REMOTE) {
             throw VpFlutterError("invalid_state", "Call is not connected")
         }
+        // liblinphone refuses to pause a call in a conference: hold is leaving it, for
+        // all of them.
+        if (!emergencySeen && mergeOf(t.call) == MergeState.JOINED) {
+            if (t.call.conference?.leave() != 0) throw VpFlutterError("invalid_state", "Hold failed")
+            return emitMerges()
+        }
         if (t.call.pause() != 0) throw VpFlutterError("invalid_state", "Hold failed")
     }
 
     fun resume(callId: String) {
         val t = tracked(callId)
         if (t.state != CallStateMsg.HELD_BY_ME) throw VpFlutterError("invalid_state", "Call is not on hold")
+        if (t.mergeHold.isOn) return resumeMerge(t)
         if (t.call.resume() != 0) throw VpFlutterError("invalid_state", "Resume failed")
+    }
+
+    /** Back in with everybody. liblinphone puts another live call on hold for it. */
+    private fun resumeMerge(t: Tracked) {
+        if (mergeOf(t.call) == MergeState.LEFT) {
+            if (t.call.conference?.enter() != 0) throw VpFlutterError("invalid_state", "Resume failed")
+            // One that never came back for the merge: they are resumed together.
+            calls.values.filter { isMerged(it.call) && it.call.state == Call.State.Paused }.forEach { it.call.resume() }
+            // A conference forgets its device when we leave it.
+            telecomAudio?.let { followTelecom(it.route) }
+        } else {
+            // It has come out of the merge, held by its far end.
+            t.mergeHold.over()
+            Mapping.callState(t.call.state)?.let { t.state = it }
+            emitCall(t)
+        }
+        emitMerges()
     }
 
     fun setMuted(muted: Boolean) {
@@ -1144,23 +1176,30 @@ object LinphoneEngine {
             throw VpFlutterError("invalid_state", it)
         }
         val (first, second) = if (plan.reversed) b to a else a to b
-        if (existing != null) {
-            val other = if (a.call.conference == null) a.call else b.call
-            if (existing.addParticipant(other) != 0) throw VpFlutterError("invalid_state", "Merge failed")
-        } else {
-            val params = c.createConferenceParams(null)
-            params.isVideoEnabled = false
-            params.isAudioEnabled = true
-            params.isLocalParticipantEnabled = true
-            val conference = c.createConferenceWithParams(params)
-                ?: throw VpFlutterError("invalid_state", "Merge failed")
-            // One call at a time, each 0 on success, as above. The plural
-            // addParticipants passes liblinphone's bool straight through (1 on
-            // success), so `!= 0` threw on every merge that worked (3423 item 1).
-            // liblinphone's plural adds the calls one by one too.
-            for (call in arrayOf(first.call, second.call)) {
-                if (conference.addParticipant(call) != 0) throw VpFlutterError("invalid_state", "Merge failed")
+        merging = true
+        try {
+            if (existing != null) {
+                val other = if (a.call.conference == null) a.call else b.call
+                if (existing.addParticipant(other) != 0) throw VpFlutterError("invalid_state", "Merge failed")
+            } else {
+                val params = c.createConferenceParams(null)
+                params.isVideoEnabled = false
+                params.isAudioEnabled = true
+                params.isLocalParticipantEnabled = true
+                val conference = c.createConferenceWithParams(params)
+                    ?: throw VpFlutterError("invalid_state", "Merge failed")
+                // One call at a time, each 0 on success, as above. The plural
+                // addParticipants passes liblinphone's bool straight through (1 on
+                // success), so `!= 0` threw on every merge that worked (3423 item 1).
+                // liblinphone's plural adds the calls one by one too.
+                for (call in arrayOf(first.call, second.call)) {
+                    if (conference.addParticipant(call) != 0) throw VpFlutterError("invalid_state", "Merge failed")
+                }
             }
+            // Two that were both on hold: nobody has taken us in. As on the iPhone.
+            if (!emergencySeen) first.call.conference?.let { if (!it.isIn) it.enter() }
+        } finally {
+            merging = false
         }
         log("merge ${a.id} ${b.id}")
         emitMerges()
@@ -1173,15 +1212,53 @@ object LinphoneEngine {
     private fun isMerged(call: Call): Boolean =
         call.params.localConferenceMode && call.conference?.state == Conference.State.Created
 
-    /** Two live calls are live before a merge and after it, so no state says it. */
-    private fun emitMerges() {
-        calls.values.filter { it.state != CallStateMsg.ENDED && isMerged(it.call) != it.saidMerged }.forEach { emitCall(it) }
+    private fun mergeOf(call: Call): MergeState = when {
+        !isMerged(call) -> MergeState.NONE
+        merging || call.conference?.isIn == true -> MergeState.JOINED
+        else -> MergeState.LEFT
+    }
+
+    private fun followMerge(t: Tracked) {
+        if (!t.mergeHold.follow(mergeOf(t.call), t.call.state, emergencySeen)) return
+        log("call ${t.id} is out of a merge on hold, and live: on hold again")
+        // Not from inside liblinphone's callback.
+        main.post {
+            if (stateIfUp(t) != Call.State.StreamsRunning || !t.mergeHold.isOn || t.call.pause() == 0) return@post
+            // Refused: it is live, so it must not show as on hold.
+            t.mergeHold.over()
+            t.state = CallStateMsg.CONNECTED
+            emitCall(t)
+        }
+    }
+
+    /**
+     * What a merge changes without a state of liblinphone's: who is in it, and that we
+     * have left it or are back. [but] is told by its own change.
+     */
+    private fun emitMerges(but: Tracked? = null) {
+        for (t in calls.values.toList()) {
+            if (t === but || t.state == CallStateMsg.ENDED) continue
+            val before = t.mergeHold.isOn
+            followMerge(t)
+            val state = if (t.mergeHold.isOn == before || t.transferring) t.state else Mapping.callState(t.call.state)?.let(t.mergeHold::shown) ?: t.state
+            // Its own change to ended is still to come.
+            if (state == CallStateMsg.ENDED || state == t.state && isMerged(t.call) == t.saidMerged) continue
+            t.state = state
+            emitCall(t)
+        }
     }
 
     /** From a headset or a car: a merged call ends for everybody, as with the app's Hang up. */
     private fun hangupFromOutside(callId: String) {
         val merged = calls.values.filter { it.state != CallStateMsg.ENDED && isMerged(it.call) }.map { it.id }
         MergeRule.hangUp(callId, merged, emergencySeen).forEach { hangup(it) }
+    }
+
+    /** From Telecom: a headset, a car, or a mobile call that is answered. */
+    private fun holdFromOutside(callId: String) {
+        val merge = calls[callId]?.let { mergeOf(it.call) } ?: MergeState.NONE
+        if (MergeHold.isEcho(merge, mergeLiveAt, SystemClock.elapsedRealtime())) return log("call $callId stays in its merge")
+        hold(callId)
     }
 
     private fun leg(t: Tracked) =
@@ -1246,6 +1323,10 @@ object LinphoneEngine {
             val p = proximity ?: appContext?.let { ProximityScreen.forContext(it) }?.also { proximity = it } ?: return@guarded
             p.update(calls.values.map { it.state }, audioRoute)
         }
+    }
+
+    private fun followTelecom(route: AudioRouteMsg) {
+        runCatching { applyLinphoneRoute(if (route == AudioRouteMsg.CAR) AudioRouteMsg.BLUETOOTH else route) }
     }
 
     private fun emitAudio() {
@@ -1314,7 +1395,7 @@ object LinphoneEngine {
                     is EngineCommand.Answer -> answer(command.callId)
                     is EngineCommand.Decline -> decline(command.callId)
                     is EngineCommand.Hangup -> hangupFromOutside(command.callId)
-                    is EngineCommand.Hold -> hold(command.callId)
+                    is EngineCommand.Hold -> holdFromOutside(command.callId)
                     is EngineCommand.Resume -> resume(command.callId)
                     is EngineCommand.Dtmf -> sendDtmf(command.callId, command.digits)
                 }
@@ -1325,7 +1406,7 @@ object LinphoneEngine {
 
         override fun onTelecomAudio(route: AudioRouteMsg, available: List<AudioRouteMsg>) {
             // Keep liblinphone's devices in step with Telecom's route.
-            runCatching { applyLinphoneRoute(if (route == AudioRouteMsg.CAR) AudioRouteMsg.BLUETOOTH else route) }
+            followTelecom(route)
             val msg = AudioMsg(route, available)
             telecomAudio = msg
             audioRoute = route
@@ -1731,6 +1812,8 @@ object LinphoneEngine {
     private fun emitCall(t: Tracked) {
         val msg = snapshot(t)
         t.saidMerged = msg.merged
+        if (msg.merged && msg.state == CallStateMsg.CONNECTED && t.saidState != msg.state) mergeLiveAt = SystemClock.elapsedRealtime()
+        t.saidState = msg.state
         emergencySeen = calls.values.any { it.state != CallStateMsg.ENDED } &&
             (emergencySeen || Rules.isEmergency(msg.remoteNumber))
         appContext?.let { TelecomBridge.onSnapshot(it, msg) }
@@ -1824,6 +1907,8 @@ object LinphoneEngine {
         var mapped = Mapping.callState(state) ?: return
         if (mapped == CallStateMsg.CONNECTED && t.connectedAt == null) t.connectedAt = System.currentTimeMillis()
         if (t.transferring && mapped != CallStateMsg.ENDED) mapped = CallStateMsg.TRANSFERRING
+        followMerge(t)
+        mapped = t.mergeHold.shown(mapped)
         t.state = mapped
         if (mapped == CallStateMsg.ENDED) {
             val ei = call.errorInfo
@@ -1844,8 +1929,10 @@ object LinphoneEngine {
                 call.callLog.callId?.takeIf { it.isNotEmpty() }?.let { settled[it] = System.nanoTime() / 1_000_000 }
             }
         }
+        // First, or Telecom would hear of two active calls: this one may have taken the
+        // sound from a merge.
+        emitMerges(but = t)
         emitCall(t)
-        emitMerges()
     }
 
     /** The call's liblinphone state while it is tracked and not ended, else null. */
