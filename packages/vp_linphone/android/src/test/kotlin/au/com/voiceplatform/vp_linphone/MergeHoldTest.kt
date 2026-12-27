@@ -82,4 +82,43 @@ class MergeHoldTest {
         assertEquals(EngineCommand.Resume("a"), a.onUser(UserEvent.Unhold))
         listOf(a, b).forEach { assertEquals(TelecomAction.SetState(TelecomState.ACTIVE), it.onEngine(CallStateMsg.CONNECTED, null)) }
     }
+
+    /**
+     * Telecom as an A53 showed it (app 1.0.10, twice): a third call was answered during
+     * a merge, all three were active, and when the third caller hung up the two others
+     * got a hang up in the same second. One call on hold beside the active one stays.
+     */
+    private class Telecom(vararg ids: String) {
+        val calls = ids.associateWith { ConnectionMachine(it, incoming = true) }
+        val asked = mutableListOf<EngineCommand>()
+
+        fun hears(id: String, state: CallStateMsg, reason: EndReasonMsg? = null) {
+            calls.getValue(id).onEngine(state, reason)
+            if (state != CallStateMsg.ENDED) return
+            val others = calls.values.filter { it.state != TelecomState.DISCONNECTED }
+            if (others.any { it.state == TelecomState.ACTIVE }) others.forEach { m -> m.onUser(UserEvent.Disconnect)?.let { asked += it } }
+        }
+    }
+
+    @Test
+    fun theThirdCallerHangsUpAndTheMergeIsStillThere() {
+        val telecom = Telecom("a", "b", "c")
+        val merge = mapOf("a" to MergeHold(), "b" to MergeHold())
+        fun engine(where: MergeState) = merge.forEach { (id, h) ->
+            h.follow(where, running, emergency = false)
+            telecom.hears(id, h.shown(CallStateMsg.CONNECTED))
+        }
+        engine(MergeState.JOINED)
+        telecom.hears("c", CallStateMsg.INCOMING)
+        engine(MergeState.LEFT)
+        telecom.hears("c", CallStateMsg.CONNECTED)
+        assertEquals(listOf("c"), telecom.calls.filterValues { it.state == TelecomState.ACTIVE }.keys.toList())
+        telecom.hears("c", CallStateMsg.ENDED, EndReasonMsg.REMOTE)
+        assertEquals(emptyList(), telecom.asked)
+        merge.values.forEach { assertEquals(CallStateMsg.HELD_BY_ME, it.shown(CallStateMsg.CONNECTED)) }
+        // And the way back.
+        engine(MergeState.JOINED)
+        assertEquals(setOf("a", "b"), telecom.calls.filterValues { it.state == TelecomState.ACTIVE }.keys)
+        assertEquals(emptyList(), telecom.asked)
+    }
 }
