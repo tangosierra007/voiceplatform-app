@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../engine/engine_provider.dart';
 import '../nav/routes.dart';
+import '../platform/app_task.dart';
 import '../theme/app_theme.dart';
 import '../theme/theme_preference.dart';
 import '../widgets/vp_controls.dart';
@@ -169,12 +169,13 @@ class _AppLockState extends ConsumerState<AppLock> with WidgetsBindingObserver {
     }
   }
 
-  /// Android's Back leaves the app while it is covered, and closes nothing
-  /// underneath.
+  /// Android's Back while it is covered puts the app behind, as Home does,
+  /// and closes nothing underneath: after unlocking, the person is on the
+  /// page they left (FU485), not the Keypad of a new start.
   @override
   Future<bool> didPopRoute() async {
     if (!_covered) return false;
-    await SystemNavigator.pop();
+    await moveAppToBack();
     return true;
   }
 
