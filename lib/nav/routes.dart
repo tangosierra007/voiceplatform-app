@@ -109,9 +109,11 @@ String? gateRedirect({
     case AuthStarting():
       // A call the engine already has (a push woke it, the full-screen intent
       // opened the app) shows at once, without waiting for sign-in to load.
+      // Nothing else opens, and Add call must not lead away from the only page
+      // with its Hang up.
       return location == Routes.starting || isCallRoute(location)
           ? null
-          : Routes.starting;
+          : liveCallRoute ?? Routes.starting;
     case LicenceRefused():
       return location == Routes.signInBasic ? null : Routes.signInBasic;
     case SignedOutRemotely():
@@ -343,7 +345,15 @@ const afterAnotherCall = 'after-another-call';
 /// be in the same moment: that screen would be empty, with nothing to close it.
 void backToCall(BuildContext context, WidgetRef ref, String callId) {
   final calls = ref.read(callEngineProvider).activeCalls;
-  if (calls.any((c) => c.id == callId)) context.go(Routes.inCall(callId));
+  if (!calls.any((c) => c.id == callId)) return;
+  // One that began to ring in the same moment comes first: nothing else would
+  // answer it.
+  final ringing = calls
+      .where((c) => c.id != callId && c.state == CallState.incoming)
+      .firstOrNull;
+  context.go(
+    ringing == null ? Routes.inCall(callId) : Routes.incoming(ringing.id),
+  );
 }
 
 /// True for the full-screen call routes.

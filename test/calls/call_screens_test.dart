@@ -11,6 +11,7 @@ import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/net/events.dart';
+import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/incoming_screen.dart';
@@ -47,10 +48,26 @@ class SpyEngine extends FakeCallEngine {
   }
 }
 
+/// A call comes in the moment another is taken off hold.
+class _RingsAsItSwaps extends SpyEngine {
+  String? ringing;
+
+  @override
+  Future<void> resume(String callId) async {
+    await super.resume(callId);
+    ringing = simulateIncoming(remoteNumber: '+61491570737');
+    // The app hears of that one first, and no frame is drawn in between.
+    for (var i = 0; i < 20; i++) {
+      await null;
+    }
+  }
+}
+
 final _engines = <SpyEngine>[];
 
-Future<SpyEngine> _engine() async {
-  final e = SpyEngine();
+Future<SpyEngine> _engine() => _ready(SpyEngine());
+
+Future<E> _ready<E extends SpyEngine>(E e) async {
   _engines.add(e);
   await e.start();
   await e.register(_account);
@@ -1309,6 +1326,27 @@ void main() {
         await _end(tester);
       });
 
+      testWidgets('one that rings as two others are swapped is not covered', (
+        tester,
+      ) async {
+        usePhone(tester);
+        final e = await _ready(_RingsAsItSwaps());
+        await tester.pumpWidget(await appUnderTest(engine: e));
+        await _settle(tester);
+        final first = e.simulateIncoming(remoteNumber: '+61491570006');
+        await e.answer(first);
+        await e.hold(first);
+        final second = e.simulateIncoming(remoteNumber: '+61491570156');
+        await e.answer(second);
+        await _settle(tester);
+        expect(here(tester), Routes.inCall(second));
+        await tester.tap(find.bySemanticsLabel(RegExp('Swap to this call')));
+        await _settle(tester);
+        expect(here(tester), Routes.incoming(e.ringing!));
+        expect(find.bySemanticsLabel('Answer'), findsOneWidget);
+        await _end(tester);
+      });
+
       testWidgets('with a call up, one ending leaves the other on screen', (
         tester,
       ) async {
@@ -1354,6 +1392,35 @@ void main() {
       expect(find.byType(InCallScreen), findsOneWidget);
       await _end(tester);
     });
+
+    for (final held in [true, false]) {
+      final how = held ? 'is on hold' : 'rings there';
+      testWidgets('started under a call that $how, with a sign-in that '
+          "can't be read: the call shows", (tester) async {
+        usePhone(tester);
+        final e = await _engine();
+        final id = await e.call('+61491570006');
+        if (held) {
+          e.remoteAnswer(id);
+          await e.hold(id);
+        }
+        await tester.pumpWidget(
+          await appUnderTest(
+            engine: e,
+            auth: const AuthStarting(unreadable: true),
+          ),
+        );
+        // The phone's engine tells an app that starts of the calls it has.
+        held ? await e.setMuted(true) : e.remoteRinging(id);
+        await _settle(tester);
+        expect(
+          _router(tester).routerDelegate.currentConfiguration.uri.path,
+          Routes.inCall(id),
+        );
+        expect(find.bySemanticsLabel('Hang up'), findsOneWidget);
+        await _end(tester);
+      });
+    }
 
     testWidgets('a cold start from the notification opens Incoming', (
       tester,
