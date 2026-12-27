@@ -3,11 +3,13 @@
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
+import 'package:voiceplatform_app/emergency/emergency.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/screens/keypad/keypad_screen.dart';
@@ -69,6 +71,12 @@ class _App {
   final _Engine e;
   final failures = StreamController<VpCommandFailure>.broadcast();
 
+  /// A call of the phone's own, which the app hears nothing of.
+  bool mobileCall = false;
+
+  /// Just before the call on hold would come back.
+  void Function()? asked;
+
   static Future<_App> open(WidgetTester t) async {
     usePhone(t);
     final e = _Engine();
@@ -86,7 +94,14 @@ class _App {
     );
     final a = _App(t, e);
     await t.pumpWidget(
-      await appUnderTest(engine: e, failures: a.failures.stream),
+      await appUnderTest(
+        engine: e,
+        failures: a.failures.stream,
+        otherPhoneCall: () async {
+          a.asked?.call();
+          return a.mobileCall;
+        },
+      ),
     );
     await a.settle();
     return a;
@@ -256,7 +271,7 @@ void main() {
       await a.settle();
       expect(a.button(_end), findsNothing);
       await a.tap('Hang up');
-      expect(a.calls, {first: CallState.heldByMe});
+      expect(a.calls, {first: CallState.connected});
     });
 
     _test('one goes as Hang up is tapped: nothing is said to have failed', (
@@ -381,6 +396,291 @@ void main() {
       await a.tap('Hang up');
       expect(a.e.hungUp, [second]);
       expect(a.calls.keys, [first]);
+    });
+  });
+
+  group('a call on hold:', () {
+    _test('Hang up on the active one brings it back, on its screen', (a) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.connected});
+      expect(a.here, Routes.inCall(first));
+      expect(a.e.resumed, [first]);
+    });
+
+    _test('a double tap on Hang up brings it back once, and leaves it', (
+      a,
+    ) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      final at = a.t.getCenter(a.button('Hang up'));
+      await a.t.tapAt(at);
+      await a.t.tapAt(at);
+      await a.settle();
+      expect(a.calls, {first: CallState.connected});
+      expect(a.e.resumed, [first]);
+      expect(find.textContaining("Couldn't"), findsNothing);
+    });
+
+    _test('Hang up again before the first has got through: once as well', (
+      a,
+    ) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      a.e.onItsWay = Completer();
+      await a.tap('Hang up');
+      await a.tap('Hang up');
+      a.e.onItsWay!.complete();
+      await a.settle();
+      expect(a.calls, {first: CallState.connected});
+      expect(a.e.resumed, [first]);
+      expect(find.textContaining("Couldn't"), findsNothing);
+    });
+
+    _test('put on hold for a call made with Add call, hung up before anybody '
+        'answered', (a) async {
+      final first = await a.up(_ann);
+      await a.tap('Add call');
+      final second = await a.place(_bob);
+      expect(a.calls, {first: CallState.heldByMe, second: CallState.dialling});
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.connected});
+    });
+
+    _test('the other side hangs up: it stays on hold', (a) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      a.e.remoteHangup(second);
+      await a.settle();
+      expect(a.calls, {first: CallState.heldByMe});
+      expect(a.here, Routes.inCall(first));
+    });
+
+    _test('the other side hangs up in the same moment as the person', (
+      a,
+    ) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      final at = a.t.getCenter(a.button('Hang up'));
+      a.e.remoteHangup(second);
+      await a.t.tapAt(at);
+      await a.settle();
+      expect(a.calls, {first: CallState.heldByMe});
+    });
+
+    _test('the other side was first, and the engine says so', (a) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      a.e.first = a.e.remoteHangup;
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe});
+      expect(a.e.resumed, isEmpty);
+    });
+
+    _test('ended elsewhere, on a headset or Apple\'s screen: left as it is', (
+      a,
+    ) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      await a.e.hangup(second);
+      await a.settle();
+      expect(a.calls, {first: CallState.heldByMe});
+    });
+
+    _test('put on hold with Hold: it stays there', (a) async {
+      final first = await a.up(_ann);
+      await a.tap('Hold');
+      await a.up(_bob);
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe});
+      // Taken back, it is one like any other.
+      await a.tap('Hold');
+      await a.up(_bob);
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.connected});
+    });
+
+    _test('held by something else before the second call: it stays', (a) async {
+      final first = await a.up(_ann);
+      await a.e.hold(first);
+      await a.settle();
+      await a.up(_bob);
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe});
+    });
+
+    _test('Hang up on the one on hold leaves the live one alone', (a) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      a.router.go(Routes.inCall(first));
+      await a.settle();
+      await a.tap('Hang up');
+      expect(a.calls, {second: CallState.connected});
+      expect(a.e.resumed, isEmpty);
+    });
+
+    _test('a third rings: it stays, and the third shows', (a) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      final third = a.e.simulateIncoming(remoteNumber: _cat);
+      await a.settle();
+      a.router.go(Routes.inCall(second));
+      await a.settle();
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe, third: CallState.incoming});
+      expect(a.here, Routes.incoming(third));
+    });
+
+    _test('a third begins to ring as the call ends: it stays', (a) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      a.asked = () => a.e.simulateIncoming(remoteNumber: _cat);
+      await a.tap('Hang up');
+      expect(a.calls[first], CallState.heldByMe);
+      expect(a.e.resumed, isEmpty);
+    });
+
+    _test('two on hold, each by itself: neither, as nobody can tell which', (
+      a,
+    ) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      await a.up(_cat);
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe, second: CallState.heldByMe});
+      expect(a.e.resumed, isEmpty);
+      // And from the one that shows, once it is the last.
+      await a.tap('Hold');
+      await a.tap('Hang up');
+      expect(a.calls.values, [CallState.connected]);
+    });
+
+    _test('two that are merged, on hold for a third: the merge comes back', (
+      a,
+    ) async {
+      final (first, second) = await a.merged();
+      final third = a.e.simulateIncoming(remoteNumber: _cat);
+      await a.settle();
+      await a.e.hold(first);
+      await a.e.hold(second);
+      await a.e.answer(third);
+      await a.settle();
+      await a.tap('Hang up');
+      expect(a.e.hungUp, [third]);
+      expect(a.calls, {
+        first: CallState.connected,
+        second: CallState.connected,
+      });
+      // An iPhone's engine does it with one resume.
+      final ios = defaultTargetPlatform == TargetPlatform.iOS;
+      expect(a.e.resumed, hasLength(ios ? 1 : 2));
+    });
+
+    _test('Hang up on a merged call brings a third back', (a) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      final third = await a.up(_cat);
+      await a.e.merge(second, third);
+      a.router.go(Routes.inCall(third));
+      await a.settle();
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.connected});
+    });
+
+    _test('End on one of a merged call changes nothing on hold', (a) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      final third = await a.up(_cat);
+      await a.e.merge(second, third);
+      await a.settle();
+      await a.tap('End call with 0491 579 455');
+      expect(a.calls, {first: CallState.heldByMe, third: CallState.connected});
+    });
+
+    _test('during a transfer: the caller stays on hold', (a) async {
+      final first = await a.up(_ann);
+      await a.tap('Transfer');
+      await a.tap(RegExp('^Mia Rossi'));
+      await a.t.tap(find.text('Talk to Mia first'));
+      await a.settle();
+      final consult = a.calls.keys.last;
+      a.e.remoteAnswer(consult);
+      await a.settle();
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe});
+      expect(a.e.resumed, isEmpty);
+    });
+
+    _test('two calls that are being joined: the caller stays on hold', (
+      a,
+    ) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      a.book.startTransfer(first, second);
+      await a.settle();
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe});
+    });
+
+    _test('with a mobile call: it stays', (a) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      a.mobileCall = true;
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe});
+    });
+
+    _test('with the emergency sheet open by then: it stays', (a) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      a.asked = () => unawaited(
+        showEmergencySheet(a.t.element(find.byType(Navigator).last), '000'),
+      );
+      await a.tap('Hang up');
+      await a.settle();
+      expect(a.calls, {first: CallState.heldByMe});
+      expect(find.byType(EmergencySheet), findsOneWidget);
+    });
+
+    _test('the person has gone to another page by then: it stays', (a) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      a.asked = () => a.router.go(Routes.contacts);
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe});
+    });
+
+    _test('the call that was hung up is slow to go: nothing comes back late', (
+      a,
+    ) async {
+      final first = await a.up(_ann);
+      final second = await a.up(_bob);
+      a.e.refuses.add(second);
+      await a.tap('Hang up');
+      expect(find.textContaining("Couldn't hang up"), findsOneWidget);
+      await a.t.pump(const Duration(seconds: 10));
+      a.e.remoteEnd(second, EndReason.local);
+      await a.settle();
+      expect(a.calls, {first: CallState.heldByMe});
+    });
+
+    _test('it ends in the same moment: nothing is said', (a) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      a.asked = () => a.e.remoteHangup(first);
+      await a.tap('Hang up');
+      expect(a.calls, isEmpty);
+      expect(find.textContaining("Couldn't"), findsNothing);
+    });
+
+    _test("it can't be taken back: that is said, and Hold is there", (a) async {
+      final first = await a.up(_ann);
+      await a.up(_bob);
+      a.e.refusesResume = true;
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe});
+      expect(find.textContaining("Couldn't take the call off hold"), findsOne);
     });
   });
 

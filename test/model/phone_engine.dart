@@ -80,6 +80,9 @@ class PhoneEngine implements CallEngine {
   bool _started = false;
   bool _disposed = false;
   bool muted = false;
+
+  /// Why each call ended.
+  final ends = <String, EndReason>{};
   AudioRoute route = AudioRoute.earpiece;
   Set<AudioRoute> routes = {AudioRoute.earpiece, AudioRoute.speaker};
   SipAccount? account;
@@ -170,6 +173,7 @@ class PhoneEngine implements CallEngine {
   void _end(_Call c, EndReason reason) {
     if (_native.remove(c.id) == null) return;
     c.state = CallState.ended;
+    ends[c.id] = reason;
     _tell(c, reason: reason);
     // The last one left comes out of the merge.
     final left = [..._native.values.where((o) => o.merged)];
@@ -489,8 +493,16 @@ class PhoneEngine implements CallEngine {
     });
   });
 
+  /// The app asks for a resume.
+  void Function(String callId) onResume = (_) {};
+
   @override
-  Future<void> resume(String callId) => _ask('resume', callId, () {
+  Future<void> resume(String callId) {
+    onResume(callId);
+    return _resume(callId);
+  }
+
+  Future<void> _resume(String callId) => _ask('resume', callId, () {
     final c = _call(callId);
     _in(c, {CallState.heldByMe});
     _mayRefuse();

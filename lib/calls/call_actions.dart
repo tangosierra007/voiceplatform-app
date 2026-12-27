@@ -16,6 +16,7 @@ import '../nav/routes.dart' show isCallRoute, routerProvider;
 import '../net/api.dart';
 import '../screens/calls/call_widgets.dart' show callNoticeProvider;
 import '../screens/calls/microphone_sheet.dart';
+import 'calls_together.dart';
 import 'dial_only.dart';
 import 'me_state.dart';
 
@@ -291,9 +292,13 @@ Future<String?> startCallWith(
   }
 
   final id = callerId ?? read(selectedCallerIdProvider);
+  final together = read(callsTogetherProvider.notifier);
+  final asked = <String>[];
   try {
     for (final c in engine.activeCalls) {
       if (c.state == CallState.connected) {
+        asked.add(c.id);
+        together.holdingForACall(c.id);
         await engine.hold(c.id);
         held.add(c.id);
       }
@@ -339,6 +344,8 @@ Future<String?> startCallWith(
     placing.over();
     await resumeHeld();
     rethrow;
+  } finally {
+    together.heldForACall(asked);
   }
   return null;
 }

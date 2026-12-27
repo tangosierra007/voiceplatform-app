@@ -63,6 +63,12 @@ class _App {
   final _Engine e;
   final failures = StreamController<VpCommandFailure>.broadcast();
 
+  /// A call of the phone's own, which the app hears nothing of.
+  bool mobileCall = false;
+
+  /// Just before the call on hold would come back.
+  void Function()? asked;
+
   static Future<_App> open(WidgetTester t) async {
     usePhone(t);
     final e = _Engine();
@@ -80,7 +86,14 @@ class _App {
     );
     final a = _App(t, e);
     await t.pumpWidget(
-      await appUnderTest(engine: e, failures: a.failures.stream),
+      await appUnderTest(
+        engine: e,
+        failures: a.failures.stream,
+        otherPhoneCall: () async {
+          a.asked?.call();
+          return a.mobileCall;
+        },
+      ),
     );
     await a.settle();
     return a;
@@ -191,6 +204,19 @@ void main() {
     expect(a.calls.keys, [first]);
   });
 
+  _test('two merged, on hold for a third: both come back', (a) async {
+    final (first, second) = await a.merged();
+    final third = a.e.simulateIncoming(remoteNumber: _cat);
+    await a.settle();
+    await a.e.hold(first);
+    await a.e.hold(second);
+    await a.e.answer(third);
+    await a.settle();
+    await a.tap('Hang up');
+    await a.settle();
+    expect(a.calls, {first: CallState.connected, second: CallState.connected});
+  });
+
   _test('a third joins two that stayed live: Hang up ends all', (a) async {
     await a.merged();
     final third = a.e.simulateIncoming(remoteNumber: _cat);
@@ -235,4 +261,41 @@ void main() {
     await a.settle();
     expect(a.e.hungUp, isEmpty);
   });
+
+  testWidgets('the phone answers about a mobile call 10 s late: on hold', (
+    t,
+  ) async {
+    usePhone(t);
+    final e = _Engine();
+    await e.start();
+    await e.register(
+      const SipAccount(
+        authUsername: 'mock-202',
+        password: 'test-password',
+        domain: 'sip.demo-co.example',
+        outboundProxy: 'sips:edge.example.test:5061',
+        displayName: 'Ava Nguyen',
+        expiresSeconds: 600,
+        instanceId: 'urn:uuid:60000000-0000-4000-8000-000000000001',
+      ),
+    );
+    final a = _App(t, e);
+    final late = Completer<bool>();
+    await t.pumpWidget(
+      await appUnderTest(
+        engine: e,
+        failures: a.failures.stream,
+        otherPhoneCall: () => late.future,
+      ),
+    );
+    await a.settle();
+    final first = await a.up(_ann);
+    await a.up(_bob);
+    await a.tap('Hang up');
+    await t.pump(const Duration(seconds: 10));
+    late.complete(false);
+    await a.settle();
+    expect(a.calls, {first: CallState.heldByMe});
+    await a.close();
+  }, variant: _both);
 }

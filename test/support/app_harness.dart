@@ -96,6 +96,9 @@ Future<Widget> appUnderTest({
   /// iPhone: commands that fail after they were accepted.
   Stream<VpCommandFailure>? failures,
 
+  /// A call of the phone's own that the engine doesn't have.
+  Future<bool> Function()? otherPhoneCall,
+
   /// iPhone: ordinary notifications, over a faked channel.
   VpAlerts? alerts,
   StatusStatus? myStatus = StatusStatus.available,
@@ -223,6 +226,8 @@ Future<Widget> appUnderTest({
       micPermissionProvider.overrideWithValue(mic ?? FakeMic()),
       if (ui != null) engineUiProvider.overrideWithValue(ui),
       if (failures != null) commandFailuresProvider.overrideWithValue(failures),
+      if (otherPhoneCall != null)
+        otherPhoneCallProvider.overrideWithValue(otherPhoneCall),
       if (comings != null) callsComingProvider.overrideWithValue(comings),
       if (alerts != null) alertsProvider.overrideWithValue(alerts),
       deskPhoneCallProvider.overrideWithValue(

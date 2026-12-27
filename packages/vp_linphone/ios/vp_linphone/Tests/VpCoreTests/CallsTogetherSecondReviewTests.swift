@@ -164,7 +164,54 @@ import XCTest
     }
   }
 
-  // MARK: Hang up on a merged call (calls_together.dart)
+  // MARK: Hang up with another call on hold, or merged (calls_together.dart)
+
+  /// The app hangs up and takes the call on hold back in the same moment, before
+  /// iOS has done anything.
+  func testTheCallOnHoldComesBackAtOnce() throws {
+    let a = phone.up("201"), b = phone.up("202")
+    phone.settle()
+    try phone.calls.hangUp(try XCTUnwrap(phone.id(b)))
+    try phone.calls.resume(try XCTUnwrap(phone.id(a)))
+    phone.settle()
+    XCTAssertEqual(phone.state(a), .connected)
+    XCTAssertTrue(a.hearsUs)
+    XCTAssertEqual(phone.screens.map(\.held), [false])
+    XCTAssertTrue(phone.isAudioActive)
+    XCTAssertEqual(phone.failures, [])
+    XCTAssertEqual(phone.faults, [])
+  }
+
+  /// End on Apple's screen: the app leaves the other one to iOS. Taken off hold
+  /// there, it is live in the app too; left alone, it is on hold in both.
+  func testEndOnTheSystemsScreenStaysInStep() throws {
+    for resumes in [true, false] {
+      let phone = CallsTogether()
+      let a = phone.up("201"), b = phone.up("202")
+      phone.settle()
+      phone.endsInCallKit(try XCTUnwrap(phone.screen(b)))
+      let shown = try XCTUnwrap(phone.screen(a))
+      if resumes { phone.perform(.hold(shown.id, false)) }
+      phone.settle()
+      XCTAssertEqual(phone.state(a), resumes ? .connected : .heldByMe)
+      XCTAssertEqual(shown.held, !resumes)
+      XCTAssertEqual(phone.faults, [])
+    }
+  }
+
+  /// Both at once: one resume, and nobody is put on hold again by its echo.
+  func testTheAppAndTheSystemTakeItBackTogether() throws {
+    let a = phone.up("201"), b = phone.up("202")
+    phone.settle()
+    let shown = try XCTUnwrap(phone.screen(a))
+    try phone.calls.hangUp(try XCTUnwrap(phone.id(b)))
+    phone.perform(.hold(shown.id, false))
+    try? phone.calls.resume(try XCTUnwrap(phone.id(a)))
+    phone.settle()
+    XCTAssertEqual(phone.state(a), .connected)
+    XCTAssertFalse(shown.held)
+    XCTAssertEqual(a.did.filter { $0 == "resume" }.count, 1)
+  }
 
   /// Merged: ended for both, one straight after the other, also when one is held by
   /// its far end or both are on hold here.
@@ -186,6 +233,14 @@ import XCTest
       XCTAssertEqual(phone.ends, [ids[0]: 1, ids[1]: 1], what)
       XCTAssertEqual(phone.faults, [], what)
     }
+  }
+
+  func testACallThatIsNotOurs() throws {
+    let a = phone.up("201")
+    let ours = try XCTUnwrap(phone.screen(a)).id
+    XCTAssertFalse(phone.coordinator.hasOther(than: []))
+    XCTAssertFalse(phone.coordinator.hasOther(than: [ours]))
+    XCTAssertTrue(phone.coordinator.hasOther(than: [ours, UUID()]))
   }
 
   // MARK: What an emergency number leaves alone

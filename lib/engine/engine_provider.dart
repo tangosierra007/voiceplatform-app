@@ -100,6 +100,14 @@ final refuseNewCallsProvider = Provider<Future<void> Function(bool)>((ref) {
   };
 });
 
+/// Whether the phone has a call that isn't the engine's: a mobile call, or
+/// another app's, also one on hold. Only an iPhone tells. On Android such a call
+/// has put ours on hold, unless it is on hold itself.
+final otherPhoneCallProvider = Provider<Future<bool> Function()>((ref) {
+  final engine = ref.watch(callEngineProvider);
+  return () async => engine is VpLinphoneEngine && await engine.hasOtherCall();
+});
+
 /// Among the settings: when the platform refused the SIP account of
 /// late ([SipRetry]), in milliseconds.
 const sipRefusalsKey = 'vp.sipRefusals';

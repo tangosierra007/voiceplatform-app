@@ -170,6 +170,7 @@ void main() {
     final asked = <MethodCall>[];
     // Android has nobody there.
     await engine.refuseNewCalls(true);
+    expect(await engine.hasOtherCall(), isFalse);
     messenger.setMockMethodCallHandler(VpAlerts.microphoneChannel, (call) async {
       asked.add(call);
       return null;
@@ -177,6 +178,20 @@ void main() {
     await engine.refuseNewCalls(true);
     await engine.refuseNewCalls(false);
     expect([for (final c in asked) (c.method, c.arguments)], [('refuseNewCalls', true), ('refuseNewCalls', false)]);
+
+    // A call that isn't ours: not known counts as one.
+    for (final (Object? answer, bool other) in [
+      (true, true),
+      (false, false),
+      (null, false),
+      (PlatformException(code: 'x'), true),
+    ]) {
+      messenger.setMockMethodCallHandler(
+        VpAlerts.microphoneChannel,
+        (call) async => answer is PlatformException ? throw answer : answer,
+      );
+      expect(await engine.hasOtherCall(), other, reason: '$answer');
+    }
 
     final alerts = VpAlerts();
     final failures = <VpCommandFailure>[];

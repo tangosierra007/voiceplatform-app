@@ -72,6 +72,12 @@ class _App {
   final _Engine e;
   final failures = StreamController<VpCommandFailure>.broadcast();
 
+  /// A call of the phone's own, which the app hears nothing of.
+  bool mobileCall = false;
+
+  /// Just before the call on hold would come back.
+  void Function()? asked;
+
   static Future<_App> open(WidgetTester t) async {
     usePhone(t);
     final e = _Engine();
@@ -89,7 +95,14 @@ class _App {
     );
     final a = _App(t, e);
     await t.pumpWidget(
-      await appUnderTest(engine: e, failures: a.failures.stream),
+      await appUnderTest(
+        engine: e,
+        failures: a.failures.stream,
+        otherPhoneCall: () async {
+          a.asked?.call();
+          return a.mobileCall;
+        },
+      ),
     );
     await a.settle();
     return a;
@@ -187,6 +200,27 @@ final _end = RegExp('^End call with ');
 void main() {
   setUpAll(loadAppFonts);
 
+  _test(
+    'a hold refused for a new call leaves no mark: Hang up brings that call '
+    'back later',
+    (a) async {
+      final first = await a.up(_ann);
+      a.e.refusesHold = true;
+      await a.tap('Add call');
+      final page = a.t.element(find.byType(KeypadScreen));
+      unawaited(
+        startCallWith(page, ProviderScope.containerOf(page).read, _cat),
+      );
+      await a.settle();
+      await a.settle();
+      expect(a.calls, {first: CallState.connected});
+      a.e.refusesHold = false;
+      await a.up(_bob);
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.connected});
+    },
+  );
+
   _test('the End of the next caller is another button to a screen reader', (
     a,
   ) async {
@@ -245,7 +279,11 @@ void main() {
     await a.merged();
     await a.t.pumpWidget(const SizedBox());
     await a.t.pumpWidget(
-      await appUnderTest(engine: a.e, failures: a.failures.stream),
+      await appUnderTest(
+        engine: a.e,
+        failures: a.failures.stream,
+        otherPhoneCall: () async => false,
+      ),
     );
     await a.settle();
     if (a.button('Hang up').evaluate().isEmpty) {

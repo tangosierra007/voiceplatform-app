@@ -327,6 +327,19 @@ final class VpLinphoneEngine implements CallEngine {
     }
   }
 
+  /// Whether iOS has a call that isn't one of ours, on hold or not. False on
+  /// Android, which tells no app without a permission this one doesn't ask for.
+  Future<bool> hasOtherCall() async {
+    try {
+      return await _iphone.invokeMethod<bool>('hasOtherCall') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      // Not known: as if there were one, so nothing goes on by itself.
+      return true;
+    }
+  }
+
   /// A hold, resume, transfer or merge that the engine had accepted and that then
   /// failed: the far end refused it, or didn't answer in 10 seconds. The call's
   /// state is right already. iPhone only.

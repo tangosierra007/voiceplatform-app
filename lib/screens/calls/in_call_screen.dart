@@ -423,7 +423,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
         icon: VpIcon.hold,
         on: held,
         onPressed: connected
-            ? () => notice.guard(() => engine.hold(call.id), holdRefused)
+            ? () => ref.read(callsTogetherProvider.notifier).hold(call.id)
             : held
             ? () => notice.guard(() => engine.resume(call.id), resumeRefused)
             : null,

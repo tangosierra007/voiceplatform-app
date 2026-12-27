@@ -187,7 +187,9 @@ import Foundation
   private let scheduler: VpScheduling
   private let emergencyNumber: @MainActor (String) -> String?
   private let isSignedIn: @MainActor () -> Bool
-  private let newId: () -> UUID
+  private let makeId: () -> UUID
+  /// Every id that CallKit had from us.
+  private var ourIds: Set<UUID> = []
   private let clock: PushCallClock
 
   /// Oldest first.
@@ -224,7 +226,7 @@ import Foundation
     self.scheduler = scheduler
     self.emergencyNumber = emergencyNumber
     self.isSignedIn = isSignedIn
-    self.newId = newId
+    makeId = newId
     self.clock = clock ?? PushCallClock()
   }
 
@@ -1134,6 +1136,16 @@ import Foundation
 
   /// One the user declined before its INVITE is off the screen.
   public var hasCalls: Bool { calls.contains { $0.intent != .decline } }
+
+  /// Whether one of these calls, as iOS lists them, isn't ours. One of ours that has
+  /// just ended may still be there.
+  public func hasOther(than all: [UUID]) -> Bool { all.contains { !ourIds.contains($0) } }
+
+  private func newId() -> UUID {
+    let id = makeId()
+    ourIds.insert(id)
+    return id
+  }
 
   private func unmuteWhenIdle() {
     // The engine may have one more: a call waiting for the registration.

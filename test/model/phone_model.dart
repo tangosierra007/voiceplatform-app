@@ -188,6 +188,7 @@ class PhoneModel {
   }
 
   Future<void> _open() async {
+    engine.onResume = _resumed;
     // Drawn once, also with nobody looking.
     t.binding.scheduleForcedFrame();
     await t.pumpWidget(
@@ -508,6 +509,15 @@ class PhoneModel {
     final at = t.getCenter(f.last);
     final shown = shownCall;
     final merged = shown == null ? const <String>{} : _merged(shown);
+    if (name == 'Hold' && shown != null) {
+      engine.states[shown] == CallState.connected
+          ? _heldOnPurpose.add(shown)
+          : _heldOnPurpose.remove(shown);
+    } else if (name != 'Hang up') {
+      // Whatever else takes a call off hold is the person's own doing.
+      _heldOnPurpose.clear();
+    }
+    _lastTap = (name, now(), {...merged, ?shown});
     final before = engine.asked.length;
     engine.tap++;
     touch(at);
@@ -552,6 +562,32 @@ class PhoneModel {
   Set<String> _merged(String id) => {
     for (final x in c.read(callsTogetherProvider.notifier).withCall(id)) x.id,
   };
+
+  (String, DateTime, Set<String> on)? _lastTap;
+  final _heldOnPurpose = <String>{};
+  String? _heardTooSoon;
+
+  /// From a resume on somebody hears the room. So it always has a tap behind it,
+  /// and after Hang up it is for the one call that waited, with nobody else there.
+  void _resumed(String id) {
+    final tap = _lastTap;
+    if (tap == null || now().difference(tap.$2) > const Duration(seconds: 5)) {
+      _heardTooSoon = '$id is taken off hold with nobody tapping';
+      return;
+    }
+    if (tap.$1 != 'Hang up') return;
+    final others = {
+      for (final x in engine.activeCalls)
+        if (x.id != id && !_merged(id).contains(x.id)) x.id: x.state.name,
+    };
+    if (others.isNotEmpty) {
+      _heardTooSoon = '$id is taken off hold after Hang up, with $others there';
+    } else if (_heldOnPurpose.contains(id)) {
+      _heardTooSoon = '$id was put on hold on purpose, and Hang up took it off';
+    } else if (!tap.$3.any((x) => engine.ends[x] == EndReason.local)) {
+      _heardTooSoon = '$id is taken off hold, and the far end hung up';
+    }
+  }
 
   // -------------------------------------------------------------- phone
 
@@ -895,6 +931,7 @@ class PhoneModel {
     if (engine.wentOut.values.any((n) => n > 1)) {
       _broken('one tap made more than one call');
     }
+    if (_heardTooSoon case final h?) _broken(h);
     if (!engine.quiet) return;
     final together = c.read(callsTogetherProvider);
     final merged = {

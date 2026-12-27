@@ -209,8 +209,15 @@ private func onMain(_ work: @escaping @MainActor () -> Void) {
   private(set) var coordinator: CallCoordinator?
   private(set) var intents: CallIntents?
   private var pushes: PushKitReceiver?
+  /// Kept: a new one may not have the calls yet.
+  private let observer = CXCallObserver()
 
   private init() {}
+
+  /// A mobile call, or another app's, on hold or not.
+  var hasOtherCall: Bool {
+    coordinator?.hasOther(than: observer.calls.filter { !$0.hasEnded }.map(\.uuid)) ?? false
+  }
 
   private static let clockKey = "vp_linphone.push_clock_ahead"
 
