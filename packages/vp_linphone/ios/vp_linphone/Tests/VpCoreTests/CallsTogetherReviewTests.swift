@@ -139,6 +139,240 @@ import XCTest
     try nothingGoesOut("resume") { a, _ in try calls.resume(try id(a)) }
   }
 
+  /// A merge under way when the dialler opens: iOS isn't asked to resume the call
+  /// it left on hold, whatever comes after, as before that resume was added.
+  private func dialler(
+    _ what: String, groupedFirst: Bool = true, asked: [CallKitRequest] = [],
+    _ after: (CallsTogether.Leg, CallsTogether.Leg) throws -> Void
+  ) throws {
+    phone = CallsTogether()
+    let (a, b) = try two()
+    phone.settle()
+    try calls.merge(try id(a), try id(b))
+    if groupedFirst { phone.performRequests() }
+    XCTAssertEqual(a.state, .resuming, what)
+    phone.opensDiallerForEmergency()
+    try after(a, b)
+    XCTAssertEqual(phone.requests, asked, what)
+    phone.settle()
+    XCTAssertEqual(phone.requests, [], what)
+    XCTAssertEqual(phone.faults, [], what)
+  }
+
+  func testNoResumeAfterAMergeDuringAnEmergencyCall() throws {
+    try dialler("back") { a, _ in phone.answers(a) }
+    try dialler("back, and the other leaves") { a, b in
+      phone.answers(a)
+      phone.over(b)
+      phone.turn()
+    }
+    try dialler("the other leaves, then back") { a, b in
+      phone.over(b)
+      phone.turn()
+      phone.answers(a)
+    }
+    try dialler("before iOS has merged them", groupedFirst: false) { a, _ in
+      phone.performRequests()
+      phone.answers(a)
+    }
+    try dialler("back before iOS has merged them", groupedFirst: false) { a, _ in
+      phone.answers(a)
+      phone.performRequests()
+    }
+  }
+
+  /// The other has left before the dialler opens, and the merge with it.
+  func testNoResumeWhenTheMergeWasOverBeforeTheEmergencyCall() throws {
+    for backFirst in [false, true] {
+      phone = CallsTogether()
+      let (a, b) = try two()
+      phone.settle()
+      try calls.merge(try id(a), try id(b))
+      phone.performRequests()
+      phone.over(b)
+      phone.turn()
+      phone.opensDiallerForEmergency()
+      if backFirst { phone.answers(a) }
+      try calls.setMuted(true)
+      phone.turn()
+      if !backFirst { phone.answers(a) }
+      XCTAssertFalse(phone.requests.contains(.hold(phone.screen(a)!.id, false)), "back first: \(backFirst)")
+      phone.settle()
+      XCTAssertEqual(phone.faults, [])
+    }
+  }
+
+  /// Every order of up to three events before the dialler opens and two after it,
+  /// once iOS has merged the calls. A resume that iOS already has can't be taken back,
+  /// and no other one follows it.
+  func testNoOrderAroundTheDiallerAsksForAResume() throws {
+    enum Event: String, CaseIterable { case back, leaves, firstLeaves, holdOther, mute, perform, refused }
+    func orders(_ longest: Int) -> [[Event]] {
+      var (all, last): ([[Event]], [[Event]]) = ([[]], [[]])
+      for _ in 0..<longest {
+        last = last.flatMap { order in Event.allCases.map { order + [$0] } }
+        all += last
+      }
+      return all
+    }
+    var (asked, runs, lifted): ([String], Int, Int) = ([], 0, 0)
+    for before in orders(3) {
+      for after in orders(2) where !after.contains(.refused) {
+        phone = CallsTogether()
+        let (a, b) = try two()
+        phone.settle()
+        try calls.merge(try id(a), try id(b))
+        phone.performRequests()
+        let resume = CallKitRequest.hold(phone.screen(a)!.id, false)
+        func happens(_ event: Event) {
+          switch event {
+          case .back: if a.state == .resuming { phone.answers(a) }
+          case .leaves: if !b.isOver { phone.over(b) }
+          case .firstLeaves: if !a.isOver { phone.over(a) }
+          case .holdOther: if let s = phone.screen(b) { phone.perform(.hold(s.id, true)) }
+          case .mute: try? calls.setMuted(!phone.isMuted)
+          case .perform: phone.performRequests()
+          case .refused: phone.refusesHolds = true
+          }
+          phone.turn()
+        }
+        before.forEach(happens)
+        phone.refusesHolds = false
+        phone.opensDiallerForEmergency()
+        lifted += phone.requests.contains(resume) ? 1 : 0
+        let count = phone.resumesAsked
+        after.forEach(happens)
+        if phone.resumesAsked > count {
+          asked.append((before.map(\.rawValue) + ["dialler"] + after.map(\.rawValue)).joined(separator: " "))
+        }
+        runs += 1
+      }
+    }
+    XCTAssertEqual(asked, [])
+    XCTAssertGreaterThan(lifted, 100, "the resume was asked for before")
+    XCTAssertGreaterThan(runs, 10_000)
+  }
+
+  /// What that costs, and is accepted: the first call is silent once it's the only
+  /// one, until the user's own Hold and Resume.
+  func testTheSilenceAfterAMergeStaysWithACallThatSawAnEmergencyCall() throws {
+    try dialler("back, and the other leaves") { a, b in
+      phone.answers(a)
+      phone.over(b)
+      phone.turn()
+    }
+    let a = phone.legs[0]
+    XCTAssertEqual(phone.state(a), .connected)
+    XCTAssertEqual(phone.screen(a)?.held, true, "as iOS left it")
+    XCTAssertFalse(phone.isAudioActive, "silent both ways")
+    phone.emergency = false
+    try calls.hold(try id(a))
+    phone.settle()
+    try calls.resume(try id(a))
+    phone.settle()
+    XCTAssertEqual(phone.state(a), .connected)
+    XCTAssertEqual(phone.screen(a)?.held, false)
+    XCTAssertTrue(phone.isAudioActive)
+    XCTAssertEqual(phone.faults, [])
+  }
+
+  /// It's for the rest of that call, and only that one: two new calls are as always.
+  func testAMergeOfNewCallsAfterAnEmergencyCallIsAsAlways() throws {
+    try dialler("both leave") { a, b in
+      phone.answers(a)
+      phone.over(b)
+      phone.turn()
+      phone.over(a)
+      phone.turn()
+    }
+    phone.emergency = false
+    // Not the numbers of before: the tests find a call by its number.
+    let c = phone.up("203")
+    let d = phone.invited("204")
+    phone.perform(.answer(phone.screen(d)!.id))
+    phone.settle()
+    try calls.merge(try id(c), try id(d))
+    phone.settle()
+    try heldTheSame(c, d, false)
+    XCTAssertEqual(phone.faults, [])
+  }
+
+  /// A call that rang as the dialler opened, or came after it, and is then merged
+  /// with one that was up: the same goes for it, and for one merged with it later.
+  func testACallMergedWithOneThatSawTheDiallerIsAskedNothingEither() throws {
+    for ringsBefore in [false, true] {
+      phone = CallsTogether()
+      let a = phone.up("201")
+      let early = ringsBefore ? phone.invited("202") : nil
+      phone.opensDiallerForEmergency()
+      let b = early ?? phone.invited("202")
+      // Then with b, once a has gone.
+      var (old, new) = (a, b)
+      for number in ["203", nil] {
+        phone.perform(.answer(phone.screen(new)!.id))
+        phone.settle()
+        // The new one is on hold, so it's the one iOS leaves so.
+        try calls.resume(try id(old))
+        phone.settle()
+        XCTAssertEqual(phone.state(new), .heldByMe)
+        let count = phone.resumesAsked
+        try calls.merge(try id(old), try id(new))
+        phone.settle()
+        XCTAssertEqual([phone.state(old), phone.state(new)], [.connected, .connected])
+        phone.over(old)
+        phone.settle()
+        XCTAssertEqual(phone.resumesAsked, count, "\(new.number), rang before: \(ringsBefore)")
+        XCTAssertEqual(phone.screen(new)?.held, true, "as iOS left it")
+        guard let number else { break }
+        (old, new) = (new, phone.invited(number))
+      }
+    }
+  }
+
+  // MARK: A Hold while the merged call comes back
+
+  /// The other has left, and Hold on iOS's screen, or iOS's own for a mobile call,
+  /// comes while the first is on its way back.
+  func testAHoldOnTheOneWhoStaysWhileItComesBack() throws {
+    let (a, b) = try two()
+    phone.settle()
+    try calls.merge(try id(a), try id(b))
+    phone.performRequests()
+    XCTAssertEqual(a.state, .resuming)
+    phone.over(b)
+    phone.turn()
+    phone.perform(.hold(phone.screen(a)!.id, true))
+    phone.answers(a)
+    XCTAssertFalse(a.hearsUs)
+    phone.settle()
+    XCTAssertFalse(a.hearsUs)
+    XCTAssertEqual(phone.state(a), .heldByMe)
+    XCTAssertEqual(phone.screen(a)?.held, true)
+  }
+
+  /// The resume is asked for, and the Hold comes before iOS performs it.
+  func testAHoldThatOvertakesTheResumeAfterAMerge() throws {
+    for otherLeaves in [false, true] {
+      phone = CallsTogether()
+      let (a, b) = try two()
+      phone.settle()
+      try calls.merge(try id(a), try id(b))
+      phone.performRequests()
+      if otherLeaves {
+        phone.over(b)
+        phone.turn()
+      }
+      phone.answers(a)
+      XCTAssertEqual(phone.requests, [.hold(phone.screen(a)!.id, false)])
+      phone.perform(.hold(phone.screen(a)!.id, true))
+      XCTAssertFalse(a.hearsUs, "at once")
+      phone.settle()
+      XCTAssertFalse(a.hearsUs)
+      XCTAssertEqual(phone.state(a), .heldByMe)
+      XCTAssertEqual(phone.screen(a)?.held, true)
+    }
+  }
+
   // MARK: Answering
 
   /// liblinphone can't take the sound from a call that rings out, so the answer
@@ -411,6 +645,29 @@ import XCTest
     phone.settle()
     XCTAssertEqual([a, b].filter(\.hearsUs).count, 1)
     XCTAssertEqual([a, b].filter { phone.screen($0)?.held == false }.count, 1)
+  }
+
+  /// iOS leaves the first call on hold when it merges two. With only that one left
+  /// it would close the audio session: up here, and silent both ways.
+  func testTheCallHeldBeforeAMergeIsHeardWhenTheOtherLeaves() throws {
+    for onTheSystemsScreen in [false, true] {
+      phone = CallsTogether()
+      let (a, b) = try two()
+      phone.settle()
+      if onTheSystemsScreen {
+        phone.perform(.group(phone.screen(b)!.id, with: phone.screen(a)!.id))
+      } else {
+        try calls.merge(try id(a), try id(b))
+      }
+      phone.settle()
+      try heldTheSame(a, b, false)
+      phone.over(b)
+      phone.settle()
+      XCTAssertEqual(phone.state(a), .connected)
+      XCTAssertEqual(phone.screen(a)?.held, false, "on iOS's screen: \(onTheSystemsScreen)")
+      XCTAssertTrue(phone.isAudioActive, "on iOS's screen: \(onTheSystemsScreen)")
+      XCTAssertEqual(phone.faults, [])
+    }
   }
 
   /// The same with a merge on iOS's screen, which shows both live.

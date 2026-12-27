@@ -537,10 +537,53 @@ import XCTest
     let h = twoCalls(merging: true)
     h.coordinator.merged(callIdA: "a", callIdB: "b")
     h.coordinator.held(callId: "a", held: false)
-    XCTAssertEqual(h.log.lines, ["request group2 1"], "asking to resume one would hold the other")
+    XCTAssertEqual(h.log.lines, ["request group2 1"], "asking to resume one now would hold the other")
     h.kit.performRequests()
-    XCTAssertEqual(h.log.lines.last, "perform group2 1 fulfilled")
+    XCTAssertEqual(h.log.lines.suffix(2).sorted(), ["perform group2 1 fulfilled", "request hold1 false"])
+    h.kit.performRequests()
+    XCTAssertEqual(h.log.lines.last, "perform hold1 false fulfilled")
     XCTAssertFalse(h.log.lines.contains { $0.hasPrefix("engine") })
+  }
+
+  /// iOS refuses the resume after a merge: nothing is asked again by itself, and
+  /// neither call is touched. Once the other has gone it's asked once more.
+  func testAResumeAfterAMergeThatIsRefusedChangesNothing() {
+    let h = twoCalls(merging: true)
+    h.coordinator.merged(callIdA: "a", callIdB: "b")
+    h.coordinator.held(callId: "a", held: false)
+    h.kit.acceptRequests = false
+    h.kit.performRequests()
+    XCTAssertEqual(h.log.count("request hold1 false"), 1)
+    XCTAssertEqual(h.log.lines.count, 3, "\(h.log.lines)")
+    XCTAssertFalse(h.log.lines.contains { $0.hasPrefix("engine") })
+    for on in [true, false, true, false] { h.coordinator.muteChanged(on) }
+    XCTAssertEqual(h.log.count("request hold1 false"), 1, "not at every tap on Mute")
+    h.kit.acceptRequests = true
+    h.coordinator.ended(callId: "b", reason: .remote)
+    XCTAssertEqual(h.log.count("request hold1 false"), 2)
+    h.kit.performRequests()
+    XCTAssertEqual(h.log.lines.last, "perform hold1 false fulfilled")
+    XCTAssertFalse(h.log.lines.contains { $0.hasPrefix("engine") })
+  }
+
+  /// The dialler opens for an emergency number after that refusal, or before iOS
+  /// has said no: not even once more.
+  func testARefusedResumeIsNotAskedAgainDuringAnEmergencyCall() {
+    for refusedFirst in [true, false] {
+      let h = twoCalls(merging: true)
+      h.coordinator.merged(callIdA: "a", callIdB: "b")
+      h.kit.performRequests()
+      h.coordinator.held(callId: "a", held: false)
+      XCTAssertEqual(h.log.count("request hold1 false"), 1)
+      h.kit.acceptRequests = false
+      if refusedFirst { h.kit.performRequests() }
+      h.coordinator.cancelWaitingCall()
+      h.kit.performRequests()
+      h.kit.acceptRequests = true
+      h.coordinator.ended(callId: "b", reason: .remote)
+      h.kit.performRequests()
+      XCTAssertEqual(h.log.count("request hold1 false"), 1, "refused first: \(refusedFirst)")
+    }
   }
 
   func testMergeFromCallKit() {

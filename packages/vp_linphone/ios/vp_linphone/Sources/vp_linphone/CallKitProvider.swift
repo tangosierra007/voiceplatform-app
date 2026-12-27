@@ -76,8 +76,13 @@ import VpCore
     case .mute(let call, let muted): action = CXSetMutedCallAction(call: call, muted: muted)
     case .group(let call, let other): action = CXSetGroupCallAction(call: call, callUUIDToGroupWith: other)
     }
+    let kind = "\(type(of: action))"
     controller.request(CXTransaction(action: action)) { error in
-      onMain { done(error == nil) }
+      let code = (error as NSError?)?.code
+      onMain {
+        if let code { LinphoneEngine.shared.log("CallKit refused a \(kind): \(code)") }
+        done(code == nil)
+      }
     }
   }
 

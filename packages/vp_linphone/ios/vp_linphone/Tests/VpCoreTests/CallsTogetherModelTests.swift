@@ -531,7 +531,7 @@ private struct StoryDice: RandomNumberGenerator {
         fault("a call that iOS doesn't show")
         continue
       }
-      if screen.held != (call.state == .heldByMe) {
+      if screen.held != (call.state == .heldByMe), !screen.staysHeld {
         fault(call.state == .heldByMe ? "on hold here, live on iOS's screen" : "live here, on hold on iOS's screen")
       }
       if screen.muted != phone.isMuted { fault("iOS's screen says muted \(screen.muted), and it is \(phone.isMuted)") }

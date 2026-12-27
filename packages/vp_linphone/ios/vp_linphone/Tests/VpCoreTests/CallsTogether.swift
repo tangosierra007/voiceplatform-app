@@ -165,6 +165,12 @@ import XCTest
     var number: String
     var active: Bool
     var held = false
+    /// The dialler was opened for an emergency number while this call was up, or one
+    /// it was merged with later.
+    var keepsQuiet = false
+    /// Left on hold by a merge, and never put right by itself for that reason: the
+    /// call goes silent when it's the only one left, as before the resume was added.
+    var staysHeld = false
     var muted = false
     var group: Int?
     init(_ id: UUID, outgoing: Bool, number: String) {
@@ -202,6 +208,9 @@ import XCTest
   private var groups = 0
   /// iOS refuses the next start.
   var refusesStart = false
+  var refusesHolds = false
+  /// How often iOS was asked to resume a call.
+  private(set) var resumesAsked = 0
   /// liblinphone won't end a call with plain media just now.
   var refusesEnds = false
   var isSignedIn = true
@@ -379,6 +388,10 @@ import XCTest
 
   /// As the app does it before the dialler opens (`willOpenDialler`).
   func opensDiallerForEmergency() {
+    for s in screens where s.active {
+      s.keepsQuiet = true
+      if s.held, let leg = legs.first(where: { $0.number == s.number }), !leg.microphoneOff { s.staysHeld = true }
+    }
     coordinator.cancelWaitingCall()
     calls.cancelWaiting()
     emergency = true
@@ -414,7 +427,7 @@ import XCTest
       if !on { holdOthers(than: id) }
       coordinator.performHold(id, on) { ok in
         took.append(ok)
-        if ok { s.held = on }
+        if ok { (s.held, s.staysHeld) = (on, false) }
       }
     case .mute(let id, let on):
       guard let s = screens.first(where: { $0.id == id }) else { return false }
@@ -438,7 +451,12 @@ import XCTest
         took.append(ok)
         guard ok else { return }
         self.groups += 1
-        for s in [a, b] { (s.group, s.held) = (self.groups, false) }
+        // Whoever was on hold still is (an iPhone on iOS 26.5, 27 Dec 2026).
+        let quiet = a.keepsQuiet || b.keepsQuiet
+        for s in [a, b] {
+          (s.group, s.keepsQuiet) = (self.groups, quiet)
+          if s.keepsQuiet, s.held { s.staysHeld = true }
+        }
       }
     }
     if took.count > 1 { fault("an action completed twice") }
@@ -659,6 +677,14 @@ extension CallsTogether: CallKitPresenting {
     if case .start(let id, let handle) = request {
       if refusesStart || screens.count >= CallCoordinator.maximumCalls { return done(false) }
       starting[id] = oneNumber == nil ? handle.value : dialled
+    }
+    if case .hold(_, let on) = request {
+      if !on { resumesAsked += 1 }
+      if refusesHolds { return done(false) }
+    }
+    // iOS could hold the emergency call for it.
+    if case .hold(let id, false) = request, screens.contains(where: { $0.id == id && $0.staysHeld }) {
+      sends("a resume to iOS after a merge")
     }
     requests.append(request)
     done(true)

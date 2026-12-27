@@ -118,6 +118,13 @@ import Foundation
     var engineHeld = false
     /// CallKit's, or what it was last asked to make it.
     var kitHeld = false
+    /// Merged, and still on hold in CallKit whatever `kitHeld` says: see `liftHold`.
+    var leftHeld = false
+    /// CallKit has been asked to resume it, and isn't asked again.
+    var askedToLift = false
+    /// The dialler was opened for an emergency number while this call was up, or one
+    /// it has been merged with since.
+    var keepsQuiet = false
     /// On hold and being merged. CallKit learns of that resume from the merge.
     var joining = false
     var cancelJoining: (() -> Void)?
@@ -784,9 +791,11 @@ import Foundation
     guard let call = find(uuid), let callId = call.callId else { return done(false) }
     let echo = call.holdEchoes.firstIndex(of: held)
     if let echo { call.holdEchoes.remove(at: echo) }
-    guard call.holdEchoes.isEmpty else { return done(true) }
-    let before = (engine: call.engineHeld, kit: call.kitHeld)
-    call.kitHeld = held
+    // A Hold that comes before the resume of `liftHold` is performed counts at once.
+    let overtakesLift = held && echo == nil && call.askedToLift && call.holdEchoes == [false]
+    guard call.holdEchoes.isEmpty || overtakesLift else { return done(true) }
+    let before = (engine: call.engineHeld, kit: call.kitHeld, left: call.leftHeld)
+    (call.kitHeld, call.leftHeld) = (held, false)
     // CallKit shows merged calls live before they are. A Hold then has to reach the
     // engine, though that call is on hold there: it is about to come back.
     let holdsJoining = held && echo == nil && !before.kit
@@ -800,7 +809,7 @@ import Foundation
     call.engineHeld = held
     let ok = tell { try $0.setHeld(callId: callId, held: held) }
     // CallKit stays as it was, and is told again if that isn't so.
-    if !ok { (call.engineHeld, call.kitHeld) = before }
+    if !ok { (call.engineHeld, call.kitHeld, call.leftHeld) = before }
     done(ok)
     if held { mergeIsHeld(callId) }
   }
@@ -880,12 +889,32 @@ import Foundation
     }
   }
 
-  /// CallKit has performed the merge, and that took both off hold there. One that
-  /// isn't live in the engine, and not on its way, is put on hold again.
+  /// CallKit has performed the merge, and both count as live there from now on. One
+  /// that isn't live in the engine, and not on its way, is put on hold again. One
+  /// that was on hold in CallKit really still is: `liftHold` sees to that.
   private func showedMerged(_ a: String, _ b: String) {
-    for call in [a, b].compactMap({ find($0) }) where call.holdEchoes.isEmpty {
+    let both = [a, b].compactMap { find($0) }
+    // Merged with a call that was up as the dialler opened: the same goes for both.
+    if both.contains(where: \.keepsQuiet) { both.forEach { $0.keepsQuiet = true } }
+    for call in both where call.holdEchoes.isEmpty {
+      if call.kitHeld { (call.leftHeld, call.askedToLift) = (true, false) }
       call.kitHeld = false
       bringUpToDate(call)
+    }
+  }
+
+  /// iOS merges two calls and leaves the first on hold (measured on iOS 26.5). With
+  /// only that one left it closes the audio session: up, and silent both ways. So
+  /// once the call is back in the engine, CallKit is asked to resume it: once, and
+  /// if it refuses once more when the other call has gone. Never after the dialler
+  /// was opened for an emergency number: iOS could hold the emergency call for it.
+  private func liftHold(_ call: Entry) {
+    guard call.leftHeld, !call.askedToLift, !call.keepsQuiet, !call.engineHeld, call.holdEchoes.isEmpty else { return }
+    call.askedToLift = true
+    call.holdEchoes.append(false)
+    kit.request(.hold(call.uuid, false)) { accepted in
+      guard !accepted, let echo = call.holdEchoes.firstIndex(of: false) else { return }
+      call.holdEchoes.remove(at: echo)
     }
   }
 
@@ -895,6 +924,7 @@ import Foundation
     mergedCalls = []
     if !mergeIsShown { calls.forEach(notJoining) }
     mergeIsShown = false
+    for call in calls where call.holdEchoes.isEmpty { call.askedToLift = false }
     calls.forEach(bringUpToDate)
   }
 
@@ -981,6 +1011,7 @@ import Foundation
     }
     guard call.up else { return }
     syncHold(call)
+    liftHold(call)
     syncMute(call)
   }
 
@@ -1000,10 +1031,10 @@ import Foundation
       if !held { notJoining(call) }
       return
     }
-    // Joined calls are both live, and the group action tells CallKit so. So a held
-    // one that is on its way back isn't held there again, and one that is back
-    // isn't resumed there: it only has to wait for that action. With a request
-    // under way the resume has to follow it.
+    // Joined calls are both live, and count as that once CallKit has merged them. So
+    // a held one that is on its way back isn't held there again, and one that is back
+    // isn't resumed there before: that would hold the other. With a request under
+    // way the resume has to follow it.
     if call.joining, held || (!mergeIsShown && call.holdEchoes.isEmpty) { return }
     call.kitHeld = held
     call.holdEchoes.append(held)
@@ -1147,6 +1178,7 @@ import Foundation
   /// dropped. So is one answered before its INVITE: it could connect up to ten
   /// seconds later. The engine does the same for an answer that waits there.
   public func cancelWaitingCall() {
+    for call in calls where call.up { call.keepsQuiet = true }
     dropSystemCall()
     for call in calls where call.callId == nil && call.intent == .answer {
       failHeldAnswer(call)
