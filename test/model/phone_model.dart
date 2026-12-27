@@ -18,6 +18,7 @@ import 'package:voiceplatform_app/auth/links.dart';
 import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/auth/version.dart';
+import 'package:voiceplatform_app/calls/calls_together.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
 import 'package:voiceplatform_app/emergency/emergency.dart';
@@ -450,6 +451,11 @@ class PhoneModel {
       final name = w.semanticLabel ?? w.label;
       if (w.onPressed != null) add(name, control(name));
     }
+    // One for each caller of a merged call.
+    final ends = find.text('End').evaluate().length;
+    for (var i = 0; i < ends; i++) {
+      add('End ${i + 1}', find.text('End').at(i));
+    }
     for (final s in [
       'Swap',
       'Back to call',
@@ -501,6 +507,7 @@ class PhoneModel {
     say(twice ? 'double tap $name' : 'tap $name');
     final at = t.getCenter(f.last);
     final shown = shownCall;
+    final merged = shown == null ? const <String>{} : _merged(shown);
     final before = engine.asked.length;
     engine.tap++;
     touch(at);
@@ -516,13 +523,35 @@ class PhoneModel {
       for (final a in asked)
         if (_endsOrAnswers.contains(a.what)) a.callId,
     };
+    if (name == 'Hang up' && merged.isNotEmpty) {
+      // Everybody, unless one has gone meanwhile.
+      if (!merged.containsAll(ended)) {
+        throw BrokenRule('Hang up on $merged reached $ended');
+      }
+      final left = merged.difference(ended);
+      if (ended.isNotEmpty && left.any(engine.states.containsKey)) {
+        throw BrokenRule('Hang up on $merged left $left');
+      }
+      return;
+    }
     if (ended.length > 1) {
       throw BrokenRule('one tap reached ${ended.length} calls: $asked');
+    }
+    if (name.startsWith('End ')) {
+      if (ended.isNotEmpty && !merged.contains(ended.single)) {
+        throw BrokenRule('End was for one of $merged and reached $ended');
+      }
+      return;
     }
     if (ended.isNotEmpty && ended.single != shown) {
       throw BrokenRule('the tap was for $shown and reached ${ended.single}');
     }
   }
+
+  /// The callers in one call with [id], as the app has it.
+  Set<String> _merged(String id) => {
+    for (final x in c.read(callsTogetherProvider.notifier).withCall(id)) x.id,
+  };
 
   // -------------------------------------------------------------- phone
 
@@ -595,7 +624,9 @@ class PhoneModel {
         signedIn &&
         c.read(updateRequiredProvider) == null &&
         !_wasOn.contains(Routes.update) &&
-        !_wasOn.contains(_path)) {
+        !_wasOn.contains(_path) &&
+        // Signed in meanwhile, the start page is the keypad.
+        !(_path == Routes.keypad && _wasOn.contains(Routes.starting))) {
       _lost = 'back on $_path, and was on $_wasOn';
     }
     _wasOn.add(_path);
@@ -864,7 +895,16 @@ class PhoneModel {
     if (engine.wentOut.values.any((n) => n > 1)) {
       _broken('one tap made more than one call');
     }
-    if (!inFront || !engine.quiet) return;
+    if (!engine.quiet) return;
+    final together = c.read(callsTogetherProvider);
+    final merged = {
+      for (final id in engine.states.keys)
+        if (engine.isMerged(id)) id,
+    };
+    if (together.length != merged.length || !together.containsAll(merged)) {
+      _broken('the app takes $together for merged, and it is $merged');
+    }
+    if (!inFront) return;
     // Only the person closes the emergency sheet, whatever the calls do.
     final emergency = find.byType(EmergencySheet).evaluate().isNotEmpty;
     if (_emergencyUp && !emergency) {

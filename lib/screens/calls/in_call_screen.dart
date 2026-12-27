@@ -9,6 +9,7 @@ import 'package:vp_linphone/vp_linphone.dart'
 
 import '../../api/models/caller_id.dart';
 import '../../calls/call_actions.dart';
+import '../../calls/calls_together.dart';
 import '../../calls/directory.dart';
 import '../../calls/me_state.dart';
 import '../../calls/numbers.dart';
@@ -93,7 +94,11 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     final live = connected || held || call.state == CallState.heldByRemote;
     final transfer = book.transfer;
     final isConsult = transfer != null && transfer.$2 == call.id;
+    ref.watch(callsTogetherProvider);
+    final together = ref.read(callsTogetherProvider.notifier);
+    final merged = {for (final c in together.withCall(call.id)) c.id};
 
+    final avatar = FittedBox(child: CallAvatar(name: local, size: 96));
     // Hang up stays put above the system bar. On a small phone the gaps and
     // the avatar give way, so every control shows without a scroll; only
     // large text still scrolls.
@@ -105,26 +110,33 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
         child: CallControl(
           label: '',
           semanticLabel: 'Hang up',
+          semanticHint: switch (merged.length) {
+            0 => null,
+            2 => 'Ends the call with both of them',
+            final n => 'Ends the call with all $n of them',
+          },
           icon: VpIcon.phone,
           rotate: true,
           size: 78,
           iconSize: 30,
           background: VpCallColours.hangUp,
           iconColour: VpCallColours.onControl,
-          onPressed: () => ref
-              .read(callNoticeProvider.notifier)
-              .guard(() => _engine.hangup(call.id), _hangUpRefused),
+          onPressed: () => together.hangUp(call.id),
         ),
       ),
       children: [
         const VpFit.gap(24, least: 8),
         for (final o in others) ...[
           _HeldBar(
+            // A caller who leaves must not hand a screen reader's focus, and with it
+            // End, to the next one.
+            key: ValueKey(o.id),
             call: o,
             matcher: matcher,
             isTransfer: isConsult && o.id == transfer.$1,
             // Only a merge has two live calls.
             isMerged: connected,
+            canEnd: merged.contains(o.id),
           ),
           const VpFit.gap(10, least: 6),
         ],
@@ -140,7 +152,23 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           VpFit(
             least: 48,
             most: 96,
-            child: FittedBox(child: CallAvatar(name: local, size: 96)),
+            child: merged.isEmpty || _large(context)
+                ? avatar
+                // Beside the caller, where it takes no height from the controls.
+                : Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      avatar,
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _EndOne(
+                          key: ValueKey(call.id),
+                          call: call,
+                          name: callTitle(call, local),
+                        ),
+                      ),
+                    ],
+                  ),
           ),
         ],
         const VpFit.gap(10 + 8, least: 4),
@@ -193,6 +221,12 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
                 ),
               if (call.encrypted) const CallTag('ENCRYPTED'),
               if (call.hdAudio) const CallTag('HD'),
+              if (merged.isNotEmpty && _large(context))
+                _EndOne(
+                  key: ValueKey(call.id),
+                  call: call,
+                  name: callTitle(call, local),
+                ),
             ],
           ),
         ),
@@ -492,7 +526,6 @@ const transferRefused =
 const transferNotYet =
     "The transfer hasn't gone through yet. The caller is still on hold.";
 const _routeRefused = "Couldn't change where the call plays.";
-const _hangUpRefused = "Couldn't hang up. Try again.";
 const _keyRefused = "Couldn't send that key.";
 
 /// Why a merge was refused, from the engine's [reason]. Trying again helps only
@@ -579,15 +612,21 @@ Future<void> showAudioRouteSheet(
   ),
 );
 
+/// Text too large for an End beside something else.
+bool _large(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(10) > 13;
+
 /// The other call: on hold, with a tap to swap to it. Merged, both are connected,
 /// and a tap only shows it, as it does a live call from the screen of the one on
 /// hold.
 class _HeldBar extends ConsumerWidget {
   const _HeldBar({
+    super.key,
     required this.call,
     required this.matcher,
     required this.isTransfer,
     required this.isMerged,
+    required this.canEnd,
   });
   final CallSnapshot call;
   final ContactMatcher matcher;
@@ -595,6 +634,9 @@ class _HeldBar extends ConsumerWidget {
 
   /// With the call on the screen, if this one is live.
   final bool isMerged;
+
+  /// Merged with the call on the screen: it can be ended by itself.
+  final bool canEnd;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -613,7 +655,7 @@ class _HeldBar extends ConsumerWidget {
         ? '$name · calling'
         : '$name · on hold';
     final action = live ? 'Show' : 'Swap';
-    return Semantics(
+    final bar = Semantics(
       button: true,
       label: live ? '$text. Show this call' : '$text. Swap to this call',
       excludeSemantics: true,
@@ -658,6 +700,25 @@ class _HeldBar extends ConsumerWidget {
         ),
       ),
     );
+    if (!canEnd) return bar;
+    // Large text: beside the name it would leave nothing of it.
+    if (_large(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          bar,
+          const SizedBox(height: 6),
+          _EndOne(call: call, name: name),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: bar),
+        const SizedBox(width: 8),
+        _EndOne(call: call, name: name),
+      ],
+    );
   }
 
   Future<void> _swap(BuildContext context, WidgetRef ref) async {
@@ -677,6 +738,48 @@ class _HeldBar extends ConsumerWidget {
       if (call.state == CallState.heldByMe) await engine.resume(call.id);
     }, "Couldn't swap calls. Try again.");
     if (swapped && context.mounted) backToCall(context, ref, call.id);
+  }
+}
+
+/// The small End beside each caller of a merged call.
+class _EndOne extends ConsumerWidget {
+  const _EndOne({super.key, required this.call, required this.name});
+  final CallSnapshot call;
+  final String name;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    void end() => ref.read(callsTogetherProvider.notifier).endOne(call.id);
+    return Semantics(
+      button: true,
+      label: 'End call with $name',
+      excludeSemantics: true,
+      onTap: end,
+      child: Material(
+        color: VpCallColours.hangUp,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: end,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48, minWidth: 56),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                'End',
+                style: callText(
+                  13,
+                  weight: FontWeight.w700,
+                  colour: VpCallColours.onControl,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

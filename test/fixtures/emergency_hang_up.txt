@@ -1,0 +1,102 @@
+[000] [Hang up]: [Hang up] hangup 000; left {}
+[000] [Hang up, Hang up]: [Hang up] hangup 000; [Hang up] ; left {}
+[000] [2x]: [2x] hangup 000, hangup gone; left {}
+[000] [Hold, Hang up]: [Hold] hold 000; [Hang up] hangup 000; left {}
+[000] [Hold, Hold, Hang up]: [Hold] hold 000; [Hold] resume 000; [Hang up] hangup 000; left {}
+[000] [Merge, Hang up]: [Merge] ; [Hang up] hangup 000; left {}
+[000] [Merge, wait, Hang up]: [Merge] ; [wait] ; [Hang up] hangup 000; left {}
+[000] [Merge, wait, 2x]: [Merge] ; [wait] ; [2x] hangup 000, hangup gone; left {}
+[000] [Merge, Hold, Hang up]: [Merge] ; [Hold] hold 000; [Hang up] hangup 000; left {}
+[000] [Merge, Merge, Hang up]: [Merge] ; [Merge] ; [Hang up] hangup 000; left {}
+[000] [Swap, Hang up]: [Swap] ; [Hang up] hangup 000; left {}
+[000] [Swap, Merge, wait, Hang up]: [Swap] ; [Merge] ; [wait] ; [Hang up] hangup 000; left {}
+[000] [Merge, far, Hang up]: [Merge] ; [far] ; [Hang up] ; left {}
+[000] [far, Hang up]: [far] ; [Hang up] ; left {}
+[000] [Merge, far, wait, Hang up]: [Merge] ; [far] ; [wait] ; [Hang up] ; left {}
+[000] [two live, wait, Hang up]: [two live] ; [wait] ; [Hang up] hangup 000; left {}
+[000] [two live, Hang up]: [two live] ; [Hang up] hangup 000; left {}
+[+61491570006, 000] [Hang up]: [Hang up] hangup 000; left {+61491570006: heldByMe}
+[+61491570006, 000] [Hang up, Hang up]: [Hang up] hangup 000; [Hang up] ; left {+61491570006: heldByMe}
+[+61491570006, 000] [2x]: [2x] hangup 000, hangup gone; left {+61491570006: heldByMe}
+[+61491570006, 000] [Hold, Hang up]: [Hold] hold 000; [Hang up] hangup 000; left {+61491570006: heldByMe}
+[+61491570006, 000] [Hold, Hold, Hang up]: [Hold] hold 000; [Hold] resume 000; [Hang up] hangup 000; left {+61491570006: heldByMe}
+[+61491570006, 000] [Merge, Hang up]: [Merge] merge +61491570006 000; [Hang up] hangup 000; left {+61491570006: connected}
+[+61491570006, 000] [Merge, wait, Hang up]: [Merge] merge +61491570006 000; [wait] ; [Hang up] hangup 000; left {+61491570006: connected}
+[+61491570006, 000] [Merge, wait, 2x]: [Merge] merge +61491570006 000; [wait] ; [2x] hangup 000, hangup gone; left {+61491570006: connected}
+[+61491570006, 000] [Merge, Hold, Hang up]: [Merge] merge +61491570006 000; [Hold] hold 000; [Hang up] hangup 000; left {+61491570006: connected}
+[+61491570006, 000] [Merge, Merge, Hang up]: [Merge] merge +61491570006 000; [Merge] merge +61491570006 000; [Hang up] hangup 000; left {+61491570006: connected}
+[+61491570006, 000] [Swap, Hang up]: [Swap] hold 000, resume +61491570006; [Hang up] hangup +61491570006; left {000: heldByMe}
+[+61491570006, 000] [Swap, Merge, wait, Hang up]: [Swap] hold 000, resume +61491570006; [Merge] merge 000 +61491570006; [wait] ; [Hang up] hangup +61491570006; left {000: connected}
+[+61491570006, 000] [Merge, far, Hang up]: [Merge] merge +61491570006 000; [far] ; [Hang up] ; left {+61491570006: connected}
+[+61491570006, 000] [far, Hang up]: [far] ; [Hang up] ; left {+61491570006: heldByMe}
+[+61491570006, 000] [Merge, far, wait, Hang up]: [Merge] merge +61491570006 000; [far] ; [wait] ; [Hang up] hangup +61491570006; left {}
+[+61491570006, 000] [two live, wait, Hang up]: [two live] ; [wait] ; [Hang up] hangup 000; left {+61491570006: connected}
+[+61491570006, 000] [two live, Hang up]: [two live] ; [Hang up] hangup 000; left {+61491570006: connected}
+[000, +61491570006] [Hang up]: [Hang up] hangup +61491570006; left {000: heldByMe}
+[000, +61491570006] [Hang up, Hang up]: [Hang up] hangup +61491570006; [Hang up] ; left {000: heldByMe}
+[000, +61491570006] [2x]: [2x] hangup +61491570006, hangup gone; left {000: heldByMe}
+[000, +61491570006] [Hold, Hang up]: [Hold] hold +61491570006; [Hang up] hangup +61491570006; left {000: heldByMe}
+[000, +61491570006] [Hold, Hold, Hang up]: [Hold] hold +61491570006; [Hold] resume +61491570006; [Hang up] hangup +61491570006; left {000: heldByMe}
+[000, +61491570006] [Merge, Hang up]: [Merge] merge 000 +61491570006; [Hang up] hangup +61491570006; left {000: connected}
+[000, +61491570006] [Merge, wait, Hang up]: [Merge] merge 000 +61491570006; [wait] ; [Hang up] hangup +61491570006; left {000: connected}
+[000, +61491570006] [Merge, wait, 2x]: [Merge] merge 000 +61491570006; [wait] ; [2x] hangup +61491570006, hangup gone; left {000: connected}
+[000, +61491570006] [Merge, Hold, Hang up]: [Merge] merge 000 +61491570006; [Hold] hold +61491570006; [Hang up] hangup +61491570006; left {000: connected}
+[000, +61491570006] [Merge, Merge, Hang up]: [Merge] merge 000 +61491570006; [Merge] merge 000 +61491570006; [Hang up] hangup +61491570006; left {000: connected}
+[000, +61491570006] [Swap, Hang up]: [Swap] hold +61491570006, resume 000; [Hang up] hangup 000; left {+61491570006: heldByMe}
+[000, +61491570006] [Swap, Merge, wait, Hang up]: [Swap] hold +61491570006, resume 000; [Merge] merge +61491570006 000; [wait] ; [Hang up] hangup 000; left {+61491570006: connected}
+[000, +61491570006] [Merge, far, Hang up]: [Merge] merge 000 +61491570006; [far] ; [Hang up] ; left {000: connected}
+[000, +61491570006] [far, Hang up]: [far] ; [Hang up] ; left {000: heldByMe}
+[000, +61491570006] [Merge, far, wait, Hang up]: [Merge] merge 000 +61491570006; [far] ; [wait] ; [Hang up] hangup 000; left {}
+[000, +61491570006] [two live, wait, Hang up]: [two live] ; [wait] ; [Hang up] hangup +61491570006; left {000: connected}
+[000, +61491570006] [two live, Hang up]: [two live] ; [Hang up] hangup +61491570006; left {000: connected}
+[+61491570006, +61491579455, 000] [Hang up]: [Hang up] hangup 000; left {+61491570006: heldByMe, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Hang up, Hang up]: [Hang up] hangup 000; [Hang up] ; left {+61491570006: heldByMe, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [2x]: [2x] hangup 000, hangup gone; left {+61491570006: heldByMe, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Hold, Hang up]: [Hold] hold 000; [Hang up] hangup 000; left {+61491570006: heldByMe, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Hold, Hold, Hang up]: [Hold] hold 000; [Hold] resume 000; [Hang up] hangup 000; left {+61491570006: heldByMe, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Merge, Hang up]: [Merge] merge +61491570006 000; [Hang up] hangup 000; left {+61491570006: connected, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Merge, wait, Hang up]: [Merge] merge +61491570006 000; [wait] ; [Hang up] hangup 000; left {+61491570006: connected, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Merge, wait, 2x]: [Merge] merge +61491570006 000; [wait] ; [2x] hangup 000, hangup gone; left {+61491570006: connected, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Merge, Hold, Hang up]: [Merge] merge +61491570006 000; [Hold] hold 000; [Hang up] hangup 000; left {+61491570006: connected, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Merge, Merge, Hang up]: [Merge] merge +61491570006 000; [Merge] merge +61491570006 000; [Hang up] hangup 000; left {+61491570006: connected, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Swap, Hang up]: [Swap] hold 000, resume +61491570006; [Hang up] hangup +61491570006; left {+61491579455: heldByMe, 000: heldByMe}
+[+61491570006, +61491579455, 000] [Swap, Merge, wait, Hang up]: [Swap] hold 000, resume +61491570006; [Merge] merge +61491579455 +61491570006; [wait] ; [Hang up] hangup +61491570006; left {+61491579455: connected, 000: heldByMe}
+[+61491570006, +61491579455, 000] [Merge, far, Hang up]: [Merge] merge +61491570006 000; [far] ; [Hang up] ; left {+61491570006: connected, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [far, Hang up]: [far] ; [Hang up] ; left {+61491570006: heldByMe, +61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [Merge, far, wait, Hang up]: [Merge] merge +61491570006 000; [far] ; [wait] ; [Hang up] hangup +61491570006; left {+61491579455: heldByMe}
+[+61491570006, +61491579455, 000] [two live, wait, Hang up]: [two live] ; [wait] ; [Hang up] hangup 000; left {+61491570006: connected, +61491579455: connected}
+[+61491570006, +61491579455, 000] [two live, Hang up]: [two live] ; [Hang up] hangup 000; left {+61491570006: connected, +61491579455: connected}
+[+61491570006, 000, +61491579455] [Hang up]: [Hang up] hangup +61491579455; left {+61491570006: heldByMe, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Hang up, Hang up]: [Hang up] hangup +61491579455; [Hang up] ; left {+61491570006: heldByMe, 000: heldByMe}
+[+61491570006, 000, +61491579455] [2x]: [2x] hangup +61491579455, hangup gone; left {+61491570006: heldByMe, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Hold, Hang up]: [Hold] hold +61491579455; [Hang up] hangup +61491579455; left {+61491570006: heldByMe, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Hold, Hold, Hang up]: [Hold] hold +61491579455; [Hold] resume +61491579455; [Hang up] hangup +61491579455; left {+61491570006: heldByMe, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Merge, Hang up]: [Merge] merge +61491570006 +61491579455; [Hang up] hangup +61491579455; left {+61491570006: connected, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Merge, wait, Hang up]: [Merge] merge +61491570006 +61491579455; [wait] ; [Hang up] hangup +61491579455; left {+61491570006: connected, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Merge, wait, 2x]: [Merge] merge +61491570006 +61491579455; [wait] ; [2x] hangup +61491579455, hangup gone; left {+61491570006: connected, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Merge, Hold, Hang up]: [Merge] merge +61491570006 +61491579455; [Hold] hold +61491579455; [Hang up] hangup +61491579455; left {+61491570006: connected, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Merge, Merge, Hang up]: [Merge] merge +61491570006 +61491579455; [Merge] merge +61491570006 +61491579455; [Hang up] hangup +61491579455; left {+61491570006: connected, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Swap, Hang up]: [Swap] hold +61491579455, resume +61491570006; [Hang up] hangup +61491570006; left {000: heldByMe, +61491579455: heldByMe}
+[+61491570006, 000, +61491579455] [Swap, Merge, wait, Hang up]: [Swap] hold +61491579455, resume +61491570006; [Merge] merge 000 +61491570006; [wait] ; [Hang up] hangup +61491570006; left {000: connected, +61491579455: heldByMe}
+[+61491570006, 000, +61491579455] [Merge, far, Hang up]: [Merge] merge +61491570006 +61491579455; [far] ; [Hang up] ; left {+61491570006: connected, 000: heldByMe}
+[+61491570006, 000, +61491579455] [far, Hang up]: [far] ; [Hang up] ; left {+61491570006: heldByMe, 000: heldByMe}
+[+61491570006, 000, +61491579455] [Merge, far, wait, Hang up]: [Merge] merge +61491570006 +61491579455; [far] ; [wait] ; [Hang up] hangup +61491570006; left {000: heldByMe}
+[+61491570006, 000, +61491579455] [two live, wait, Hang up]: [two live] ; [wait] ; [Hang up] hangup +61491579455; left {+61491570006: connected, 000: connected}
+[+61491570006, 000, +61491579455] [two live, Hang up]: [two live] ; [Hang up] hangup +61491579455; left {+61491570006: connected, 000: connected}
+[000, +61491570006, +61491579455] [Hang up]: [Hang up] hangup +61491579455; left {000: heldByMe, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Hang up, Hang up]: [Hang up] hangup +61491579455; [Hang up] ; left {000: heldByMe, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [2x]: [2x] hangup +61491579455, hangup gone; left {000: heldByMe, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Hold, Hang up]: [Hold] hold +61491579455; [Hang up] hangup +61491579455; left {000: heldByMe, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Hold, Hold, Hang up]: [Hold] hold +61491579455; [Hold] resume +61491579455; [Hang up] hangup +61491579455; left {000: heldByMe, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Merge, Hang up]: [Merge] merge 000 +61491579455; [Hang up] hangup +61491579455; left {000: connected, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Merge, wait, Hang up]: [Merge] merge 000 +61491579455; [wait] ; [Hang up] hangup +61491579455; left {000: connected, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Merge, wait, 2x]: [Merge] merge 000 +61491579455; [wait] ; [2x] hangup +61491579455, hangup gone; left {000: connected, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Merge, Hold, Hang up]: [Merge] merge 000 +61491579455; [Hold] hold +61491579455; [Hang up] hangup +61491579455; left {000: connected, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Merge, Merge, Hang up]: [Merge] merge 000 +61491579455; [Merge] merge 000 +61491579455; [Hang up] hangup +61491579455; left {000: connected, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Swap, Hang up]: [Swap] hold +61491579455, resume 000; [Hang up] hangup 000; left {+61491570006: heldByMe, +61491579455: heldByMe}
+[000, +61491570006, +61491579455] [Swap, Merge, wait, Hang up]: [Swap] hold +61491579455, resume 000; [Merge] merge +61491570006 000; [wait] ; [Hang up] hangup 000; left {+61491570006: connected, +61491579455: heldByMe}
+[000, +61491570006, +61491579455] [Merge, far, Hang up]: [Merge] merge 000 +61491579455; [far] ; [Hang up] ; left {000: connected, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [far, Hang up]: [far] ; [Hang up] ; left {000: heldByMe, +61491570006: heldByMe}
+[000, +61491570006, +61491579455] [Merge, far, wait, Hang up]: [Merge] merge 000 +61491579455; [far] ; [wait] ; [Hang up] hangup 000; left {+61491570006: heldByMe}
+[000, +61491570006, +61491579455] [two live, wait, Hang up]: [two live] ; [wait] ; [Hang up] hangup +61491579455; left {000: connected, +61491570006: connected}
+[000, +61491570006, +61491579455] [two live, Hang up]: [two live] ; [Hang up] hangup +61491579455; left {000: connected, +61491570006: connected}

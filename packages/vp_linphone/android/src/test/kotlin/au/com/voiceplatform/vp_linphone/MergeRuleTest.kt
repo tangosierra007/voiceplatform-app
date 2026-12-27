@@ -120,4 +120,17 @@ class MergeRuleTest {
         )
         assertEquals("both are in it already", MergeRule.plan(three[0], three[1], three).log)
     }
+
+    @Test
+    fun aHangUpFromAHeadsetEndsTheMergeForEverybody() {
+        val two = listOf("a", "b")
+        assertEquals(listOf("a", "b"), MergeRule.hangUp("a", two, emergency = false))
+        assertEquals(listOf("b", "a"), MergeRule.hangUp("b", two, emergency = false))
+        assertEquals(listOf("c", "a", "b"), MergeRule.hangUp("c", two + "c", emergency = false))
+        // Beside the merge, or with none.
+        assertEquals(listOf("c"), MergeRule.hangUp("c", two, emergency = false))
+        assertEquals(listOf("a"), MergeRule.hangUp("a", emptyList(), emergency = false))
+        // As before with an emergency number among the calls.
+        assertEquals(listOf("a"), MergeRule.hangUp("a", two, emergency = true))
+    }
 }

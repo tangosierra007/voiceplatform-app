@@ -587,6 +587,17 @@ final iosScreens = <IosScreen>[
     });
     await s.settle();
   }),
+  IosScreen('In call, merged', ink: true, (s) async {
+    await _call(s, name: longName);
+    await s.tester.runAsync(() async {
+      final first = s.engine!.activeCalls.first.id;
+      await s.engine!.hold(first);
+      final second = await s.engine!.call('0491570737');
+      s.engine!.remoteAnswer(second);
+    });
+    await s.settle();
+    await s.tap(s.inCall('Merge'));
+  }),
   IosScreen('Audio route sheet', heading: false, ink: true, (s) async {
     await _call(s);
     s.engine!.simulateAudioDevices({

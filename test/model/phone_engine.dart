@@ -145,6 +145,7 @@ class PhoneEngine implements CallEngine {
     hdAudio: c.connectedAt != null,
     incoming: c.incoming ? const IncomingInfo() : null,
     endReason: reason,
+    merged: c.merged && c.state != CallState.ended,
   );
 
   void _tell(_Call c, {EndReason? reason}) {
@@ -170,6 +171,12 @@ class PhoneEngine implements CallEngine {
     if (_native.remove(c.id) == null) return;
     c.state = CallState.ended;
     _tell(c, reason: reason);
+    // The last one left comes out of the merge.
+    final left = [..._native.values.where((o) => o.merged)];
+    if (left.length == 1) {
+      left.single.merged = false;
+      _tell(left.single);
+    }
     if (_native.isEmpty && ios && muted) muted = false;
   }
 
@@ -359,6 +366,12 @@ class PhoneEngine implements CallEngine {
   void _holdOthers(_Call but) {
     for (final o in [..._native.values]) {
       if (o != but && !o.merged && o.state == CallState.connected) {
+        // Refused by its far end: two live calls that nobody merged. The iPhone's
+        // engine doesn't leave it at that.
+        if (!ios && failNext) {
+          failNext = false;
+          continue;
+        }
         _set(o, CallState.heldByMe);
       }
     }
@@ -543,20 +556,32 @@ class PhoneEngine implements CallEngine {
       });
 
   @override
-  Future<void> merge(String callIdA, String callIdB) =>
-      _ask('merge', callIdA, () {
-        final a = _call(callIdA);
-        final b = _call(callIdB);
-        const ok = {CallState.connected, CallState.heldByMe};
-        _in(a, ok);
-        _in(b, ok);
-        _mayRefuse();
-        if (_willFail(a, VpCommand.merge, () {})) return;
-        for (final c in [a, b]) {
-          c.merged = true;
-          if (c.state != CallState.connected) _set(c, CallState.connected);
+  Future<void> merge(String callIdA, String callIdB) => _ask(
+    'merge',
+    callIdA,
+    () {
+      final a = _call(callIdA);
+      final b = _call(callIdB);
+      const ok = {CallState.connected, CallState.heldByMe};
+      _in(a, ok);
+      _in(b, ok);
+      _mayRefuse();
+      // Android's merge doesn't fail later: the call that won't come back stays
+      // on hold in it.
+      final stays = !ios && failNext;
+      if (stays) failNext = false;
+      if (_willFail(a, VpCommand.merge, () {})) return;
+      for (final c in [a, b]) {
+        c.merged = true;
+        // Both are told of it, the one that was live already too.
+        if (stays || c.state == CallState.connected) {
+          _tell(c);
+        } else {
+          _set(c, CallState.connected);
         }
-      });
+      }
+    },
+  );
 
   @override
   Future<void> setAudioRoute(AudioRoute r) => _ask('route ${r.name}', null, () {

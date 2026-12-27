@@ -100,6 +100,14 @@ object MergeRule {
         return Plan(reversed, refusal(new.party, members.map { it.party }), "adding ${named(new)} $compared")
     }
 
+    /**
+     * The calls that a hang up of [id] ends: all that are [merged], or [id] alone
+     * when it isn't one of them. Alone as well with an [emergency] number among the
+     * calls: then everything is as it was.
+     */
+    fun hangUp(id: String, merged: List<String>, emergency: Boolean): List<String> =
+        if (emergency || id !in merged) listOf(id) else listOf(id) + (merged - id)
+
     private fun named(leg: Leg) = "${leg.id} (hidden ${yesNo(leg.party.isHidden)})"
 
     private fun yesNo(value: Boolean) = if (value) "yes" else "no"

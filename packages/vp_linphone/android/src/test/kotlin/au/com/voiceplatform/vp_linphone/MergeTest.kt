@@ -42,5 +42,6 @@ class MergeTest {
         val changed = engine.substringAfter("    private fun onCallState(").substringBefore("    /** The call's liblinphone state")
         assertTrue(changed.indexOf("emitMerges()") > changed.lastIndexOf("emitCall(t)"))
         assertTrue("merged = t.state != CallStateMsg.ENDED && isMerged(call)" in engine)
+        assertTrue("is EngineCommand.Hangup -> hangupFromOutside(command.callId)" in engine)
     }
 }

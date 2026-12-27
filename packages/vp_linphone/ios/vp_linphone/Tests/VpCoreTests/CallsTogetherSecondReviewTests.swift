@@ -164,6 +164,30 @@ import XCTest
     }
   }
 
+  // MARK: Hang up on a merged call (calls_together.dart)
+
+  /// Merged: ended for both, one straight after the other, also when one is held by
+  /// its far end or both are on hold here.
+  func testBothOfAMergeEndAtOnce() throws {
+    for what in ["live", "held by them", "on hold"] {
+      let phone = CallsTogether()
+      let a = phone.up("201"), b = phone.up("202")
+      phone.settle()
+      try phone.calls.merge(try XCTUnwrap(phone.id(a)), try XCTUnwrap(phone.id(b)))
+      phone.settle()
+      if what == "held by them" { phone.theyHold(a, true) }
+      if what == "on hold" { try phone.calls.hold(try XCTUnwrap(phone.id(a))) }
+      phone.settle()
+      let ids = try [a, b].map { try XCTUnwrap(phone.id($0)) }
+      for id in ids { try phone.calls.hangUp(id) }
+      phone.settle()
+      XCTAssertEqual(phone.screens.count, 0, what)
+      XCTAssertEqual(phone.legs.count, 0, what)
+      XCTAssertEqual(phone.ends, [ids[0]: 1, ids[1]: 1], what)
+      XCTAssertEqual(phone.faults, [], what)
+    }
+  }
+
   // MARK: What an emergency number leaves alone
 
   /// 486 for the one whose answer waited: in CallKit it ends, and a call that is

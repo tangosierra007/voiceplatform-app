@@ -9,6 +9,7 @@ import 'package:vp_linphone/vp_linphone.dart'
 
 import '../auth/auth.dart';
 import '../calls/call_actions.dart';
+import '../calls/calls_together.dart';
 import '../emergency/emergency.dart' show emergencyOpenProvider;
 import '../engine/engine_provider.dart';
 import '../engine/phone_extras.dart';
@@ -60,6 +61,8 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         _sayUnsaid();
       },
     );
+    // From the first call on, whichever screen shows.
+    ref.listenManual(callsTogetherProvider, (_, _) {});
     _failures = ref.read(commandFailuresProvider).listen(_onFailure);
     _sub = ref.read(callEngineProvider).calls.listen(_onCall);
     // The incoming-call notification and full-screen intent (WS3 3.2): a

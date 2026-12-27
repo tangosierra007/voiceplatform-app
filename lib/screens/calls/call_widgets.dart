@@ -260,6 +260,7 @@ class CallControl extends StatelessWidget {
     this.iconSize = 26,
     this.rotate = false,
     this.semanticLabel,
+    this.semanticHint,
   });
 
   final String label;
@@ -276,6 +277,9 @@ class CallControl extends StatelessWidget {
   /// The hang-up handset, turned 135 degrees.
   final bool rotate;
   final String? semanticLabel;
+
+  /// What more a tap does than its name says.
+  final String? semanticHint;
 
   @override
   Widget build(BuildContext context) {
@@ -304,6 +308,7 @@ class CallControl extends StatelessWidget {
           : null,
       enabled: onPressed != null,
       label: semanticLabel ?? label,
+      hint: semanticHint,
       excludeSemantics: true,
       onTap: onPressed,
       child: Opacity(

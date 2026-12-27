@@ -128,6 +128,9 @@ object LinphoneEngine {
     }
 
     private val calls = LinkedHashMap<String, Tracked>()
+
+    /** An emergency number is among the calls, or was since there last were none. As in the app (calls_together.dart). */
+    private var emergencySeen = false
     private val idByPointer = HashMap<Long, String>()
 
     /** Second INVITEs of a call that is here, being ended: nobody hears of them ([endCopy]). */
@@ -1175,6 +1178,12 @@ object LinphoneEngine {
         calls.values.filter { it.state != CallStateMsg.ENDED && isMerged(it.call) != it.saidMerged }.forEach { emitCall(it) }
     }
 
+    /** From a headset or a car: a merged call ends for everybody, as with the app's Hang up. */
+    private fun hangupFromOutside(callId: String) {
+        val merged = calls.values.filter { it.state != CallStateMsg.ENDED && isMerged(it.call) }.map { it.id }
+        MergeRule.hangUp(callId, merged, emergencySeen).forEach { hangup(it) }
+    }
+
     private fun leg(t: Tracked) =
         MergeRule.Leg(t.id, party(t.call), t.call.conference != null, t.state == CallStateMsg.ENDED)
 
@@ -1304,7 +1313,7 @@ object LinphoneEngine {
                 when (command) {
                     is EngineCommand.Answer -> answer(command.callId)
                     is EngineCommand.Decline -> decline(command.callId)
-                    is EngineCommand.Hangup -> hangup(command.callId)
+                    is EngineCommand.Hangup -> hangupFromOutside(command.callId)
                     is EngineCommand.Hold -> hold(command.callId)
                     is EngineCommand.Resume -> resume(command.callId)
                     is EngineCommand.Dtmf -> sendDtmf(command.callId, command.digits)
@@ -1722,6 +1731,8 @@ object LinphoneEngine {
     private fun emitCall(t: Tracked) {
         val msg = snapshot(t)
         t.saidMerged = msg.merged
+        emergencySeen = calls.values.any { it.state != CallStateMsg.ENDED } &&
+            (emergencySeen || Rules.isEmergency(msg.remoteNumber))
         appContext?.let { TelecomBridge.onSnapshot(it, msg) }
         updateService()
         // A waiting call rings properly once no other call is up.
