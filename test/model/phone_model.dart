@@ -123,9 +123,14 @@ class PhoneModel {
     this.player,
     this.retry,
     bool oneNumber = false,
+    this.fromMerge = false,
   }) : random = Random(seed),
        _dials = oneNumber ? [_numbers.first] : _numbers,
        platform = platform ?? MemoryPlatform(Random(seed ^ 0x5bd1e995));
+
+  /// Two merged calls to begin with, whenever none is up. By chance alone a third
+  /// call during a merge is rare.
+  final bool fromMerge;
 
   /// Who calls and is called. One number for all of them is a company's line.
   final List<String> _dials;
@@ -672,7 +677,33 @@ class PhoneModel {
   /// the app, or Apple's screens.
   late final _Mood _mood = _Mood.values[seed % _Mood.values.length];
 
+  Future<void> _mergeTwo() async {
+    say('two calls, merged');
+    for (final n in _dials.take(2)) {
+      final id = engine.ring(n);
+      if (id == null) return;
+      await settle();
+      unawaited(engine.answer(id).catchError((_) {}));
+      await settle();
+    }
+    await tap('Merge');
+    await settle();
+  }
+
   Future<void> step({required bool account}) async {
+    if (fromMerge && inFront && !engine.anyUp && engine.quiet) {
+      await _mergeTwo();
+    } else if (fromMerge &&
+        inFront &&
+        engine.quiet &&
+        engine.states.length == 2 &&
+        engine.states.keys.every(engine.isMerged) &&
+        chance(3)) {
+      final n = _dials[2];
+      say('a third during the merge, $n: ${engine.ring(n)}');
+      await settle();
+      return tap('Answer');
+    }
     if (!engine.anyUp && engine.quiet && !isCallRoute(path)) _wasOn.clear();
     if (!isCallRoute(path)) _wasOn.add(path);
     final up = engine.states;
@@ -933,6 +964,16 @@ class PhoneModel {
     }
     if (_heardTooSoon case final h?) _broken(h);
     if (!engine.quiet) return;
+    // A merge and another call are never live together: one of the two would hear
+    // nobody, and the person wouldn't know.
+    final live = [
+      for (final MapEntry(:key, :value) in engine.states.entries)
+        if (value == CallState.connected && !engine.stayedLive.contains(key))
+          key,
+    ];
+    if (live.any(engine.isMerged) && !live.every(engine.isMerged)) {
+      _broken('$live are live, and only some of them are merged');
+    }
     final together = c.read(callsTogetherProvider);
     final merged = {
       for (final id in engine.states.keys)

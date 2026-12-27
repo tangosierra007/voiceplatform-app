@@ -22,11 +22,12 @@ final _bothPhones = TargetPlatformVariant({
 void main() {
   setUpAll(loadAppFonts);
 
-  for (final (what, account, lock, oneNumber) in [
-    ('calls', false, false, false),
-    ('calls with the app lock on', false, true, false),
-    ('calls, and people who come and go', true, false, false),
-    ('calls, all with one number', false, false, true),
+  for (final (what, account, lock, oneNumber, fromMerge) in [
+    ('calls', false, false, false, false),
+    ('calls with the app lock on', false, true, false, false),
+    ('calls, and people who come and go', true, false, false, false),
+    ('calls, all with one number', false, false, true, false),
+    ('calls, from a merge on', false, false, false, true),
   ]) {
     testWidgets(
       what,
@@ -39,6 +40,7 @@ void main() {
             seed,
             ios: defaultTargetPlatform == TargetPlatform.iOS,
             oneNumber: oneNumber,
+            fromMerge: fromMerge,
           );
           try {
             await m.start(lock: lock);

@@ -291,9 +291,13 @@ class PhoneEngine implements CallEngine {
     CallState.connected,
   }, (c) => c.merged ? null : _set(c, CallState.heldByRemote));
 
-  void farResumes(String id) => _farEnd(id, {
-    CallState.heldByRemote,
-  }, (c) => _set(c, CallState.connected));
+  void farResumes(String id) => _farEnd(id, {CallState.heldByRemote}, (c) {
+    // The person may be on another call by now, and nobody puts this one on hold.
+    if (_native.values.any((o) => o.state == CallState.connected)) {
+      stayedLive.add(id);
+    }
+    _set(c, CallState.connected);
+  });
 
   void farEnds(String id, EndReason reason) =>
       _farEnd(id, CallState.values.toSet(), (c) => _end(c, reason));
@@ -366,18 +370,23 @@ class PhoneEngine implements CallEngine {
     return _down(f);
   }
 
-  /// One call has the sound: the others go on hold.
+  /// Live beside another call, as Android's engine leaves it: their far end refused
+  /// the hold, or took us off hold while the person was on the other one.
+  final stayedLive = <String>{};
+
+  /// One call, or one merge, has the sound: the others go on hold.
   void _holdOthers(_Call but) {
     for (final o in [..._native.values]) {
-      if (o != but && !o.merged && o.state == CallState.connected) {
-        // Refused by its far end: two live calls that nobody merged. The iPhone's
-        // engine doesn't leave it at that.
-        if (!ios && failNext) {
-          failNext = false;
-          continue;
-        }
-        _set(o, CallState.heldByMe);
+      if (o == but || (o.merged && but.merged)) continue;
+      if (o.state != CallState.connected) continue;
+      // Refused by its far end: two live calls that nobody merged. The iPhone's
+      // engine doesn't leave it at that. We can always leave a merge.
+      if (!ios && !o.merged && failNext) {
+        failNext = false;
+        stayedLive.add(o.id);
+        continue;
       }
+      _set(o, CallState.heldByMe);
     }
   }
 
@@ -482,8 +491,14 @@ class PhoneEngine implements CallEngine {
       }
       return;
     }
-    if (_willFail(c, VpCommand.hold, () => _set(c, CallState.connected))) {
-      if (ios) _set(c, CallState.heldByMe);
+    if (_willFail(c, VpCommand.hold, () {
+      // The iPhone's engine holds it again when the person is on another call.
+      final other = _native.values.any(
+        (o) => o != c && o.state == CallState.connected,
+      );
+      if (!ios || !other) _set(c, CallState.connected);
+    })) {
+      ios ? _set(c, CallState.heldByMe) : stayedLive.add(c.id);
       return;
     }
     if (ios) return _set(c, CallState.heldByMe);
@@ -508,6 +523,7 @@ class PhoneEngine implements CallEngine {
     _mayRefuse();
     if (_willFail(c, VpCommand.resume, () {})) return;
     if (c.merged) {
+      _holdOthers(c);
       for (final o in _native.values.where((o) => o.merged)) {
         _set(o, CallState.connected);
       }
@@ -590,6 +606,14 @@ class PhoneEngine implements CallEngine {
           _tell(c);
         } else {
           _set(c, CallState.connected);
+        }
+      }
+      if (stays) return;
+      // Back in a merge on hold, with everybody; any other call gives way.
+      _holdOthers(a);
+      for (final o in [..._native.values]) {
+        if (o.merged && o.state == CallState.heldByMe) {
+          _set(o, CallState.connected);
         }
       }
     },

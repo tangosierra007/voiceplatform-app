@@ -3,7 +3,6 @@
 import 'dart:async';
 
 import 'package:call_engine/call_engine.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -572,9 +571,67 @@ void main() {
         first: CallState.connected,
         second: CallState.connected,
       });
-      // An iPhone's engine does it with one resume.
-      final ios = defaultTargetPlatform == TargetPlatform.iOS;
-      expect(a.e.resumed, hasLength(ios ? 1 : 2));
+      // One resume: the engines take them off hold together.
+      expect(a.e.resumed, hasLength(1));
+    });
+
+    _test(
+      'a third is answered during a merge: Hang up there takes us back in',
+      (a) async {
+        final (first, second) = await a.merged();
+        final third = a.e.simulateIncoming(remoteNumber: _cat);
+        await a.settle();
+        await a.e.answer(third);
+        await a.settle();
+        expect(a.here, Routes.inCall(third));
+        expect(a.calls, {
+          first: CallState.heldByMe,
+          second: CallState.heldByMe,
+          third: CallState.connected,
+        });
+        // Nobody is said to be on this call who doesn't hear it.
+        expect(find.textContaining('on hold'), findsNWidgets(2));
+        expect(find.textContaining('on this call'), findsNothing);
+        await a.tap('Hang up');
+        expect(a.calls, {
+          first: CallState.connected,
+          second: CallState.connected,
+        });
+        expect(a.e.resumed, hasLength(1));
+        expect(a.button(_end), findsNWidgets(2));
+      },
+    );
+
+    _test('a third is answered during a merge and hangs up: it stays on hold, '
+        'and Hold takes us back in', (a) async {
+      final (first, second) = await a.merged();
+      final third = a.e.simulateIncoming(remoteNumber: _cat);
+      await a.settle();
+      await a.e.answer(third);
+      await a.settle();
+      a.e.remoteHangup(third);
+      await a.settle();
+      expect(a.calls, {first: CallState.heldByMe, second: CallState.heldByMe});
+      expect(a.e.resumed, isEmpty);
+      await a.tap('Hold');
+      expect(a.calls, {
+        first: CallState.connected,
+        second: CallState.connected,
+      });
+    });
+
+    _test('a merged call held for a mobile call: it stays there after another '
+        'call', (a) async {
+      final (first, second) = await a.merged();
+      await a.e.hold(first);
+      await a.e.hold(second);
+      await a.settle();
+      final third = a.e.simulateIncoming(remoteNumber: _cat);
+      await a.settle();
+      await a.e.answer(third);
+      await a.settle();
+      await a.tap('Hang up');
+      expect(a.calls, {first: CallState.heldByMe, second: CallState.heldByMe});
     });
 
     _test('Hang up on a merged call brings a third back', (a) async {

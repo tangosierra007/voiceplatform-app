@@ -74,7 +74,9 @@ class CallsTogether extends Notifier<Set<String>> {
   void _onCall(CallSnapshot c) {
     _lookForEmergency();
     if (c.state == CallState.heldByMe) {
-      if (_held.add(c.id) && !_up.any((o) => o.id != c.id)) {
+      // The other callers of a merged call are held with it, not a reason for it.
+      if (_held.add(c.id) &&
+          !_up.any((o) => o.id != c.id && !(o.merged && c.merged))) {
         _heldOnPurpose.add(c.id);
       }
     } else if (_held.remove(c.id)) {
@@ -206,17 +208,13 @@ class CallsTogether extends Notifier<Set<String>> {
         .uri
         .path;
     if (!up.any((c) => here == Routes.inCall(c.id))) return;
-    // An iPhone takes merged calls off hold together (IOS-33), Android each by
-    // itself.
-    final together = defaultTargetPlatform == TargetPlatform.iOS;
-    for (final c in together ? up.take(1) : up) {
-      await ref
-          .read(callNoticeProvider.notifier)
-          .guard(
-            () => ref.read(callEngineProvider).resume(c.id),
-            resumeRefused,
-          );
-    }
+    // One stands for all of them: the engines take merged calls off hold together.
+    await ref
+        .read(callNoticeProvider.notifier)
+        .guard(
+          () => ref.read(callEngineProvider).resume(up.first.id),
+          resumeRefused,
+        );
   }
 
   /// End beside one caller of a merged call: the others go on. Another caller's End

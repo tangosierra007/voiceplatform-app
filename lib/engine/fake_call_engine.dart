@@ -5,8 +5,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:call_engine/call_engine.dart';
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:vp_linphone/vp_linphone.dart' show VpMergeRefusal;
 
 /// How the far end answers outgoing calls placed on a [FakeCallEngine].
@@ -249,6 +247,15 @@ class FakeCallEngine implements CallEngine {
     final c = _call(callId);
     _requireState(c, {CallState.incoming}, 'answer');
     if (!microphoneGranted) throw const MicrophoneDenied();
+    // As the engines: this call takes the sound, and we leave a merged one. With an
+    // emergency number among the calls Android's doesn't say so, as before.
+    if (!_active.values.any((o) => isEmergencyNumber(o.remoteNumber))) {
+      for (final o in _active.values.toList()) {
+        if (merged.contains(o.id) && o.state == CallState.connected) {
+          _emit(_copy(o, state: CallState.heldByMe));
+        }
+      }
+    }
     _connect(c);
   }
 
@@ -286,9 +293,8 @@ class FakeCallEngine implements CallEngine {
   Future<void> resume(String callId) async {
     final c = _call(callId);
     _requireState(c, {CallState.heldByMe}, 'resume');
-    // An iPhone takes merged calls off hold together (IOS-33), Android one by one.
-    final together =
-        defaultTargetPlatform == TargetPlatform.iOS && merged.contains(callId);
+    // Merged calls come off hold together (IOS-33).
+    final together = merged.contains(callId);
     for (final o in together ? _active.values.toList() : [c]) {
       if (o.state != CallState.heldByMe) continue;
       if (together && !merged.contains(o.id)) continue;
@@ -360,6 +366,12 @@ class FakeCallEngine implements CallEngine {
     // Both are told of it, the one that was live already too.
     _emit(_copy(a, state: CallState.connected));
     _emit(_copy(b, state: CallState.connected));
+    // A third that joins a merge on hold takes us back in with everybody.
+    for (final o in _active.values.toList()) {
+      if (merged.contains(o.id) && o.state == CallState.heldByMe) {
+        _emit(_copy(o, state: CallState.connected));
+      }
+    }
   }
 
   @override
