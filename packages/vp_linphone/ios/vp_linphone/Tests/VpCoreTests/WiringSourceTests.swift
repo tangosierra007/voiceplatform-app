@@ -54,12 +54,18 @@ final class WiringSourceTests: XCTestCase {
     }
   }
 
-  /// What Dart's refresh waits for. Neither the scene's state nor Flutter's: one
-  /// meaning of "in the background", iOS's own.
+  /// What Dart's refresh waits for. Neither the scene's state nor Flutter's, but
+  /// iOS's own for the app, as `AppFront` reads it. The engine's is another question.
   func testTheBackgroundIsWhatIOSSays() throws {
+    let channel = try plugin("PushChannel.swift")
     XCTAssertTrue(
-      try body(of: "handle", in: plugin("PushChannel.swift")).contains(
-        #"if call.method == "inBackground" { return result(UIApplication.shared.applicationState == .background) }"#))
+      try body(of: "handle", in: channel).contains(
+        #"if call.method == "inBackground" { return result(AppFront.isAway(AppPlace(UIApplication.shared.applicationState))) }"#))
+    for place in ["active", "inactive", "background"] {
+      XCTAssertTrue(channel.contains("case .\(place): self = .\(place)\n"), place)
+    }
+    XCTAssertTrue(
+      try plugin("LinphoneEngine.swift").contains("inFront: UIApplication.shared.applicationState != .background)"))
   }
 
   /// liblinphone makes 603 of a terminate for a call that rings here, and that stops

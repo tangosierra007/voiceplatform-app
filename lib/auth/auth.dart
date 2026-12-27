@@ -774,7 +774,10 @@ class AuthController extends Notifier<AuthState> {
   /// How often iOS is asked again, should Flutter not tell of the front.
   static const _frontLook = Duration(seconds: 2);
 
-  /// Until iOS has the app out of the background; at once if it is.
+  /// Until iOS has the app active; at once if it is. Inactive isn't enough: iOS can
+  /// have it so for a moment in the background. An app that is opened, or comes out
+  /// from under Face ID or Apple's call screen, goes on with Flutter's `resumed`, and
+  /// else at the next look.
   ///
   /// iOS can start the app there for a push or its daily task, run Dart, and
   /// suspend it a second later. A refresh whose answer is lost has spent its

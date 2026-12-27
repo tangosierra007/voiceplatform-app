@@ -27,6 +27,7 @@ import 'package:voiceplatform_app/theme/app_theme.dart';
 import 'package:voiceplatform_app/theme/theme_preference.dart';
 import 'package:vp_linphone/vp_linphone.dart';
 
+import '../../tool/mock_server/fixtures.dart' as fx;
 import '../support/app_harness.dart';
 
 const _refresh = 'POST /auth/refresh';
@@ -194,6 +195,105 @@ void main() {
       expect(r.engine.registrationState, RegistrationState.ok);
     }, variant: iphone);
   }
+
+  // What Swift answers (`AppFront.isAway`): true for inactive as well. So here
+  // [background] is "not active", whatever Flutter says.
+  testWidgets(
+    'woken in the background and inactive for a moment, then suspended: '
+    'nothing is sent, and the phone stays signed in',
+    (t) async {
+      background = true;
+      final woken = await run(t);
+      for (final s in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]) {
+        flutter(t, s);
+        answersLost = true;
+        await _pass(t, 5);
+      }
+      expect(api.requests, isEmpty);
+      woken.c.dispose();
+
+      answersLost = false;
+      final opened = await run(t);
+      await toFront(t);
+      expect((asked(_refresh), revoked), (1, false));
+      expect(opened.c.read(authProvider), isA<SignedIn>());
+    },
+    variant: iphone,
+  );
+
+  testWidgets('opened by its icon: inactive first, and the refresh goes in the '
+      'moment it is active', (t) async {
+    background = true;
+    await run(t);
+    flutter(t, AppLifecycleState.inactive);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(asked(_refresh), 0);
+    background = false;
+    flutter(t, AppLifecycleState.resumed);
+    // No time passes: not at the next look, up to 2 s later.
+    for (var i = 0; i < 20; i++) {
+      await t.pump(Duration.zero);
+    }
+    expect(asked(_refresh), 1);
+  }, variant: iphone);
+
+  // Face ID, Control Centre, a banner pulled down, Apple's call screen: iOS has the
+  // app inactive, and the person is there.
+  for (final told in [true, false]) {
+    testWidgets(
+      'something over the open app: the next refresh waits for it to go, '
+      '${told ? 'and Flutter says so' : 'and only iOS says so'}',
+      (t) async {
+        final r = await run(t);
+        expect(asked(_refresh), 1);
+        background = true;
+        if (told) flutter(t, AppLifecycleState.inactive);
+        bool? done;
+        unawaited(
+          r.c.read(authProvider.notifier).refresh().then((ok) => done = ok),
+        );
+        await _pass(t, 60);
+        expect((done, asked(_refresh)), (null, 1));
+        background = false;
+        if (told) {
+          flutter(t, AppLifecycleState.resumed);
+          for (var i = 0; i < 20; i++) {
+            await t.pump(Duration.zero);
+          }
+        } else {
+          await _pass(t, 2);
+        }
+        expect((done, asked(_refresh)), (true, 2));
+      },
+      variant: iphone,
+    );
+  }
+
+  testWidgets('a sign-in waits for nothing, inactive or not', (t) async {
+    store.session = null;
+    background = true;
+    api.routes['POST /auth/qr/complete'] = (_) => {
+      'accessToken': 'a-new',
+      'accessExpiresAt': '2099-01-01T00:00:00.000Z',
+      'refreshExpiresAt': '2099-01-01T00:00:00.000Z',
+      'refreshToken': 'r-new',
+      'deviceId': '7a2d3c0f-4b5e-4f60-9bac-1d2e3f4a5b6c',
+      'me': fx.me(status: 'available'),
+    };
+    final r = await run(t);
+    flutter(t, AppLifecycleState.inactive);
+    unawaited(r.c.read(authProvider.notifier).completeWithQr('qr'));
+    await _pass(t, 1);
+    expect(r.c.read(authProvider), isA<SignedIn>());
+    expect((asked(_refresh), asked(_post)), (0, 1));
+    expect(r.engine.registrationState, RegistrationState.ok);
+  }, variant: iphone);
 
   testWidgets('in front nothing waits', (t) async {
     final r = await run(t);

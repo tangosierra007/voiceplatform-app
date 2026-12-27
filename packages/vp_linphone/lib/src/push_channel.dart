@@ -39,9 +39,12 @@ abstract final class PushChannel {
     }
   }
 
-  /// Whether iOS has the app in the background (`inBackground`). iOS is asked, since
-  /// Flutter has no state yet, or not the right one, when iOS started the app there.
-  /// False without the native side.
+  /// Whether iOS has the app anywhere but in front (`inBackground`): inactive counts
+  /// as the background too (`AppFront.isAway`). iOS is asked, since Flutter has no
+  /// state yet, or not the right one, when iOS started the app there.
+  ///
+  /// False when there is no answer, or no native side: somebody may be using the
+  /// app, and waiting for ever there would be worse than one refresh too early.
   static Future<bool> inBackground() async {
     try {
       return await const MethodChannel(name).invokeMethod<bool>('inBackground') ?? false;

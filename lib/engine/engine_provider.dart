@@ -122,8 +122,9 @@ final pushedCallProvider = Provider<Future<bool> Function()>((ref) {
       await engine.hasPushedCall();
 });
 
-/// iPhone: whether iOS has the app in the background. It can start it there, for
-/// a push or a task, and Dart may run then too. False elsewhere.
+/// iPhone: whether iOS has the app in the background, or inactive. It can start it
+/// there, for a push or a task, and Dart may run then too. False elsewhere. For
+/// what may only be asked in front; what shows on the screen goes by [appIsAway].
 final inBackgroundProvider = Provider<Future<bool> Function()>((ref) {
   final engine = ref.watch(callEngineProvider);
   return () async =>
