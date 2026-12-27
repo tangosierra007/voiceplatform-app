@@ -196,6 +196,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
     final typed = typedTransferTarget(_query.text, colleagues);
 
     return CallScaffold(
+      pinned: false,
       child: Column(
         children: [
           SizedBox(

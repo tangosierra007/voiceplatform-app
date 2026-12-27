@@ -230,7 +230,9 @@ void main() {
     expect(app.state(consult), CallState.connected);
     expect(find.bySemanticsLabel('Complete transfer'), findsOneWidget);
 
-    // To the caller, and back to the colleague.
+    // To the caller, and back to the colleague: once the notice, which takes
+    // the touches on it, has gone from over them.
+    await tester.pump(CallNotice.shownFor);
     await app.tap(find.bySemanticsLabel(RegExp('Swap to this call')));
     expect(app.state(held), CallState.connected);
     expect(app.state(consult), CallState.heldByMe);
