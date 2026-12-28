@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../auth/auth.dart';
+import '../../diagnostics/diagnostics.dart' show crashReportsProvider;
 import '../../nav/routes.dart';
 import '../../net/api.dart';
 import '../../theme/app_theme.dart';
@@ -172,6 +173,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                       ),
                       const SizedBox(height: 4),
                       const _VersionLine(),
+                      const _CrashReportsLine(),
                       const PrivacyPolicyLink(),
                       // The artboard's <p> keeps its default 12 px bottom margin.
                       const SizedBox(height: 12),
@@ -221,6 +223,31 @@ class _VersionLine extends ConsumerWidget {
     );
   }
 }
+
+/// Told before anyone signs in, because an error can be reported from here on
+/// (App Review 5.1.1(ii)). A build that sends none says nothing.
+class _CrashReportsLine extends ConsumerWidget {
+  const _CrashReportsLine();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(crashReportsProvider)) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Center(
+        child: VpBalancedText(
+          crashReportsLine,
+          // Its sides are 28, and it is measured before it is laid out.
+          width: math.min(420, MediaQuery.sizeOf(context).width) - 2 * 28,
+          style: vpMuted(context, size: 12, line: 18),
+        ),
+      ),
+    );
+  }
+}
+
+const crashReportsLine =
+    'Crash reports are cleaned on your phone, then sent to us.';
 
 class _EmailField extends StatelessWidget {
   const _EmailField({

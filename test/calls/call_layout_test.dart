@@ -1,6 +1,7 @@
 // The call screens and the keypad on small phones, and what a screen reader
 // says by itself. On both platforms: the screens are the same.
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:call_engine/call_engine.dart';
 import 'package:flutter/material.dart';
@@ -10,8 +11,11 @@ import 'package:voiceplatform_app/emergency/emergency.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/net/api.dart';
+import 'package:voiceplatform_app/screens/calls/call_widgets.dart';
+import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/keypad/keypad_screen.dart';
 import 'package:voiceplatform_app/shell/me_failed_banner.dart';
+import 'package:voiceplatform_app/theme/app_theme.dart';
 
 import '../support/app_harness.dart';
 import '../support/phone.dart';
@@ -449,4 +453,99 @@ void main() {
     h.dispose();
     await _end(tester, e);
   }, variant: _both);
+
+  // Lit with the sound in a headset, Speaker said the loudspeaker was on.
+  for (final (size, text) in [
+    (const Size(375, 667), 1.0),
+    (const Size(375, 667), 3.1),
+    (const Size(640, 360), 1.0),
+    (const Size(640, 360), 3.1),
+  ]) {
+    testWidgets('${size.width.toInt()} x ${size.height.toInt()} at '
+        '${(text * 100).toInt()}%: Speaker is lit for the loudspeaker alone, '
+        'and with a list to open it names the route', (tester) async {
+      final h = tester.ensureSemantics();
+      final e = await _app(tester, (size, 20, 0), text: text);
+      await _ring(tester, e, 'Westgate Supplies');
+      await tester.tap(_label('Answer'));
+      await _settle(tester);
+
+      Future<void> shows(
+        AudioRoute route, {
+        required String word,
+        required String spoken,
+        required Tristate toggled,
+      }) async {
+        final button = find.widgetWithText(CallControl, word);
+        await tester.ensureVisible(button);
+        await _settle(tester);
+        // The details beside the call have the route as well, sideways.
+        final words = find.descendant(of: button, matching: find.text(word));
+        expect(words.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(words).width,
+          lessThanOrEqualTo(96),
+          reason: 'cut off',
+        );
+        expect(
+          tester
+              .widget<Material>(
+                find.descendant(of: button, matching: find.byType(Material)),
+              )
+              .color,
+          route == AudioRoute.speaker
+              ? VpCallColours.controlOn
+              : VpCallColours.control,
+          reason: '$route',
+        );
+        final said = tester.getSemantics(
+          find.descendant(of: button, matching: find.bySemanticsLabel(spoken)),
+        );
+        expect(said.flagsCollection.isToggled, toggled, reason: '$route');
+        expect(tester.takeException(), isNull);
+      }
+
+      const plain = {AudioRoute.earpiece, AudioRoute.speaker};
+      for (final route in plain) {
+        await tester.runAsync(
+          () async => e.simulateAudioDevices(plain, route: route),
+        );
+        await _settle(tester);
+        await shows(
+          route,
+          word: 'Speaker',
+          spoken: 'Speaker',
+          toggled: route == AudioRoute.speaker
+              ? Tristate.isTrue
+              : Tristate.isFalse,
+        );
+      }
+      for (final route in AudioRoute.values) {
+        await tester.runAsync(
+          () async =>
+              e.simulateAudioDevices(AudioRoute.values.toSet(), route: route),
+        );
+        await _settle(tester);
+        final name = audioRouteName(route);
+        await shows(
+          route,
+          word: name,
+          spoken: 'Audio: $name',
+          toggled: Tristate.none,
+        );
+        await tester.tap(
+          find.descendant(
+            of: find.widgetWithText(CallControl, name),
+            matching: find.byType(InkWell),
+          ),
+        );
+        await _settle(tester);
+        expect(find.byIcon(Icons.check), findsOneWidget, reason: name);
+        tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+        await _settle(tester);
+      }
+      h.dispose();
+      await _end(tester, e);
+    }, variant: _both);
+  }
 }

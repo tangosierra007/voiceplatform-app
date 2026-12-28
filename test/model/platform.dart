@@ -215,8 +215,9 @@ class MemoryPlatform {
   /// Codes on the portal's page, each good for one phone.
   final qrs = <String, String>{};
 
-  /// Whose new refresh token never reached the phone. The contract takes the
-  /// old one, sent again, for a stolen one and ends the session.
+  /// Whose new refresh token never reached the phone. The contract has a grace of
+  /// 24 hours for the old one, sent again. This platform has none, as the app may
+  /// not count on it: it takes it for a stolen one and ends the session.
   final rotated = <String>{};
 
   /// Sent an old refresh token when it had the new one.

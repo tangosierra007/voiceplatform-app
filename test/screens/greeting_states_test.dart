@@ -1,6 +1,7 @@
 // Voicemail greetings (the "Greeting" link from Voicemail): every state of
 // the list and of the recording sheet, against fakes only. No microphone,
 // no file on disk and no network.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -81,6 +82,9 @@ class _Harness {
   Object? uploadError;
   late ProviderContainer container;
 
+  /// The page on the screen: 0. Behind another tab: 1. Closed: 2.
+  final there = ValueNotifier(0);
+
   Widget build() => ProviderScope(
     retry: (_, _) => null,
     overrides: [
@@ -114,7 +118,15 @@ class _Harness {
       home: Consumer(
         builder: (context, ref, _) {
           container = ProviderScope.containerOf(context);
-          return const Scaffold(body: GreetingScreen());
+          return Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: there,
+              builder: (_, n, page) => n == 2
+                  ? const SizedBox()
+                  : TickerMode(enabled: n == 0, child: page!),
+              child: const GreetingScreen(),
+            ),
+          );
         },
       ),
     ),
@@ -254,6 +266,65 @@ void main() {
       expect(h.container.read(mediaOwnerProvider), 'greeting:busy');
       expect(find.text("It didn't play. Try again."), findsNothing);
     });
+
+    for (final how in ['Back', 'another tab']) {
+      for (final during in ['plays', 'opens', "'s speaker is set"]) {
+        testWidgets('$how while one $during: silence', (tester) async {
+          usePhone(tester);
+          final h = _Harness(
+            greetings: const [
+              Greeting(kind: GreetingKind.busy, isCustom: true),
+            ],
+          );
+          h.api.routes['POST /voicemail/greetings/busy/media-url'] = (_) => {
+            'url': '/media/greeting-busy',
+            'expiresAt': '2026-12-23T10:05:00Z',
+          };
+          await tester.pumpWidget(h.build());
+          await _settle(tester);
+          final hold = Completer<void>();
+          if (during == 'opens') h.player.opening = hold;
+          if (during == "'s speaker is set") h.player.switching = hold;
+          await tester.tap(find.text('Play'));
+          await _settle(tester);
+          expect(h.player.opened, hasLength(1));
+          expect(h.player.state.playing, during == 'plays');
+          h.there.value = how == 'Back' ? 2 : 1;
+          await _settle(tester);
+          hold.complete();
+          await _settle(tester);
+          expect(h.player.state.playing, isFalse);
+          expect(h.container.read(mediaOwnerProvider), isNull);
+        });
+      }
+    }
+
+    for (final button in ['Record again', 'Use the standard one']) {
+      testWidgets('$button: the old one is silent, and never plays again', (
+        tester,
+      ) async {
+        usePhone(tester);
+        final h = _Harness(
+          greetings: const [Greeting(kind: GreetingKind.busy, isCustom: true)],
+        );
+        h.api.routes['POST /voicemail/greetings/busy/media-url'] = (_) => {
+          'url': '/media/greeting-busy',
+          'expiresAt': '2026-12-23T10:05:00Z',
+        };
+        h.api.routes['DELETE /voicemail/greetings/busy'] = (_) => null;
+        await tester.pumpWidget(h.build());
+        await _settle(tester);
+        await tester.tap(find.text('Play'));
+        await _settle(tester);
+        expect(h.player.state.playing, isTrue);
+        await tester.tap(find.text(button));
+        await _settle(tester);
+        expect(h.player.state.playing, isFalse);
+        expect(h.container.read(mediaOwnerProvider), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
 
     testWidgets("a refused Play says it didn't play", (tester) async {
       usePhone(tester);

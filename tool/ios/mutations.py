@@ -418,7 +418,7 @@ f("call-mute-sticks", "the next call starts muted",
 f("call-mute-refused", "a mute CallKit refused is taken as shown",
   "      call.kitMuted = !muted\n", "")
 f("call-hold-refused", "a hold the engine refused is taken as done",
-  "    if !ok { (call.engineHeld, call.kitHeld) = before }\n", "    _ = before\n")
+  "    if !ok { (call.engineHeld, call.kitHeld, call.leftHeld) = before }\n", "    _ = before\n")
 f("call-hold-kit-refused", "a hold CallKit refused is taken as shown",
   "      call.kitHeld = !held\n", "")
 f("call-merge-refused", "a merge that failed is taken as done",
@@ -690,7 +690,7 @@ f("media-engine-over-untracked", "a call that isn't tracked any more is ended ag
   "state == .ended || !owner.calls.contains { $0 === self } ||", "state == .ended ||",
   harmless="the enforcer holds the call weakly, and only the list holds it, so it is gone with it")
 f("media-engine-claims", "a refused end is taken as done",
-  "func terminate() -> Bool { (try? leg.terminate()) != nil }", "func terminate() -> Bool { try? leg.terminate(); return true }")
+  "func terminate() -> Bool { (try? owner.leave(self)) != nil }", "func terminate() -> Bool { try? owner.leave(self); return true }")
 f("media-engine-claims-all", "a refused end of every call is taken as done",
   "return (try? host.terminateAll()) != nil", "try? host.terminateAll(); return true")
 f("media-engine-said", "a refused end isn't in the log",
@@ -934,8 +934,8 @@ f("link-expired-renew", "a renewal gets no time after it once ran out",
   "Bool) -> Void) {\n    timeIsUp = false\n", "Bool) -> Void) {\n")
 f("link-expired-task", "a background task never hears that the time is up",
   '    endWake()\n    cancelClosing()\n    updateAwake()\n  }\n\n  // MARK: Calls and', '    cancelClosing()\n    updateAwake()\n  }\n\n  // MARK: Calls and')
-f("link-use-closed", "a REGISTER goes nowhere", "    if !isOpen { open() }\n    planClosing()\n", "    planClosing()\n")
-f("link-use-stays", "a call from Siri leaves the connection open", "    if !isOpen { open() }\n    planClosing()\n", "    if !isOpen { open() }\n")
+f("link-use-closed", "a REGISTER goes nowhere", "    guard running, refusedAt == nil else { return }\n    if !isOpen { open() }\n    planClosing()\n", "    guard running, refusedAt == nil else { return }\n    planClosing()\n")
+f("link-use-stays", "a call from Siri leaves the connection open", "    guard running, refusedAt == nil else { return }\n    if !isOpen { open() }\n    planClosing()\n", "    guard running, refusedAt == nil else { return }\n    if !isOpen { open() }\n")
 f("link-push-second", "a second push only waits", "      case .ok: host?.refreshRegistration()\n", "      case .ok: break\n")
 f("link-push-second-time", "a second push has only the rest of the first's time",
   "      w.retries = 0\n      startIdleTimer()\n", "      w.retries = 0\n")
@@ -1236,7 +1236,7 @@ f("call-start-not-sent", "an outgoing call is never sent", "      let sent = tel
 f("call-start-failed", "a call that wasn't sent stays on screen", "        remove(call)\n        return done(false)\n      }\n    }\n    call.reported = true\n", "        return done(false)\n      }\n    }\n    call.reported = true\n")
 f("call-start-hang-up", "a call iOS refused is hung up, not refused", "      control?.startRefused(callId: callId)\n      return\n", "      _ = control\n")
 f("system-dialler-waiting", "a call from Siri that waits goes out behind the dialler", "        cancelWaitingCall()\n        return done(.useDialler", "        return done(.useDialler")
-f("system-cancel-system", "a call from Siri that waits is kept", "  public func cancelWaitingCall() {\n    dropSystemCall()\n", "  public func cancelWaitingCall() {\n")
+f("system-cancel-system", "a call from Siri that waits is kept", "    for call in calls where call.up { call.keepsQuiet = true }\n    dropSystemCall()\n", "    for call in calls where call.up { call.keepsQuiet = true }\n")
 f("system-cancel-answer", "a call answered before its INVITE connects later",
   "    for call in calls where call.callId == nil && call.intent == .answer {\n", "    for call in calls where call.callId != nil && call.intent == .answer {\n")
 f("system-cancel-held", "CallKit's answer is never completed", "      failHeldAnswer(call)\n      declineLater(call)\n", "      declineLater(call)\n")
@@ -1352,9 +1352,11 @@ f("engine-voicemail-reason", "a call sent to voicemail looks missed", "    t.int
 f("engine-hang-up-refused", "hanging up a refused call stops the user's other phones", "if t.state == .ended || t.refused { return }", "if t.state == .ended { return }")
 f("engine-hang-up-reason", "a hang up looks like the far end's", "    t.intent = .hangUp\n    t.referred = false\n", "    t.referred = false\n")
 f("engine-hang-up-waiting", "a call that waits can't be hung up", "    if waiting?.id == callId { return endWaiting(.local) }\n    let t", "    let t")
-f("engine-end-all-ringing", "ending the app stops the user's other phones", "        if (try? t.leg.declineBusy()) != nil { continue }\n", "")
+f("engine-end-all-ringing", "ending the app stops the user's other phones", "    endWaiting(.local)\n    refuseRinging()\n", "    endWaiting(.local)\n")
 f("engine-end-all-waiting", "ending the app leaves a call that waits", "  public func endAll() {\n    endWaiting(.local)\n", "  public func endAll() {\n")
-f("engine-end-all-reason", "calls ended with the app look like the far end's", "        t.intent = .hangUp\n      }\n      try? t.leg.terminate()\n", "      }\n      try? t.leg.terminate()\n")
+f("engine-refuse-ringing-busy", "a phone that goes away says that the user is busy", "        try t.leg.declineUnavailable()\n", "        try t.leg.declineBusy()\n")
+f("engine-leave-603", "a hang up before the 200 stops the user's other phones", "    if isUnanswered(t) { try t.leg.declineBusy() } else { try t.leg.terminate() }\n", "    try t.leg.terminate()\n")
+f("engine-end-all-reason", "calls ended with the app look like the far end's", "      t.intent = .hangUp\n      try? leave(t)\n    }\n  }\n", "      try? leave(t)\n    }\n  }\n")
 f("engine-dtmf-held", "keys are sent to a call on hold", '    guard t.state == .connected else { throw VpEngineError.invalidState("Call is not connected") }\n    guard Rules', "    guard Rules")
 f("engine-dtmf-any", "anything is sent as keys", '    guard Rules.isValidDtmf(digits) else { throw VpEngineError.invalidState("Not DTMF digits") }\n', "")
 f("engine-dtmf-case", "lower-case keys aren't understood", "digits.uppercased()", "digits")
@@ -1408,7 +1410,7 @@ f("engine-late-app", "a Flutter engine that comes late misses a call that waits"
 f("engine-late-ended", "a Flutter engine that comes late hears of old calls", "for t in calls where t.state != .ended && !t.isHidden && !t.awaiting", "for t in calls where !t.isHidden && !t.awaiting")
 f("engine-id-short", "a call id can be too short", 'String(repeating: "0", count: 16 - hex.count) + hex', "hex")
 f("engine-error-quoted", "liblinphone's own error reaches the app", "    } catch {\n      throw VpEngineError.invalidState(failure)\n", "    } catch {\n      throw error\n")
-f("engine-late-failed", "a command that failed late leaves the call up", "        t.intent = t.intent ?? .hangUp\n        try? t.leg.terminate()\n", "        t.intent = t.intent ?? .hangUp\n")
+f("engine-late-failed", "a command that failed late leaves the call up", "        if self.isUnanswered(t) { self.declineSoon(t, after: 1) } else { try? self.leave(t) }\n", "")
 
 # ---- the engine: what waits for Flutter
 

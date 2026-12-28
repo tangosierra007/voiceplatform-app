@@ -96,10 +96,13 @@ Future<Widget> appUnderTest({
   /// iPhone: commands that fail after they were accepted.
   Stream<VpCommandFailure>? failures,
 
+  /// A call of the phone's own that the engine doesn't have.
+  Future<bool> Function()? otherPhoneCall,
+
   /// iPhone: ordinary notifications, over a faked channel.
   VpAlerts? alerts,
   StatusStatus? myStatus = StatusStatus.available,
-  FakeMediaPlayer? player,
+  MediaPlayer? player,
   FixedPhoneContacts? phoneSource,
   Future<void> Function()? onHistorySeen,
 
@@ -127,6 +130,9 @@ Future<Widget> appUnderTest({
 
   /// The scope's retry rule in place of none (the app's is `retryRequest`).
   Duration? Function(int count, Object error)? retry,
+
+  /// A build that sends crash reports. Test builds have no address for them.
+  bool? crashReports,
 
   /// Voicemail that changes as the app hears and deletes it (counts tests).
   VoicemailServer? voicemail,
@@ -175,6 +181,8 @@ Future<Widget> appUnderTest({
       callEngineProvider.overrideWithValue(e),
       dialOnlyProvider.overrideWithValue(dialOnly),
       if (testError != null) testErrorProvider.overrideWithValue(testError),
+      if (crashReports != null)
+        crashReportsProvider.overrideWithValue(crashReports),
       liveEventsProvider.overrideWithValue(live ?? quietLiveEvents()),
       refreshSpreadProvider.overrideWithValue(() => refreshSpread),
       if (!realAuth)
@@ -218,6 +226,8 @@ Future<Widget> appUnderTest({
       micPermissionProvider.overrideWithValue(mic ?? FakeMic()),
       if (ui != null) engineUiProvider.overrideWithValue(ui),
       if (failures != null) commandFailuresProvider.overrideWithValue(failures),
+      if (otherPhoneCall != null)
+        otherPhoneCallProvider.overrideWithValue(otherPhoneCall),
       if (comings != null) callsComingProvider.overrideWithValue(comings),
       if (alerts != null) alertsProvider.overrideWithValue(alerts),
       deskPhoneCallProvider.overrideWithValue(

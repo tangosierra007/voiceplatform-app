@@ -214,8 +214,9 @@ class RegisterHoldTest {
             val s = lines[i].trim()
             "refreshRegister()" in s && !s.startsWith("*") && !s.startsWith("//") && i !in inPlace..inPlaceEnd
         }
-        // updatePush, the push wake, the re-registration job's refresh.
-        assertEquals(3, refreshes.size, "refreshRegister() calls: ${refreshes.map { it + 1 }}")
+        // updatePush, the push wake (and its one try after a rest), the
+        // re-registration job's refresh.
+        assertEquals(4, refreshes.size, "refreshRegister() calls: ${refreshes.map { it + 1 }}")
         for (i in refreshes) {
             assertTrue(
                 lines.subList(maxOf(0, i - 6), i + 1).any { "hold.refreshUnlessHeld" in it },
@@ -263,5 +264,28 @@ class RegisterHoldTest {
             RegFailureMsg.TIMEOUT -> 408L
             else -> null
         }
+    }
+
+    // ------------------------------------------------------------ a push, after a rest
+
+    @Test
+    fun aPushTriesARefusedPasswordOnceInTenMinutes() {
+        val at = 1_800_000_000_000
+        assertTrue(RegisterHold.mayTryForPush(null, at))
+        for (ms in listOf(0L, 1_000L, RegisterHold.REST_MS - 1)) assertFalse(RegisterHold.mayTryForPush(at, at + ms))
+        assertTrue(RegisterHold.mayTryForPush(at, at + RegisterHold.REST_MS))
+        assertTrue(RegisterHold.mayTryForPush(at, at - 1), "the clock was put back")
+        assertEquals(600_000L, RegisterHold.REST_MS, "as EngineLink.refusalRest on the iPhone")
+    }
+
+    @Test
+    fun aPushToAClosedAppAsksTheStoredRefusal() {
+        val engine = File("src/main/kotlin/au/com/voiceplatform/vp_linphone/LinphoneEngine.kt").readText()
+        val wake = engine.substringAfter("    fun wakeForPush(").substringBefore("\n    }\n")
+        val rest = wake.indexOf("mayTryForPush(record.refusedAtMillis, now)")
+        assertTrue(rest in 0 until wake.indexOf("registerStored(record)"))
+        assertTrue(wake.indexOf("registerIsOut(acc)") in 0 until wake.indexOf("acc.refreshRegister()"))
+        val job = engine.substringAfter("    fun refreshInBackground(").substringBefore("\n    }\n")
+        assertTrue(job.indexOf("mayTryForPush(record.refusedAtMillis") in 0 until job.indexOf("registerStored(r)"))
     }
 }

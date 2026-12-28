@@ -313,6 +313,43 @@ import XCTest
     XCTAssertEqual(host.did, ["close", "open", "close", "open", "close", "open"])
   }
 
+  // MARK: The platform's API gives no answer
+
+  func testTheStoredAccountRegistersOnceInTheOpenApp() {
+    make()
+    (host.hasAccount, host.registrationState) = (false, .none)
+    XCTAssertTrue(link.useStored())
+    XCTAssertTrue(link.useStored())
+    XCTAssertEqual(host.did, ["bringUp"], "one REGISTER, however often it is asked")
+    XCTAssertFalse(link.wakeInProgress, "no call is expected")
+  }
+
+  func testNoStoredAccountAndOneInTheCoreSendNothing() {
+    make()
+    XCTAssertTrue(link.useStored(), "a push registered it")
+    XCTAssertEqual(host.did, [])
+    (host.hasAccount, host.stored) = (false, false)
+    XCTAssertFalse(link.useStored())
+  }
+
+  func testAStoredAccountThatWasRefusedIsNeverUsed() {
+    make()
+    (host.hasAccount, host.registrationState) = (false, .none)
+    // By a push, days before iOS ended the app.
+    host.keptRefusal = clock.now.addingTimeInterval(-10 * EngineLink.refusalRest)
+    XCTAssertFalse(link.useStored())
+    clock.advance(EngineLink.refusalRest)
+    XCTAssertFalse(link.useStored())
+    XCTAssertEqual(host.did, [])
+    // The record of a new password has no refusal.
+    host.keptRefusal = nil
+    XCTAssertTrue(link.useStored())
+    link.registrationChanged(.failed, canRetry: false)
+    XCTAssertNotNil(host.keptRefusal, "that was the one try")
+    XCTAssertFalse(link.useStored())
+    XCTAssertEqual(host.did.filter { $0 == "bringUp" }.count, 1)
+  }
+
   func testARefusedPasswordIsNotTriedAgain() {
     link.push()
     host.did = []

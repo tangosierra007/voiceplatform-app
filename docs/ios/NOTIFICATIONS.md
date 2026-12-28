@@ -81,7 +81,7 @@ All go to the **alert** token. The `voip` token and the `.voip` topic are for ca
 ### Why these choices
 
 - **Voicemail and message are visible, not background.** Apple [doesn't promise to deliver](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app) a background push and suggests at most two or three an hour. A visible one needs none of the app's code to run.
-- **They don't also wake the app.** With no Flutter running there is nothing for it to do. The app fetches when it opens.
+- **They don't also wake the app.** If iOS starts the app in the background all the same, Dart may run ([section 12](#12-a-start-in-the-background)) but fetches nothing. The app fetches when it opens.
 - **`signed_out` is one push that does both.** The notice tells the user even when the app can't run. `content-available` gives the app a chance to forget its account at once. Two separate pushes would be worse: for a phone that is offline Apple [keeps only one per app](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns), so one could replace the other.
 - **`config` is background only.** There is nothing to tell the user. It is a hint for an app that is open. A closed app checks when it opens, so the platform must never rely on this push. Priority 5 is [required](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns) for the background type.
 - **`config` expires at once (`0`)**, so it is never stored in place of a voicemail notice. This is the same one-per-app rule.
@@ -219,7 +219,7 @@ Calls ring without it. Only the notices, their sound and the badge need it.
 
 - **`VpCore/Alert*.swift`:** every rule above, tested on Linux.
 - **`vp_linphone/PushChannel.swift`:** the channel in section 8, and the receiver, which lives as long as the app.
-- **`vp_linphone/AlertNotifications.swift`:** thin. It adds itself to Flutter's application delegate hooks, through `FlutterAppLifeCycleProvider`, when the app launches. That is the same list `registrar.addApplicationDelegate` fills, without waiting for a plugin: iOS can start the app in the background with no scene, and then no plugin is registered.
+- **`vp_linphone/AlertNotifications.swift`:** thin. It adds itself to Flutter's application delegate hooks, through `FlutterAppLifeCycleProvider`, when the app launches. That is the same list `registrar.addApplicationDelegate` fills, without waiting for a plugin: iOS may start the app in the background with no scene, and then no plugin is registered.
 - **No swizzling and no Firebase.** The app leaves Firebase out (IOS-5), so nothing else takes the notification delegate.
 - **A push is never logged with its token.** Printing `AlertToken` doesn't show it.
 
@@ -298,3 +298,15 @@ Nothing here can be proven on Linux:
 6. With notifications refused, calls ring, and `signed_out` still wakes the app.
 7. A phone signed in with no network gets its VoIP token once it is online and the app is opened, and then rings when closed. Apple's page says a new value for `desiredPushTypes` registers; it doesn't say the same value does.
 8. After a sign-out with no network, a call shows for a moment and ends, and the next sign-in rings.
+
+## 12. A start in the background
+
+iOS can start the app without anyone opening it: for a push, for the daily renewal of the registration, or for a finished download.
+
+- **Measured, 26 Dec 2026, in the simulator (iOS 27.3), for a finished download:** iOS connects a scene in the background, so Flutter and Dart run. Scene and Flutter within 0.2 s, Dart's refresh of the session after 1.0 s, its request for a new SIP password after 1.15 s. The app was never in front.
+- **Not measured:** whether a VoIP push does the same on an iPhone. The simulator can't send one. Nor what happens after the app was swiped away.
+- **So both must work.** Calls, tokens and `signed_out` count on native code alone. Dart may not take running for being open.
+- **In the background Dart doesn't refresh the session.** It waits until iOS has the app active (`UIApplication.applicationState`; inactive isn't enough, see `AppFront`), and everything that needs an access token waits with it. iOS suspends the app soon after such a start, and the answer can be lost. A refresh token counts once: the platform revokes a phone that sends a spent one, and it stops ringing. There is one exception, for a lost answer: for 24 hours the platform answers the last spent token again, while its replacement hasn't been used. The app doesn't count on it, and a platform without it signs the phone out. A new SIP password drops the phone's contacts, so an answer that is lost leaves it unreachable too.
+- **One exception:** after a `signed_out` push Dart asks at once, as the phone doesn't ring until that is settled.
+- **Not opened for 30 days** (somebody who only answers from the lock screen): the session has run out, and the next opening asks them to sign in again. Until then calls go on ringing, by the platform's code: a session that has run out revokes nothing, and the phone's SIP password holds until the phone is revoked. The registration itself has to be renewed as always, by the daily task or a call.
+- **Tests:** `test/ios/background_start_test.dart`.

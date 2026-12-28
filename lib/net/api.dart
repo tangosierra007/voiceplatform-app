@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show HttpClient;
+import 'dart:io' show HttpClient, IOException;
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
@@ -147,6 +147,30 @@ final appApiProvider = Provider<AppApi>(
   (ref) =>
       AppApi(ref.watch(dioProvider), errorLogger: ref.watch(apiLogProvider)),
 );
+
+/// A request for a new SIP password wasn't repeated: a call is up, or coming.
+class CallInTheWay implements Exception {
+  const CallInTheWay();
+}
+
+/// Whether a request failed with no answer from the platform: no network, no
+/// name found, no TLS, a timeout, or a 5xx, which a proxy also gives for a
+/// platform that is down. A 4xx is an answer, whoever gave it, and so is
+/// something that can't be read.
+bool gaveNoAnswer(Object e) {
+  if (e is! DioException) return false;
+  final status = e.response?.statusCode;
+  if (status != null) return status >= 500;
+  return switch (e.type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.receiveTimeout ||
+    DioExceptionType.connectionError ||
+    DioExceptionType.badCertificate => true,
+    DioExceptionType.unknown => e.error is IOException,
+    _ => false,
+  };
+}
 
 /// `GET /me` could not be asked: signed in from the stored session, but the
 /// refresh for an access token failed (offline, or the API unreachable).

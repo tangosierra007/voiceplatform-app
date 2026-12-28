@@ -221,6 +221,7 @@ final class VpLinphoneEngine implements CallEngine {
           : null,
       endReason: m.endReason == null ? null : EndReason.values[m.endReason!.index],
       callerApplied: m.incoming ? null : parseCallerApplied(m.headerCallerApplied),
+      merged: m.merged,
     );
     if (s.state == CallState.ended) {
       _active.remove(s.id);
@@ -326,6 +327,19 @@ final class VpLinphoneEngine implements CallEngine {
     }
   }
 
+  /// Whether iOS has a call that isn't one of ours, on hold or not. False on
+  /// Android, which tells no app without a permission this one doesn't ask for.
+  Future<bool> hasOtherCall() async {
+    try {
+      return await _iphone.invokeMethod<bool>('hasOtherCall') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      // Not known: as if there were one, so nothing goes on by itself.
+      return true;
+    }
+  }
+
   /// A hold, resume, transfer or merge that the engine had accepted and that then
   /// failed: the far end refused it, or didn't answer in 10 seconds. The call's
   /// state is right already. iPhone only.
@@ -339,7 +353,10 @@ final class VpLinphoneEngine implements CallEngine {
   void _onCommandFailed(Object? m) {
     if (m is! Map) return;
     final (id, command) = (m['callId'], VpCommand.values.asNameMap()[m['command']]);
-    if (id is String && command != null) _failures.add(VpCommandFailure(id, command));
+    final reason = m['reason'];
+    if (id is String && command != null) {
+      _failures.add(VpCommandFailure(id, command, reason: reason is String ? reason : null));
+    }
   }
 
   /// A push has put a call on the screen that isn't in [calls] yet: the user can
@@ -453,6 +470,17 @@ final class VpLinphoneEngine implements CallEngine {
   /// iPhone: how many lines the user has. With more than one, the system's call
   /// screen says which was called. Kept until the sign-out.
   Future<void> userHasLines(int count) => PushChannel.tellLines(count);
+
+  /// iPhone: a push has put a call on the screen, though its INVITE may not be here
+  /// yet, so that [activeCalls] doesn't have it.
+  Future<bool> hasPushedCall() => PushChannel.hasPushedCall();
+
+  /// iPhone: whether iOS has the app in the background. False on Android.
+  Future<bool> inBackground() => PushChannel.inBackground();
+
+  /// iPhone: registers with the account kept for pushes, if it is [deviceId]'s.
+  /// False when it isn't there or may not be tried. Android has [registerKept].
+  Future<bool> registerStored(String deviceId) => PushChannel.registerStored(deviceId);
 
   /// iPhone: one of the app's own lines, among the engine's in the call log.
   static Future<void> addToCallLog(String line, {required bool signingIn}) =>

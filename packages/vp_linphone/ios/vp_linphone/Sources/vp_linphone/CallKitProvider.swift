@@ -76,8 +76,13 @@ import VpCore
     case .mute(let call, let muted): action = CXSetMutedCallAction(call: call, muted: muted)
     case .group(let call, let other): action = CXSetGroupCallAction(call: call, callUUIDToGroupWith: other)
     }
+    let kind = "\(type(of: action))"
     controller.request(CXTransaction(action: action)) { error in
-      onMain { done(error == nil) }
+      let code = (error as NSError?)?.code
+      onMain {
+        if let code { LinphoneEngine.shared.log("CallKit refused a \(kind): \(code)") }
+        done(code == nil)
+      }
     }
   }
 
@@ -204,8 +209,15 @@ private func onMain(_ work: @escaping @MainActor () -> Void) {
   private(set) var coordinator: CallCoordinator?
   private(set) var intents: CallIntents?
   private var pushes: PushKitReceiver?
+  /// Kept: a new one may not have the calls yet.
+  private let observer = CXCallObserver()
 
   private init() {}
+
+  /// A mobile call, or another app's, on hold or not.
+  var hasOtherCall: Bool {
+    coordinator?.hasOther(than: observer.calls.filter { !$0.hasEnded }.map(\.uuid)) ?? false
+  }
 
   private static let clockKey = "vp_linphone.push_clock_ahead"
 

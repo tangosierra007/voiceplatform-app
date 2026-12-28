@@ -15,7 +15,8 @@ import javax.crypto.spec.GCMParameterSpec
  * wake or on a normal app start. [issuedAtMillis] is when the API issued the
  * password (the time register() kept it): the app asks for a new one once it
  * is 7 days old (Q356-1). Null for a record kept before the time was stored,
- * which the app treats as too old.
+ * which the app treats as too old. [refusedAtMillis] is when the edge last
+ * refused it, null once it is taken; new credentials come as a new record.
  */
 data class AccountRecord(
     val authUsername: String,
@@ -29,15 +30,17 @@ data class AccountRecord(
     val pushPrid: String?,
     val pushParam: String?,
     val issuedAtMillis: Long? = null,
+    val refusedAtMillis: Long? = null,
 ) {
     override fun toString() = "AccountRecord($authUsername@$domain)"
 
+    /** v3 only while it is refused, so that an older app still reads any other. */
     fun encode(): ByteArray {
         val fields = listOf(
             authUsername, password, domain, outboundProxy, displayName, expiresSeconds.toString(), instanceId,
             pushProvider, pushPrid, pushParam, issuedAtMillis?.toString(),
-        )
-        val sb = StringBuilder(VERSION_TAG)
+        ) + listOfNotNull(refusedAtMillis?.toString())
+        val sb = StringBuilder(if (refusedAtMillis == null) VERSION_TAG else VERSION_3_TAG)
         for (f in fields) {
             if (f == null) sb.append('-') else sb.append(f.length).append(':').append(f)
         }
@@ -48,10 +51,12 @@ data class AccountRecord(
         /** v2 adds the issue time; a v1 record (10 fields) still reads, with none. */
         private const val VERSION_TAG = "v2|"
         private const val VERSION_1_TAG = "v1|"
+        private const val VERSION_3_TAG = "v3|"
 
         fun decode(bytes: ByteArray): AccountRecord? {
             val s = bytes.toString(Charsets.UTF_8)
             val fieldCount = when {
+                s.startsWith(VERSION_3_TAG) -> 12
                 s.startsWith(VERSION_TAG) -> 11
                 s.startsWith(VERSION_1_TAG) -> 10
                 else -> return null
@@ -73,11 +78,13 @@ data class AccountRecord(
                 i = end
             }
             if (out.size != fieldCount) return null
-            val issuedAt = if (fieldCount == 11) out[10]?.let { it.toLongOrNull() ?: return null } else null
+            val issuedAt = if (fieldCount >= 11) out[10]?.let { it.toLongOrNull() ?: return null } else null
+            // A time that can't be read counts as none: it must not cost the account.
+            val refusedAt = if (fieldCount == 12) out[11]?.toLongOrNull() else null
             return AccountRecord(
                 out[0] ?: return null, out[1] ?: return null, out[2] ?: return null, out[3] ?: return null,
                 out[4] ?: return null, out[5]?.toIntOrNull() ?: return null, out[6] ?: return null,
-                out[7], out[8], out[9], issuedAt,
+                out[7], out[8], out[9], issuedAt, refusedAt,
             )
         }
     }

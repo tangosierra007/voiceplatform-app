@@ -2,6 +2,8 @@
 // own, against a fake API and a fake player: play, pause, carry on,
 // loudspeaker, seek, another screen taking the player, and deleting the
 // message that is loaded.
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,7 +99,6 @@ void main() {
       );
       expect(s.player.state.playing, isTrue);
       expect(s.player.speaker, [false], reason: 'the earpiece by default');
-      expect(s.c.read(voicemailPlayerProvider).loadedId, 'm1');
       expect(s.c.read(mediaOwnerProvider), 'voicemail:m1');
       expect(_sent(s.api), [
         'POST /voicemail/messages/m1/media-url',
@@ -129,6 +130,146 @@ void main() {
     expect(s.player.opened, hasLength(1));
   });
 
+  for (final during in ['opens', "'s speaker is set"]) {
+    for (final second in [false, true]) {
+      test('Recents is left while ${second ? 'a second' : 'the first'} one '
+          '$during: silence', () async {
+        final s = _setUp();
+        final vm = s.c.read(voicemailPlayerProvider.notifier);
+        if (second) await vm.toggle(_message('m1', heard: true));
+        final hold = Completer<void>();
+        during == 'opens' ? s.player.opening = hold : s.player.switching = hold;
+        final loads = vm.toggle(_message('m2', heard: true));
+        await pumpEventQueue();
+        expect(s.player.opened.last.$1.path, '/media/vm-m2');
+        await vm.leave();
+        expect(s.player.state.playing, isFalse);
+        hold.complete();
+        await loads;
+        await pumpEventQueue();
+        expect(s.player.state.playing, isFalse);
+      });
+    }
+  }
+
+  test('paused while the URL of a second one is on its way: silence', () async {
+    final s = _setUp();
+    final vm = s.c.read(voicemailPlayerProvider.notifier);
+    final first = _message('m1', heard: true);
+    await vm.toggle(first);
+    final url = Completer<void>();
+    s.api.routes['POST /voicemail/messages/m2/media-url'] = (r) async {
+      await url.future;
+      return {'url': '/media/vm-m2', 'expiresAt': '2026-12-23T09:05:00Z'};
+    };
+    final loads = vm.toggle(_message('m2', heard: true));
+    await pumpEventQueue();
+    await vm.toggle(first);
+    expect(s.player.state.playing, isFalse);
+    url.complete();
+    await loads;
+    await pumpEventQueue();
+    expect(s.player.state.playing, isFalse);
+    expect(s.player.opened, hasLength(1));
+  });
+
+  test('back to the first while a second one opens: the first plays', () async {
+    final s = _setUp();
+    final vm = s.c.read(voicemailPlayerProvider.notifier);
+    final first = _message('m1', heard: true);
+    await vm.toggle(first);
+    final hold = s.player.opening = Completer<void>();
+    final loads = vm.toggle(_message('m2', heard: true));
+    await pumpEventQueue();
+    s.player.opening = null;
+    await vm.toggle(first);
+    hold.complete();
+    await loads;
+    await pumpEventQueue();
+    expect(s.player.opened.last.$1.path, '/media/vm-m1');
+    expect(s.player.state.playing, isTrue);
+    expect(s.c.read(mediaOwnerProvider), 'voicemail:m1');
+  });
+
+  test('deleted while it opens: silence', () async {
+    final s = _setUp();
+    final vm = s.c.read(voicemailPlayerProvider.notifier);
+    final hold = s.player.opening = Completer<void>();
+    final loads = vm.toggle(_message('m1', heard: true));
+    await pumpEventQueue();
+    await vm.delete(_message('m1', heard: true));
+    hold.complete();
+    await loads;
+    await pumpEventQueue();
+    expect(s.player.opened, hasLength(1));
+    expect(s.player.state.playing, isFalse);
+  });
+
+  test('deleted while the URL of a second one is on its way: it stops, and the '
+      'second plays', () async {
+    final s = _setUp();
+    final vm = s.c.read(voicemailPlayerProvider.notifier);
+    await vm.toggle(_message('m1', heard: true));
+    final url = Completer<void>();
+    s.api.routes['POST /voicemail/messages/m2/media-url'] = (r) async {
+      await url.future;
+      return {'url': '/media/vm-m2', 'expiresAt': '2026-12-23T09:05:00Z'};
+    };
+    final loads = vm.toggle(_message('m2', heard: true));
+    await pumpEventQueue();
+    await vm.delete(_message('m1', heard: true));
+    expect(s.player.state.playing, isFalse);
+    url.complete();
+    await loads;
+    expect(s.player.opened.last.$1.path, '/media/vm-m2');
+    expect(s.player.state.playing, isTrue);
+  });
+
+  test('one that failed is loaded again', () async {
+    final s = _setUp();
+    final vm = s.c.read(voicemailPlayerProvider.notifier);
+    await vm.toggle(_message('m1', heard: true));
+    s.player.emit(const PlaybackState(failed: true));
+    await vm.toggle(_message('m1', heard: true));
+    expect(s.player.opened, hasLength(2));
+  });
+
+  test(
+    'played again while the stop is under way: it is the one loaded',
+    () async {
+      final s = _setUp();
+      final vm = s.c.read(voicemailPlayerProvider.notifier);
+      await vm.toggle(_message('m1', heard: true));
+      final hold = s.player.stopping = Completer<void>();
+      final stops = vm.leave();
+      await vm.toggle(_message('m2', heard: true));
+      hold.complete();
+      await stops;
+      await pumpEventQueue();
+      expect(s.player.state.playing, isTrue);
+      expect(s.c.read(mediaOwnerProvider), 'voicemail:m2');
+    },
+  );
+
+  test('Play twice, the second as the speaker is set: it plays, shown as such '
+      'and heard once', () async {
+    final s = _setUp();
+    final vm = s.c.read(voicemailPlayerProvider.notifier);
+    final hold = s.player.switching = Completer<void>();
+    final m = _message('m1');
+    final first = vm.toggle(m);
+    await pumpEventQueue();
+    s.player.switching = null;
+    unawaited(vm.toggle(m));
+    await pumpEventQueue();
+    hold.complete();
+    await first;
+    await pumpEventQueue();
+    expect(s.player.state.playing, isTrue);
+    expect(s.c.read(mediaOwnerProvider), 'voicemail:m1');
+    expect(_sent(s.api).where((r) => r.endsWith('m1/read')), hasLength(1));
+  });
+
   test('another message loads its own URL', () async {
     final s = _setUp();
     final vm = s.c.read(voicemailPlayerProvider.notifier);
@@ -136,7 +277,6 @@ void main() {
     await vm.toggle(_message('m2', heard: true));
     await pumpEventQueue();
     expect(s.player.opened, hasLength(2));
-    expect(s.c.read(voicemailPlayerProvider).loadedId, 'm2');
     expect(s.c.read(mediaOwnerProvider), 'voicemail:m2');
   });
 
@@ -145,7 +285,7 @@ void main() {
     final s = _setUp();
     final vm = s.c.read(voicemailPlayerProvider.notifier);
     await vm.setSpeaker(true);
-    expect(s.c.read(voicemailPlayerProvider).speaker, isTrue);
+    expect(s.c.read(voicemailPlayerProvider), isTrue);
     await vm.toggle(_message('m1', heard: true));
     await vm.seek(const Duration(seconds: 12));
     expect(s.player.state.position, const Duration(seconds: 12));
@@ -159,10 +299,11 @@ void main() {
       final vm = s.c.read(voicemailPlayerProvider.notifier);
       await vm.setSpeaker(true);
       await vm.toggle(_message('m1', heard: true));
-      s.c.read(mediaOwnerProvider.notifier).set('recording:rec-1');
-      final state = s.c.read(voicemailPlayerProvider);
-      expect(state.loadedId, isNull);
-      expect(state.speaker, isTrue);
+      await s.c
+          .read(mediaOwnerProvider.notifier)
+          .play('recording:rec-1', () async => '/media/r', speaker: () => true);
+      expect(s.c.read(mediaOwnerProvider), 'recording:rec-1');
+      expect(s.c.read(voicemailPlayerProvider), isTrue);
     },
   );
 
@@ -175,7 +316,7 @@ void main() {
     await vm.delete(_message('m1', heard: true));
     expect(s.player.state.playing, isFalse);
     expect(s.player.state.duration, isNull, reason: 'stopped');
-    expect(s.c.read(voicemailPlayerProvider).loadedId, isNull);
+    expect(s.c.read(mediaOwnerProvider), isNull);
     expect(_sent(s.api).last, 'POST /voicemail/messages/m1/delete');
     expect(s.c.read(voicemailPendingProvider), isEmpty);
   });
@@ -192,12 +333,12 @@ void main() {
     () async {
       final s = _setUp();
       final vm = s.c.read(voicemailPlayerProvider.notifier);
-      await vm.stop();
+      await vm.leave();
       expect(s.player.opened, isEmpty);
       await vm.toggle(_message('m1', heard: true));
-      await vm.stop();
+      await vm.leave();
       expect(s.player.state.playing, isFalse);
-      expect(s.c.read(voicemailPlayerProvider).loadedId, isNull);
+      expect(s.c.read(mediaOwnerProvider), isNull);
     },
   );
 }

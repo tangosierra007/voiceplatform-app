@@ -91,15 +91,16 @@ AudioSource streamingSource(Uri url, Map<String, String> headers) =>
 }
 
 class JustAudioMediaPlayer implements MediaPlayer {
-  JustAudioMediaPlayer()
+  /// [session]: tests have their own.
+  JustAudioMediaPlayer({Future<AudioSession>? session})
     // Headers go straight to ExoPlayer and AVPlayer rather than through
     // just_audio's local proxy: one less copy of the stream on the device.
     : _player = AudioPlayer(
         useProxyForRequestHeaders: false,
-        // iPhone: see [_pauseOnInterruption].
-        handleInterruptions: !_ios,
+        // See [_pauseOnInterruption].
+        handleInterruptions: false,
       ) {
-    if (_ios) unawaited(_pauseOnInterruption());
+    unawaited(_pauseOnInterruption(session ?? AudioSession.instance));
     _subs.addAll([
       _player.playerStateStream.listen((s) {
         final done = s.processingState == ProcessingState.completed;
@@ -123,17 +124,19 @@ class JustAudioMediaPlayer implements MediaPlayer {
 
   static bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
 
-  /// iPhone: an interruption (a call, Siri) or headphones pulled out pauses,
-  /// and only the person starts it again. just_audio would start by itself
-  /// when the interruption ends, which can be the moment a call is answered,
-  /// and take the audio session from CallKit.
-  Future<void> _pauseOnInterruption() async {
+  /// The sound lost to a call, Siri or another app, or headphones pulled out: it
+  /// pauses, and only the person starts it again. just_audio would start by itself
+  /// when the interruption ends. On Android that is as a call ends; on an iPhone
+  /// it can be the moment one is answered, and takes the audio session from
+  /// CallKit. A short sound over it (Android's "duck") doesn't stop it.
+  Future<void> _pauseOnInterruption(Future<AudioSession> session) async {
     try {
-      final s = await AudioSession.instance;
+      final s = await session;
       _subs
         ..add(
           s.interruptionEventStream.listen((e) {
-            if (e.begin) unawaited(_player.pause());
+            if (!e.begin || e.type == AudioInterruptionType.duck) return;
+            unawaited(_player.pause());
           }),
         )
         ..add(
@@ -248,18 +251,115 @@ final mediaPlayerProvider = Provider<MediaPlayer>((ref) {
   return p;
 });
 
-/// Who has the shared player loaded: `voicemail:<id>`, `recording:<id>`,
-/// `greeting:<kind>`, or null. Each screen shows its controls as loaded only
-/// while it is the owner, so opening one elsewhere resets the others.
+/// What the shared player has ready: `voicemail:<id>`, `recording:<id>`,
+/// `greeting:<kind>`, or null. Each screen shows its own as loaded only while it
+/// is, and nothing else says so.
 final mediaOwnerProvider = NotifierProvider<MediaOwnerNotifier, String?>(
   MediaOwnerNotifier.new,
 );
 
+/// The one way to the player for Voicemail, Recordings and Greeting. The last tap
+/// counts: what an earlier one was loading never plays. A page that is left takes
+/// only its own with it.
 class MediaOwnerNotifier extends Notifier<String?> {
   @override
   String? build() => null;
-  void set(String? owner) => state = owner;
-  String? get owner => state;
+
+  /// Goes up with each tap, and as a page is left while it loads.
+  int _request = 0;
+
+  /// What the last one is still loading.
+  String? _loading;
+
+  MediaPlayer get _player => ref.read(mediaPlayerProvider);
+  Set<String> get _calls => {
+    for (final c in ref.read(callEngineProvider).activeCalls) c.id,
+  };
+
+  /// Pause, or play on, what [owner] has ready; else [play].
+  Future<bool> toggle(
+    String owner,
+    Future<String> Function() signedUrl, {
+    required bool Function() speaker,
+  }) async {
+    if (state != owner || _player.state.failed) {
+      return play(owner, signedUrl, speaker: speaker);
+    }
+    _request++;
+    _loading = null;
+    await (_player.state.playing ? _player.pause() : _player.play());
+    return false;
+  }
+
+  /// Loads the audio and plays it from the top. True when this is what started
+  /// it: not for a second tap while it loads, nor when nobody waits for it any
+  /// more, and then a failure is nobody's.
+  Future<bool> play(
+    String owner,
+    Future<String> Function() signedUrl, {
+    required bool Function() speaker,
+  }) async {
+    if (_loading == owner) return false;
+    final mine = ++_request;
+    _loading = owner;
+    // It never begins over a call that came while it loaded.
+    final calls = _calls;
+    bool over() => _request != mine || !calls.containsAll(_calls);
+    try {
+      final (url, headers) = mediaRequest(
+        await signedUrl(),
+        ref.read(apiConfigProvider),
+        ref.read(accessTokenProvider),
+      );
+      if (over()) return false;
+      // The one before isn't there any more, though the player plays on while it
+      // opens this one.
+      state = null;
+      await _player.open(url, headers);
+      if (over()) return false;
+      await _player.setSpeaker(speaker());
+      if (over()) return false;
+      state = owner;
+      unawaited(_player.play());
+      return true;
+    } catch (_) {
+      if (over()) return false;
+      rethrow;
+    } finally {
+      if (_request == mine) {
+        _loading = null;
+        // Not begun, and the one before is gone: nothing may sound.
+        if (state == null) unawaited(_player.stop().catchError((Object _) {}));
+      }
+    }
+  }
+
+  /// The page of [whose] (`recording`, or one `voicemail:<id>`) was left: what it
+  /// was loading won't play, and what it plays stops. A call takes the page away
+  /// too, and brings it back: that only pauses it, where it is.
+  Future<void> leave(String whose) => _end(whose, pause: _calls.isNotEmpty);
+
+  /// [whose] is gone, call or not; all of it by default.
+  Future<void> stop([String? whose]) => _end(whose, pause: false);
+
+  Future<void> _end(String? whose, {required bool pause}) async {
+    bool its(String? owner) =>
+        owner != null &&
+        (whose == null || owner == whose || owner.startsWith('$whose:'));
+    final loading = its(_loading);
+    // Between two, the player has what is being opened.
+    final has = its(state) || loading && state == null;
+    if (loading) {
+      _request++;
+      _loading = null;
+    }
+    if (!has) return;
+    if (pause) return _player.pause();
+    final now = _request;
+    await _player.stop();
+    // Only now: a page is left while the tree builds.
+    if (ref.mounted && _request == now && its(state)) state = null;
+  }
 }
 
 final playbackProvider = StreamProvider<PlaybackState>((ref) {

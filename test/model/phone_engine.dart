@@ -59,8 +59,12 @@ class PhoneEngine implements CallEngine {
   final asked = <Asked>[];
   final registers = <Registering>[];
 
-  /// Calls that went out.
-  int placed = 0;
+  /// The person's last tap, counted by the model.
+  int tap = 0;
+
+  /// Calls whose INVITE went out, by the tap they came from. One that CallKit
+  /// refused never rang anybody.
+  final wentOut = <int, int>{};
 
   /// [call] was asked to place an emergency number: the app's own check has to
   /// come first.
@@ -76,6 +80,9 @@ class PhoneEngine implements CallEngine {
   bool _started = false;
   bool _disposed = false;
   bool muted = false;
+
+  /// Why each call ended.
+  final ends = <String, EndReason>{};
   AudioRoute route = AudioRoute.earpiece;
   Set<AudioRoute> routes = {AudioRoute.earpiece, AudioRoute.speaker};
   SipAccount? account;
@@ -141,6 +148,7 @@ class PhoneEngine implements CallEngine {
     hdAudio: c.connectedAt != null,
     incoming: c.incoming ? const IncomingInfo() : null,
     endReason: reason,
+    merged: c.merged && c.state != CallState.ended,
   );
 
   void _tell(_Call c, {EndReason? reason}) {
@@ -165,7 +173,14 @@ class PhoneEngine implements CallEngine {
   void _end(_Call c, EndReason reason) {
     if (_native.remove(c.id) == null) return;
     c.state = CallState.ended;
+    ends[c.id] = reason;
     _tell(c, reason: reason);
+    // The last one left comes out of the merge.
+    final left = [..._native.values.where((o) => o.merged)];
+    if (left.length == 1) {
+      left.single.merged = false;
+      _tell(left.single);
+    }
     if (_native.isEmpty && ios && muted) muted = false;
   }
 
@@ -197,6 +212,72 @@ class PhoneEngine implements CallEngine {
     return c.id;
   }
 
+  // ----------------------------------------------- the phone's own screens
+
+  /// Answered on Apple's screen: the app hears of it, and of what follows. What
+  /// [show] does comes to the app in turn.
+  void appleAnswers(String id, void Function() show) {
+    final c = _native[id];
+    if (c == null || c.state != CallState.incoming || !microphone) return;
+    for (final o in [..._native.values]) {
+      if (_unanswered.contains(o.state)) _end(o, EndReason.local);
+    }
+    _holdOthers(c);
+    _up(show);
+    later(_lag(150), () {
+      if (c.state == CallState.incoming) _set(c, CallState.connected);
+    });
+  }
+
+  /// Declined, or hung up, there.
+  void appleEnds(String id) {
+    final c = _native[id];
+    if (c == null) return;
+    _end(
+      c,
+      c.state == CallState.incoming ? EndReason.declined : EndReason.local,
+    );
+  }
+
+  void appleMutes() {
+    muted = !muted;
+    _native.values.forEach(_tell);
+  }
+
+  /// The engine went on without the app, or a push started it first: what it has
+  /// reaches the app a moment after its start.
+  void goOnFrom(PhoneEngine before) {
+    _started = before._started;
+    _ids = before._ids;
+    account = before.account;
+    registered = before.registered;
+    _refusedNow = before._refusedNow;
+    muted = before.muted;
+    route = before.route;
+    routes = before.routes;
+    // As syncState() on the phone.
+    _say(
+      RegistrationEvent(
+        registered
+            ? RegistrationState.ok
+            : account == null
+            ? RegistrationState.none
+            : RegistrationState.progress,
+      ),
+    );
+    for (final c in before._native.values) {
+      _native[c.id] = c;
+      _tell(c);
+    }
+    _tellAudio();
+  }
+
+  /// So that no call has the id of one before.
+  void countFrom(PhoneEngine before) => _ids = before._ids;
+
+  /// Every call it has is known to the app.
+  Future<void> caughtUp() => _down(() {});
+
   void farRings(String id) =>
       _farEnd(id, {CallState.dialling}, (c) => _set(c, CallState.ringing));
 
@@ -210,9 +291,13 @@ class PhoneEngine implements CallEngine {
     CallState.connected,
   }, (c) => c.merged ? null : _set(c, CallState.heldByRemote));
 
-  void farResumes(String id) => _farEnd(id, {
-    CallState.heldByRemote,
-  }, (c) => _set(c, CallState.connected));
+  void farResumes(String id) => _farEnd(id, {CallState.heldByRemote}, (c) {
+    // The person may be on another call by now, and nobody puts this one on hold.
+    if (_native.values.any((o) => o.state == CallState.connected)) {
+      stayedLive.add(id);
+    }
+    _set(c, CallState.connected);
+  });
 
   void farEnds(String id, EndReason reason) =>
       _farEnd(id, CallState.values.toSet(), (c) => _end(c, reason));
@@ -285,12 +370,23 @@ class PhoneEngine implements CallEngine {
     return _down(f);
   }
 
-  /// One call has the sound: the others go on hold.
+  /// Live beside another call, as Android's engine leaves it: their far end refused
+  /// the hold, or took us off hold while the person was on the other one.
+  final stayedLive = <String>{};
+
+  /// One call, or one merge, has the sound: the others go on hold.
   void _holdOthers(_Call but) {
     for (final o in [..._native.values]) {
-      if (o != but && !o.merged && o.state == CallState.connected) {
-        _set(o, CallState.heldByMe);
+      if (o == but || (o.merged && but.merged)) continue;
+      if (o.state != CallState.connected) continue;
+      // Refused by its far end: two live calls that nobody merged. The iPhone's
+      // engine doesn't leave it at that. We can always leave a merge.
+      if (!ios && !o.merged && failNext) {
+        failNext = false;
+        stayedLive.add(o.id);
+        continue;
       }
+      _set(o, CallState.heldByMe);
     }
   }
 
@@ -304,6 +400,8 @@ class PhoneEngine implements CallEngine {
       emergencyReached = true;
       return Future.error(const EmergencyNumberUseDialler());
     }
+    final from = tap;
+    void goesOut() => wentOut[from] = (wentOut[from] ?? 0) + 1;
     return _ask('call', number, () {
       if (!_started || !registered) throw const NotRegistered();
       if (!microphone) throw const MicrophoneDenied();
@@ -319,10 +417,10 @@ class PhoneEngine implements CallEngine {
         incoming: false,
         state: CallState.dialling,
       );
-      placed++;
       _native[c.id] = c;
       _tell(c);
       if (!ios) {
+        goesOut();
         _holdOthers(c);
         return c.id;
       }
@@ -333,7 +431,11 @@ class PhoneEngine implements CallEngine {
           _end(c, EndReason.failed);
           return sent.completeError(const InvalidState('not started'));
         }
-        _holdOthers(c);
+        // Not one that has been hung up meanwhile.
+        if (_native.containsKey(c.id)) {
+          goesOut();
+          _holdOthers(c);
+        }
         sent.complete(c.id);
       });
       return sent.future;
@@ -389,8 +491,14 @@ class PhoneEngine implements CallEngine {
       }
       return;
     }
-    if (_willFail(c, VpCommand.hold, () => _set(c, CallState.connected))) {
-      if (ios) _set(c, CallState.heldByMe);
+    if (_willFail(c, VpCommand.hold, () {
+      // The iPhone's engine holds it again when the person is on another call.
+      final other = _native.values.any(
+        (o) => o != c && o.state == CallState.connected,
+      );
+      if (!ios || !other) _set(c, CallState.connected);
+    })) {
+      ios ? _set(c, CallState.heldByMe) : stayedLive.add(c.id);
       return;
     }
     if (ios) return _set(c, CallState.heldByMe);
@@ -400,13 +508,22 @@ class PhoneEngine implements CallEngine {
     });
   });
 
+  /// The app asks for a resume.
+  void Function(String callId) onResume = (_) {};
+
   @override
-  Future<void> resume(String callId) => _ask('resume', callId, () {
+  Future<void> resume(String callId) {
+    onResume(callId);
+    return _resume(callId);
+  }
+
+  Future<void> _resume(String callId) => _ask('resume', callId, () {
     final c = _call(callId);
     _in(c, {CallState.heldByMe});
     _mayRefuse();
     if (_willFail(c, VpCommand.resume, () {})) return;
     if (c.merged) {
+      _holdOthers(c);
       for (final o in _native.values.where((o) => o.merged)) {
         _set(o, CallState.connected);
       }
@@ -467,20 +584,40 @@ class PhoneEngine implements CallEngine {
       });
 
   @override
-  Future<void> merge(String callIdA, String callIdB) =>
-      _ask('merge', callIdA, () {
-        final a = _call(callIdA);
-        final b = _call(callIdB);
-        const ok = {CallState.connected, CallState.heldByMe};
-        _in(a, ok);
-        _in(b, ok);
-        _mayRefuse();
-        if (_willFail(a, VpCommand.merge, () {})) return;
-        for (final c in [a, b]) {
-          c.merged = true;
-          if (c.state != CallState.connected) _set(c, CallState.connected);
+  Future<void> merge(String callIdA, String callIdB) => _ask(
+    'merge',
+    callIdA,
+    () {
+      final a = _call(callIdA);
+      final b = _call(callIdB);
+      const ok = {CallState.connected, CallState.heldByMe};
+      _in(a, ok);
+      _in(b, ok);
+      _mayRefuse();
+      // Android's merge doesn't fail later: the call that won't come back stays
+      // on hold in it.
+      final stays = !ios && failNext;
+      if (stays) failNext = false;
+      if (_willFail(a, VpCommand.merge, () {})) return;
+      for (final c in [a, b]) {
+        c.merged = true;
+        // Both are told of it, the one that was live already too.
+        if (stays || c.state == CallState.connected) {
+          _tell(c);
+        } else {
+          _set(c, CallState.connected);
         }
-      });
+      }
+      if (stays) return;
+      // Back in a merge on hold, with everybody; any other call gives way.
+      _holdOthers(a);
+      for (final o in [..._native.values]) {
+        if (o.merged && o.state == CallState.heldByMe) {
+          _set(o, CallState.connected);
+        }
+      }
+    },
+  );
 
   @override
   Future<void> setAudioRoute(AudioRoute r) => _ask('route ${r.name}', null, () {

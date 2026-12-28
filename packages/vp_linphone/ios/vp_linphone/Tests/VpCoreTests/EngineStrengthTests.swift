@@ -391,21 +391,70 @@ import XCTest
     XCTAssertEqual(kit.told, ["merge failed c1 c2", "held c1 true"], "CallKit may show both live")
   }
 
-  /// A third call that couldn't be added.
-  func testAfterARefusedMergeTheCallLeftOfTheOtherOneStillGoesOnHold() throws {
+  /// A third call that liblinphone won't add. After it Hold, the end of one call and
+  /// the next merge do what they do without it.
+  func testARefusedMergeChangesNothingForWhatComesAfterIt() throws {
+    let without = try afterAThirdCall(refused: 0)
+    XCTAssertEqual(try afterAThirdCall(refused: 1), without)
+    XCTAssertEqual(try afterAThirdCall(refused: 2), without)
+  }
+
+  /// c1 and c2 are merged and live, and c3 is on hold. What liblinphone, CallKit and
+  /// the app are told after so many refused merges with c3.
+  private func afterAThirdCall(refused: Int) throws -> [[String]] {
+    clock = EngineTestClock()
+    host = EngineFakeHost()
+    kit = EngineFakeCallKit()
+    kit.host = host
+    calls = make(clock)
     let (a, b) = try merged()
     go(a, .resuming, .streamsRunning)
-    _ = up()
-    host.mergeRefused = true
-    XCTAssertThrowsError(try calls.merge("c1", "c3"))
+    let c = EngineFakeLeg(incoming: true)
+    go(c, .incomingReceived)
+    a.conference?.isIn = false
+    go(c, .connected, .streamsRunning)
+    c.onState = { [unowned self, unowned c] in calls.legChanged(c, $0) }
+    try calls.hold("c3")
+    go(c, .paused)
+    try calls.resume("c1")
+    let states = { [unowned self] in ["c1", "c2", "c3"].map { calls.state(of: $0) } }
+    for _ in 0..<refused {
+      host.mergeRefused = true
+      XCTAssertThrowsError(try calls.merge("c1", "c3"))
+      // Its next turn. Without it, what a refused merge does there hides the rest.
+      clock.advance(0)
+      XCTAssertEqual(states(), [.connected, .connected, .heldByMe], "\(refused)")
+    }
+    host.mergeRefused = false
+    for leg in [a, b, c] { leg.forget() }
+    (host.order, host.events, host.failures, kit.told) = ([], [], [], [])
+
     try calls.hold("c1")
-    b.conference = nil
-    a.conference = nil
-    a.forget()
+    XCTAssertEqual(states(), [.heldByMe, .heldByMe, .heldByMe], "\(refused)")
+    XCTAssertEqual(host.order.filter { $0 == "leaveMerge" }.count, 1, "\(refused)")
+
+    // liblinphone takes the one that is left out of the conference.
+    (a.conference, b.conference) = (nil, nil)
     go(b, .end)
-    clock.advance(0)
-    XCTAssertEqual(a.did, ["pause"])
-    XCTAssertTrue(a.microphoneMuted)
+    XCTAssertEqual(a.did, ["pause"], "on hold by itself now, or it goes live (\(refused))")
+    XCTAssertTrue(a.microphoneMuted, "\(refused)")
+    go(a, .paused)
+    XCTAssertEqual(states(), [.heldByMe, .ended, .heldByMe], "\(refused)")
+
+    try calls.merge("c1", "c3")
+    XCTAssertEqual(host.order.filter { $0.hasPrefix("merg") }, ["merging c1 c3", "merge"], "\(refused)")
+    go(a, .resuming, .streamsRunning)
+    go(c, .resuming, .streamsRunning)
+    XCTAssertEqual(states(), [.connected, .ended, .connected], "\(refused)")
+    XCTAssertFalse(a.microphoneMuted || c.microphoneMuted, "\(refused)")
+
+    (a.conference, c.conference) = (nil, nil)
+    go(c, .end)
+    clock.advance(60)
+    XCTAssertEqual(states(), [.connected, .ended, .ended], "live before, and live after (\(refused))")
+    XCTAssertEqual(a.did, ["pause"], "\(refused)")
+    XCTAssertEqual(host.failures, [], "\(refused)")
+    return [host.order, kit.told, host.events.map { "\($0.id) \($0.state) \($0.merged)" }, a.did, b.did, c.did]
   }
 
   /// One id in 16 starts with a zero, so a few would not show a missing one.
@@ -439,12 +488,15 @@ import XCTest
     XCTAssertEqual(host.events.last?.connectedAt, answered)
   }
 
-  func testACommandThatFailsAfterTheCallbackEndsTheCall() {
+  func testARefusalThatFailsAfterTheCallbackIsSentOnceMore() {
     kit.onInvite = { [unowned self] in try? calls.decline($0) }
     let leg = EngineFakeLeg(incoming: true)
     leg.refuses = ["486"]
     go(leg, .incomingReceived)
-    XCTAssertEqual(leg.did, ["486", "terminate"])
+    XCTAssertEqual(leg.did, ["486"])
+    leg.refuses = []
+    clock.advance(1)
+    XCTAssertEqual(leg.did, ["486", "486"], "never 603, which stops the user's other phones")
   }
 
   func testTheAppliedCallerIdIsTheFirstThatSaysSomethingAndShort() throws {

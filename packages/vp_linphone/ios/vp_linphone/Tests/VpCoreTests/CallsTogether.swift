@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 
 @testable import VpCore
 
@@ -50,12 +51,16 @@ import Foundation
       state = incoming ? .incomingReceived : .outgoingInit
     }
 
-    var remoteUser: String? { number }
-    var remoteName: String? { nil }
-    var remoteUri: String? { "sip:\(number)@democo.sip.example.com" }
-    /// Apart from `number`, which also finds the call on iOS's screen.
+    var remoteUser: String? { phone.oneNumber ?? number }
+    var remoteName: String? { phone.oneNumber == nil ? nil : CallsTogether.caller + number }
+    var remoteUri: String? { "sip:\(phone.oneNumber ?? number)@democo.sip.example.com" }
+    /// Apart from `number`, which also finds the call on iOS's screen. With one
+    /// number for all, every third call has a Contact of its own: such a one can be
+    /// merged, and two others can't.
     lazy var party = EngineMergeParty(
-      user: number, host: "democo.sip.example.com", contact: "mod_sofia@192.0.2.10:5061")
+      user: phone.oneNumber ?? number, host: "democo.sip.example.com",
+      contact: phone.oneNumber != nil && (Int(number) ?? 1) % 3 == 0
+        ? "call-\(number)@192.0.2.10:5061" : "mod_sofia@192.0.2.10:5061")
     var srtpSuite: String? { EngineSrtp.suites }
     var audioCodec: String? { "opus" }
     var ending = EngineCallEnding()
@@ -97,6 +102,11 @@ import Foundation
       phone.onDecline?(self)
       phone.over(self)
     }
+    func declineUnavailable() throws {
+      act("480")
+      guard isRinging else { throw EngineRefused() }
+      phone.over(self)
+    }
     func redirect(to uri: String) throws {
       act("302")
       phone.over(self)
@@ -106,6 +116,7 @@ import Foundation
     }
     func terminate() throws {
       act("terminate")
+      if isIncoming, isRinging { XCTFail("603: the user's other phones stop as well") }
       if isOver || refusesEnd { throw EngineRefused() }
       phone.over(self)
     }
@@ -154,6 +165,12 @@ import Foundation
     var number: String
     var active: Bool
     var held = false
+    /// The dialler was opened for an emergency number while this call was up, or one
+    /// it was merged with later.
+    var keepsQuiet = false
+    /// Left on hold by a merge, and never put right by itself for that reason: the
+    /// call goes silent when it's the only one left, as before the resume was added.
+    var staysHeld = false
     var muted = false
     var group: Int?
     init(_ id: UUID, outgoing: Bool, number: String) {
@@ -191,6 +208,9 @@ import Foundation
   private var groups = 0
   /// iOS refuses the next start.
   var refusesStart = false
+  var refusesHolds = false
+  /// How often iOS was asked to resume a call.
+  private(set) var resumesAsked = 0
   /// liblinphone won't end a call with plain media just now.
   var refusesEnds = false
   var isSignedIn = true
@@ -198,6 +218,30 @@ import Foundation
   /// The phone's dialler is open for an emergency call, and the user has done
   /// nothing here since: nothing of ours may go out.
   var emergency = false
+
+  /// The number every call has, in and out: one company's line. The rules must
+  /// not notice. A call's own `number` stays the test's name for it, and travels
+  /// in the caller's name.
+  var oneNumber: String?
+  static let caller = "Caller "
+  /// Ours for the newest call placed: until its INVITE is out it has no name.
+  private var dialled = ""
+  private var names: [String: String] = [:]
+
+  func place(_ number: String, waits: Bool) throws -> String {
+    let before = dialled
+    dialled = number
+    do {
+      return try calls.place(number: oneNumber ?? number, callerId: nil, waits: waits)
+    } catch {
+      // The one that waits already keeps its name.
+      dialled = before
+      throw error
+    }
+  }
+  private static func named(_ name: String?) -> String? {
+    name.flatMap { $0.hasPrefix(caller) ? String($0.dropFirst(caller.count)) : nil }
+  }
 
   // The audio session (`EngineEarlyClose`).
   /// CallKit has given it to the app.
@@ -344,6 +388,10 @@ import Foundation
 
   /// As the app does it before the dialler opens (`willOpenDialler`).
   func opensDiallerForEmergency() {
+    for s in screens where s.active {
+      s.keepsQuiet = true
+      if s.held, let leg = legs.first(where: { $0.number == s.number }), !leg.microphoneOff { s.staysHeld = true }
+    }
     coordinator.cancelWaitingCall()
     calls.cancelWaiting()
     emergency = true
@@ -379,7 +427,7 @@ import Foundation
       if !on { holdOthers(than: id) }
       coordinator.performHold(id, on) { ok in
         took.append(ok)
-        if ok { s.held = on }
+        if ok { (s.held, s.staysHeld) = (on, false) }
       }
     case .mute(let id, let on):
       guard let s = screens.first(where: { $0.id == id }) else { return false }
@@ -403,7 +451,12 @@ import Foundation
         took.append(ok)
         guard ok else { return }
         self.groups += 1
-        for s in [a, b] { (s.group, s.held) = (self.groups, false) }
+        // Whoever was on hold still is (an iPhone on iOS 26.5, 27 Dec 2026).
+        let quiet = a.keepsQuiet || b.keepsQuiet
+        for s in [a, b] {
+          (s.group, s.keepsQuiet) = (self.groups, quiet)
+          if s.keepsQuiet, s.held { s.staysHeld = true }
+        }
       }
     }
     if took.count > 1 { fault("an action completed twice") }
@@ -499,7 +552,7 @@ extension CallsTogether: EngineCallHost {
   func callWaiting() {}
   func invite(_ uri: String, callerId: EngineCallerId?) throws -> (any EngineCallLeg)? {
     sends("an INVITE")
-    let leg = Leg(self, incoming: false, number: String(uri.dropFirst(4).prefix { $0 != "@" }))
+    let leg = Leg(self, incoming: false, number: oneNumber == nil ? String(uri.dropFirst(4).prefix { $0 != "@" }) : dialled)
     do { try takeSound(for: leg) } catch { return nil }
     legs.append(leg)
     leg.go(.outgoingInit)
@@ -549,6 +602,12 @@ extension CallsTogether: EngineCallHost {
   func emit(_ call: EngineCallSnapshot) {
     if ends[call.id] != nil { fault("the app hears of a call that has ended") }
     if call.state == .ended { ends[call.id, default: 0] += 1 }
+    var call = call
+    if oneNumber != nil {
+      let name = Self.named(call.name) ?? names[call.id] ?? dialled
+      names[call.id] = name
+      call.number = name
+    }
     shown[call.id] = call
     if !calls.hasLiveCall { earlyClose.callsEnded() }
   }
@@ -600,11 +659,12 @@ extension CallsTogether: CallKitPresenting {
   func reportIncoming(_ call: UUID, _ display: CallKitDisplay, _ done: @escaping @MainActor (CallKitRefusal?) -> Void) {
     if screens.contains(where: { $0.id == call }) { return done(.alreadyExists) }
     if screens.count >= CallCoordinator.maximumCalls { return done(.unknown) }
-    screens.append(Screen(call, outgoing: false, number: display.handle.value))
+    screens.append(Screen(call, outgoing: false, number: Self.named(display.name) ?? display.handle.value))
     done(nil)
   }
   func update(_ call: UUID, _ display: CallKitDisplay) {
-    screens.first { $0.id == call }?.number = display.handle.value
+    if oneNumber != nil, display.name == nil { return }
+    screens.first { $0.id == call }?.number = Self.named(display.name) ?? display.handle.value
   }
   func reportEnded(_ call: UUID, _ reason: CallKitEndReason) {
     if !screens.contains(where: { $0.id == call }) { fault("CallKit is told of an end it knows, or never had") }
@@ -616,7 +676,15 @@ extension CallsTogether: CallKitPresenting {
   func request(_ request: CallKitRequest, _ done: @escaping @MainActor (Bool) -> Void) {
     if case .start(let id, let handle) = request {
       if refusesStart || screens.count >= CallCoordinator.maximumCalls { return done(false) }
-      starting[id] = handle.value
+      starting[id] = oneNumber == nil ? handle.value : dialled
+    }
+    if case .hold(_, let on) = request {
+      if !on { resumesAsked += 1 }
+      if refusesHolds { return done(false) }
+    }
+    // iOS could hold the emergency call for it.
+    if case .hold(let id, false) = request, screens.contains(where: { $0.id == id && $0.staysHeld }) {
+      sends("a resume to iOS after a merge")
     }
     requests.append(request)
     done(true)

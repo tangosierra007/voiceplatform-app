@@ -400,7 +400,9 @@ data class CallMsg (
    * Outgoing calls: X-VP-Caller-Applied from the platform's 18x or 200
    * (follow-up 51), raw; parsed on the Dart side.
    */
-  val headerCallerApplied: String? = null
+  val headerCallerApplied: String? = null,
+  /** In the conference that this phone mixes for a merge. */
+  val merged: Boolean
 )
  {
   companion object {
@@ -421,7 +423,8 @@ data class CallMsg (
       val headerRepeat = pigeonVar_list[13] as String?
       val headerLastAnswered = pigeonVar_list[14] as String?
       val headerCallerApplied = pigeonVar_list[15] as String?
-      return CallMsg(id, incoming, state, remoteNumber, remoteName, startedAtMs, connectedAtMs, muted, encrypted, hdAudio, endReason, headerCalled, headerAlsoRinging, headerRepeat, headerLastAnswered, headerCallerApplied)
+      val merged = pigeonVar_list[16] as Boolean
+      return CallMsg(id, incoming, state, remoteNumber, remoteName, startedAtMs, connectedAtMs, muted, encrypted, hdAudio, endReason, headerCalled, headerAlsoRinging, headerRepeat, headerLastAnswered, headerCallerApplied, merged)
     }
   }
   fun toList(): List<Any?> {
@@ -442,6 +445,7 @@ data class CallMsg (
       headerRepeat,
       headerLastAnswered,
       headerCallerApplied,
+      merged,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -452,7 +456,7 @@ data class CallMsg (
       return true
     }
     val other = other as CallMsg
-    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.incoming, other.incoming) && MessagesPigeonUtils.deepEquals(this.state, other.state) && MessagesPigeonUtils.deepEquals(this.remoteNumber, other.remoteNumber) && MessagesPigeonUtils.deepEquals(this.remoteName, other.remoteName) && MessagesPigeonUtils.deepEquals(this.startedAtMs, other.startedAtMs) && MessagesPigeonUtils.deepEquals(this.connectedAtMs, other.connectedAtMs) && MessagesPigeonUtils.deepEquals(this.muted, other.muted) && MessagesPigeonUtils.deepEquals(this.encrypted, other.encrypted) && MessagesPigeonUtils.deepEquals(this.hdAudio, other.hdAudio) && MessagesPigeonUtils.deepEquals(this.endReason, other.endReason) && MessagesPigeonUtils.deepEquals(this.headerCalled, other.headerCalled) && MessagesPigeonUtils.deepEquals(this.headerAlsoRinging, other.headerAlsoRinging) && MessagesPigeonUtils.deepEquals(this.headerRepeat, other.headerRepeat) && MessagesPigeonUtils.deepEquals(this.headerLastAnswered, other.headerLastAnswered) && MessagesPigeonUtils.deepEquals(this.headerCallerApplied, other.headerCallerApplied)
+    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.incoming, other.incoming) && MessagesPigeonUtils.deepEquals(this.state, other.state) && MessagesPigeonUtils.deepEquals(this.remoteNumber, other.remoteNumber) && MessagesPigeonUtils.deepEquals(this.remoteName, other.remoteName) && MessagesPigeonUtils.deepEquals(this.startedAtMs, other.startedAtMs) && MessagesPigeonUtils.deepEquals(this.connectedAtMs, other.connectedAtMs) && MessagesPigeonUtils.deepEquals(this.muted, other.muted) && MessagesPigeonUtils.deepEquals(this.encrypted, other.encrypted) && MessagesPigeonUtils.deepEquals(this.hdAudio, other.hdAudio) && MessagesPigeonUtils.deepEquals(this.endReason, other.endReason) && MessagesPigeonUtils.deepEquals(this.headerCalled, other.headerCalled) && MessagesPigeonUtils.deepEquals(this.headerAlsoRinging, other.headerAlsoRinging) && MessagesPigeonUtils.deepEquals(this.headerRepeat, other.headerRepeat) && MessagesPigeonUtils.deepEquals(this.headerLastAnswered, other.headerLastAnswered) && MessagesPigeonUtils.deepEquals(this.headerCallerApplied, other.headerCallerApplied) && MessagesPigeonUtils.deepEquals(this.merged, other.merged)
   }
 
   override fun hashCode(): Int {
@@ -473,10 +477,11 @@ data class CallMsg (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.headerRepeat)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.headerLastAnswered)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.headerCallerApplied)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.merged)
     return result
   }
   override fun toString(): String {
-    return "CallMsg(id=$id, incoming=$incoming, state=$state, remoteNumber=$remoteNumber, remoteName=$remoteName, startedAtMs=$startedAtMs, connectedAtMs=$connectedAtMs, muted=$muted, encrypted=$encrypted, hdAudio=$hdAudio, endReason=$endReason, headerCalled=$headerCalled, headerAlsoRinging=$headerAlsoRinging, headerRepeat=$headerRepeat, headerLastAnswered=$headerLastAnswered, headerCallerApplied=$headerCallerApplied)"
+    return "CallMsg(id=$id, incoming=$incoming, state=$state, remoteNumber=$remoteNumber, remoteName=$remoteName, startedAtMs=$startedAtMs, connectedAtMs=$connectedAtMs, muted=$muted, encrypted=$encrypted, hdAudio=$hdAudio, endReason=$endReason, headerCalled=$headerCalled, headerAlsoRinging=$headerAlsoRinging, headerRepeat=$headerRepeat, headerLastAnswered=$headerLastAnswered, headerCallerApplied=$headerCallerApplied, merged=$merged)"
   }
 }
 

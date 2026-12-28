@@ -171,12 +171,12 @@ final class EngineProximityTests: XCTestCase {
     calls.legChanged(dialling, .outgoingProgress)
     let ringing = leg(true, .incomingReceived)
     let stubborn = leg(true, .incomingReceived)
-    stubborn.refuses = ["486"]
+    stubborn.refuses = ["480"]
     let over = leg(true, .incomingReceived, .end)
     calls.endAll()
     XCTAssertEqual([up, held, dialling].map(\.did), [["terminate"], ["terminate"], ["terminate"]])
-    XCTAssertEqual(ringing.did, ["486"], "the user's other phones keep ringing")
-    XCTAssertEqual(stubborn.did, ["486", "terminate"])
+    XCTAssertEqual(ringing.did, ["480"], "the user's other phones keep ringing")
+    XCTAssertEqual(stubborn.did, ["480"], "never 603")
     XCTAssertEqual(over.did, [])
     XCTAssertTrue(calls.hasLegs)
     for l in [up, held, dialling, ringing, stubborn, over] {

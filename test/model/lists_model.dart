@@ -9,13 +9,17 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/net/api.dart';
+import 'package:voiceplatform_app/auth/app_lock.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/features/loaded_list.dart';
+import 'package:voiceplatform_app/features/me/me_data.dart';
 import 'package:voiceplatform_app/features/messages/messages_data.dart';
 import 'package:voiceplatform_app/features/recents/call_safe_audio.dart';
+import 'package:voiceplatform_app/features/recents/media_player.dart'
+    show mediaOwnerProvider;
 import 'package:voiceplatform_app/features/recents/recents_data.dart';
-import 'package:voiceplatform_app/features/recents/voicemail_actions.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
+import 'package:voiceplatform_app/screens/me/me_pages.dart';
 import 'package:voiceplatform_app/screens/recents/voicemail_view.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
 import 'package:voiceplatform_app/net/retry.dart';
@@ -39,6 +43,28 @@ const _callers = [
 
 const _phone = Size(390, 844);
 const _unfolded = Size(884, 1030);
+
+/// Each thing asked of the player takes a moment. As just_audio, one that has been
+/// stopped plays again from the top when it is told to.
+class _Player extends FakeMediaPlayer {
+  _Player(this._random);
+  final Random _random;
+  int busy = 0;
+
+  Future<void> _soon(Future<void> Function() f) async {
+    busy++;
+    await Future<void>.delayed(Duration(milliseconds: _random.nextInt(250)));
+    busy--;
+    await f();
+  }
+
+  @override
+  Future<void> open(Uri url, Map<String, String> headers) =>
+      _soon(() => super.open(url, headers));
+
+  @override
+  Future<void> setSpeaker(bool on) => _soon(() => super.setSpeaker(on));
+}
 
 /// Ends a run without a fault: only a debug build stops here.
 class DebugCheck implements Exception {
@@ -81,7 +107,7 @@ class ListsModel {
   String? _thrown;
   bool _debugCheck = false;
   final ListsPlatform lists;
-  final sound = FakeMediaPlayer();
+  late final sound = _Player(Random(m.seed));
 
   /// The phone, with the app on it.
   late final PhoneModel m;
@@ -94,16 +120,16 @@ class ListsModel {
   Never _broken(String rule) => throw BrokenRule(rule);
 
   Future<void> start() async {
-    lists.device = () {
-      final a = m.c.read(authProvider);
-      return a is SignedIn ? a.deviceId : null;
-    };
+    lists.device = () => m.store.session?.deviceId;
     // Where the first of them came from: the binding keeps only what it was.
     FlutterError.onError = (d) {
       // go_router, at a second Back before a frame: that Back does nothing.
       if ('${d.stack}'.contains('GoRouterDelegate._findCurrentNavigators')) {
         return;
       }
+      // Flutter 3.50.4, while a page slides in on an iPhone: the screen reader's
+      // tree misses one frame, and the next has it.
+      if ('${d.stack}'.contains('_updateSemanticsNodeGeometry')) return;
       // Riverpod, in debug builds only: a list asked for again twice in one frame.
       if ('${d.exception}'.contains(
         RegExp('uninitialized provider|_skippedNotification'),
@@ -153,7 +179,9 @@ class ListsModel {
     var quiet = 0;
     for (var i = 0; i < 150 && quiet < 4; i++) {
       await pass(100, step: 100);
-      quiet = m.engine.quiet && lists.pending == 0 ? quiet + 1 : 0;
+      quiet = m.engine.quiet && lists.pending == 0 && sound.busy == 0
+          ? quiet + 1
+          : 0;
     }
   }
 
@@ -212,6 +240,10 @@ class ListsModel {
     if (lists.sent.length > lists.sent.toSet().length) {
       _broken('a text went out twice');
     }
+    // Said, and what played before plays on.
+    if (lists.failed.any((f) => f.startsWith('POST /recordings'))) {
+      _wanted = null;
+    }
     // Gone elsewhere since: what failed there may go unsaid.
     if (_where != _here) _where = '';
     if (!m.inFront || !m.signedIn) return;
@@ -250,6 +282,10 @@ class ListsModel {
         [...?mine.texts[id]?.reversed],
       );
     }
+    if (path == _recordings) {
+      if (!c.read(loadedRecordingsProvider.exists)) return null;
+      return ('Recordings', c.read(loadedRecordingsProvider), mine.recordings);
+    }
     if (tab == AppTab.recents && path == Routes.recents) {
       if (filter == RecentsFilter.voicemail) {
         if (!c.read(loadedVoicemailProvider(box).exists)) return null;
@@ -277,6 +313,8 @@ class ListsModel {
     return null;
   }
 
+  static const _recordings = '/me/recordings';
+
   static List<Json> _calls(Lists l, RecentsFilter f) => l.calls(
     f == RecentsFilter.missed ? 'missed' : 'all',
     mine: f == RecentsFilter.mine,
@@ -287,6 +325,7 @@ class ListsModel {
     VoicemailMessage() => (x.id, x.at),
     Thread() => (x.id, x.lastAt),
     Message() => (x.id, x.at),
+    Recording() => (x.id, x.at),
     _ => throw StateError('$x'),
   };
 
@@ -305,7 +344,9 @@ class ListsModel {
       final at = DateTime.parse('${r['lastAt'] ?? r['at']}');
       if (at.isBefore(rows.first.$2) &&
           at.isAfter(rows.last.$2) &&
-          !ids.contains(r['id'])) {
+          !ids.contains(r['id']) &&
+          !(lists.leftOut &&
+              const ['Voicemail', 'Recordings'].contains(what))) {
         _broken('$what misses one in the middle');
       }
     }
@@ -353,14 +394,32 @@ class ListsModel {
     final p = sound.state.playing;
     if (p && !m.signedIn) _broken('voicemail plays with nobody signed in');
     if (p && m.ios && m.engine.anyUp) _broken('voicemail plays during a call');
-    if (p && m.inFront && !m.engine.anyUp && !_showsCard) {
+    // Until it has slid away.
+    final recordings = find.byType(RecordingsScreen).evaluate().isNotEmpty;
+    // On the way out the card goes first.
+    final hidden = !_showsCard && !recordings && !_leaves;
+    if (p && m.inFront && !m.engine.anyUp && hidden) {
       _broken('voicemail plays with nothing on the screen to stop it');
     }
-    if (p && m.c.read(voicemailPlayerProvider).loadedId == null) {
+    if (p && !recordings && m.c.read(mediaOwnerProvider) == null) {
       _broken('a voicemail plays that nothing on the screen can pause');
+    }
+    if (p && recordings && _wanted != null) {
+      final id = sound.opened.last.$1.pathSegments.last;
+      final name = mine.recordings
+          .where((r) => r['id'] == id)
+          .map((r) => r['name'])
+          .firstOrNull;
+      if (name != null && !_wanted!.startsWith('Play $name ')) {
+        _broken('"$_wanted" was tapped last, and $name plays');
+      }
     }
     if (!m.inFront || !m.signedIn || m.engine.anyUp) {
       return lists.failed.clear();
+    }
+    if (_overtaken) {
+      lists.failed.removeWhere((f) => f.startsWith('POST /recordings'));
+      _overtaken = false;
     }
     final asked = lists.failed
         .where((f) => !f.endsWith('/read') && _where == _here && !_leaves)
@@ -372,8 +431,8 @@ class ListsModel {
         'failed and nothing says so',
       );
     }
-    // Not behind a sheet.
-    if (find.byType(BottomSheet).evaluate().isNotEmpty) return;
+    // Not behind a sheet, or the lock.
+    if (m.locked || find.byType(BottomSheet).evaluate().isNotEmpty) return;
     if (_empty case final what?) {
       if (!m.texts.any((s) => s.contains("didn't load"))) {
         _broken('$what failed and nothing says so');
@@ -417,17 +476,31 @@ class ListsModel {
     if (!m.inFront) {
       if (chance(3)) {
         await _far();
+      } else if (chance(m.seed % 4 == 2 ? 2 : 4)) {
+        await _restart();
       } else {
         say('to the front');
         front();
       }
     } else if (m.engine.anyUp) {
-      await _endCall();
+      chance(3) ? await _endCall() : await m.step(account: false);
+      if (!m.engine.anyUp) _callEnded(known: false);
+    } else if (m.locked) {
+      await m.tap('Unlock');
+    } else if (m.c.read(authProvider) is AuthStarting) {
+      if (m.store.refuses) m.refuse(on: false);
+      await m.tap('Try again');
+      await settle();
+      if (m.signedIn) _freshAll();
     } else if (!m.signedIn) {
+      if (m.store.refuses) m.refuse(on: false);
       final who = pick(['ava', 'ben']);
       say('sign in as $who');
       await m.signIn(who);
       _leaves = false;
+      // Both have the fixtures' ids.
+      _gone.clear();
+      lists.done.clear();
       if (m.signedIn) _freshAll();
     } else {
       final n = random.nextInt(100);
@@ -487,8 +560,15 @@ class ListsModel {
     return all;
   }
 
+  /// The last recording asked for, and whether another was on its way then: how
+  /// that one ends is nobody's business any more.
+  String? _wanted;
+  bool _overtaken = false;
+
   Future<void> _touch(String name, Finder f) async {
     say('tap $name');
+    _wanted = path == _recordings && name.startsWith('Play ') ? name : null;
+    if (_wanted != null && lists.pending > 0) _overtaken = true;
     m.touch(t.getCenter(f.first));
     await t.pump();
     if (name.startsWith(RegExp('Send|Play|answer'))) _where = _here;
@@ -564,9 +644,7 @@ class ListsModel {
         unawaited(t.state<RefreshIndicatorState>(f.last).show());
         return;
       case 3:
-        say('Back');
-        unawaited(t.binding.handlePopRoute());
-        return;
+        return m.goBack();
       case 4:
         final p = _positions.firstOrNull;
         if (p == null) return;
@@ -575,7 +653,13 @@ class ListsModel {
         p.jumpTo(p.maxScrollExtent * to);
         return;
     }
-    if (tab == AppTab.me || tab == AppTab.keypad) return _goTo(AppTab.recents);
+    if (chance(10) && !path.startsWith('/thread')) {
+      say('Me, Recordings');
+      return m.goTo(_recordings);
+    }
+    if (path != _recordings && (tab == AppTab.me || tab == AppTab.keypad)) {
+      return _goTo(AppTab.recents);
+    }
     final all = buttons;
     if (all.isEmpty) return;
     final loud = [
@@ -609,6 +693,8 @@ class ListsModel {
       if (n > 1) {
         await t.enterText(fields.first, '0${pick(_callers).substring(3)}');
       }
+      // A call or a sign-out can take the page away.
+      if (fields.evaluate().isEmpty) return;
       await t.enterText(fields.last, words);
       await t.pump();
     }
@@ -625,7 +711,14 @@ class ListsModel {
   Future<void> _far() async {
     final l = mine;
     final who = pick(_callers);
-    switch (random.nextInt(9)) {
+    switch (random.nextInt(11)) {
+      case 9:
+        say('a recording');
+        lists.recording(l, who);
+      case 10:
+        if (l.recordings.isEmpty) return;
+        say('a recording is deleted');
+        lists.unrecord(l, '${pick(l.recordings)['id']}');
       case 0:
         say('a missed call, on no phone of ours');
         lists.call(l, who, 'missed');
@@ -665,8 +758,30 @@ class ListsModel {
     if (m.inFront) lists.tell(m.person!, part);
   }
 
+  Future<void> _restart() async {
+    unawaited(sound.stop());
+    lists.networkGone();
+    await m.startStep();
+    _where = '';
+    _freshAll();
+  }
+
   Future<void> _phoneStep() async {
-    switch (random.nextInt(10)) {
+    switch (random.nextInt(14)) {
+      case 10:
+        await _restart();
+      case 11:
+        if (chance(2)) return;
+        m.refuse(on: !m.store.refuses);
+      case 12:
+        final unlock = m.c.read(biometricUnlockProvider);
+        say('the app lock ${unlock ? 'off' : 'on'}');
+        await m.c.read(biometricUnlockProvider.notifier).set(!unlock);
+      case 13:
+        await _goTo(AppTab.keypad);
+        await settle();
+        say('dial an emergency number');
+        m.emergency();
       case 0 || 1:
         final on = !lists.network;
         say('network ${on ? 'back' : 'lost'}');
@@ -699,7 +814,7 @@ class ListsModel {
         if (!chance(2)) return;
         say('sign out');
         _leaves = true;
-        unawaited(m.c.read(authProvider.notifier).signOut());
+        m.signOut();
         // Its search for leftover greetings has no phone to look in here, and
         // is given up after ten seconds.
         if (!chance(4)) await pass(11000, step: 500);
@@ -719,11 +834,19 @@ class ListsModel {
     say('the call ends');
     m.engine.farEnds(id, EndReason.remote);
     if (l == null) return;
+    _callEnded(answered: answered);
+  }
+
+  /// [known]: it ended just now, so the app is about to look for it.
+  void _callEnded({bool answered = false, bool known = true}) {
+    if (!m.signedIn) return;
+    final l = mine;
     // The platform writes it down in its own time.
     final who = pick(_callers);
     Timer(Duration(milliseconds: 200 + random.nextInt(5000)), () {
       if (!_closed) lists.call(l, who, answered ? 'answered' : 'missed');
     });
+    if (!known) return;
     // Two seconds later the app looks for it, and once more if it isn't there.
     Timer(const Duration(milliseconds: 1900), () {
       if (_closed) return;
@@ -740,13 +863,19 @@ class ListsModel {
   Future<void> heal() async {
     say('all is well');
     lists.ill = false;
+    lists.oddPages = false;
+    m.store.refuses = m.signOuts.broken = false;
     lists.next = null;
     if (!lists.network) m.network(on: true);
     for (final id in m.engine.states.keys) {
       m.engine.farEnds(id, EndReason.remote);
     }
     if (!m.inFront) front();
+    await m.tap('Unlock');
+    await m.tap('Cancel');
     await pass(11000, step: 500);
+    await m.tap('Try again');
+    await m.c.read(biometricUnlockProvider.notifier).set(false);
     await _signedIn();
     await pass(190000, step: 1900);
     // Its tokens can be refused only now, their last answer lost.
@@ -772,6 +901,8 @@ class ListsModel {
     for (var i = 0; i < 5 && !m.signedIn; i++) {
       await pass(3000);
       await m.signIn(pick(['ava', 'ben']));
+      _gone.clear();
+      lists.done.clear();
       _freshAll();
     }
   }

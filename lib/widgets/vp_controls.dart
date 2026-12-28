@@ -252,12 +252,17 @@ class VpWordSafeText extends StatelessWidget {
     this.maxLines,
     this.width,
     this.heading = true,
+    this.address = false,
   });
 
   final String text;
   final TextStyle style;
   final TextAlign? textAlign;
   final int? maxLines;
+
+  /// Has an email address in it: one that is too long for a line goes on after
+  /// the @ or a dot, where it can still be read as one.
+  final bool address;
 
   /// The room it has, where a parent asks for its size before giving it any.
   final double? width;
@@ -279,27 +284,44 @@ class VpWordSafeText extends StatelessWidget {
     // In a list, not below ordinary size: a word that doesn't fit there either
     // is broken all the same, so it doesn't make the rest smaller.
     final least = heading ? 0.0 : math.min(1, scale) / scale;
+    double widthOf(String word) {
+      final p = TextPainter(
+        text: TextSpan(text: word, style: merged),
+        textDirection: dir,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final width = p.width;
+      p.dispose();
+      return width;
+    }
+
     Widget fitted(double room) {
       var fit = 1.0;
+      var shown = text;
+      if (address && room.isFinite) {
+        shown = text.replaceAllMapped(RegExp(r'\S+@\S+'), (m) {
+          final word = m[0]!;
+          if (widthOf(word) <= room) return word;
+          return word.replaceAllMapped(
+            RegExp(r'[@.](?=\w)'),
+            (at) => '${at[0]}\u200B',
+          );
+        });
+      }
       if (room.isFinite) {
-        for (final word in text.split(RegExp(r'\s+|(?<=-)'))) {
+        for (final word in shown.split(RegExp(r'[\s\u200B]+|(?<=-)'))) {
           if (word.isEmpty) continue;
-          final p = TextPainter(
-            text: TextSpan(text: word, style: merged),
-            textDirection: dir,
-            textScaler: scaler,
-            maxLines: 1,
-          )..layout();
-          final fits = room / p.width;
+          final fits = room / widthOf(word);
           if (fits < 1 && fits >= least) {
             // A little less, so that rounding never tips it over.
             fit = math.min(fit, math.max(least, fits * 0.98));
           }
-          p.dispose();
         }
       }
       return Text(
-        text,
+        shown,
+        semanticsLabel: shown == text ? null : text,
         style: style,
         textAlign: textAlign,
         maxLines: maxLines,
@@ -312,6 +334,51 @@ class VpWordSafeText extends StatelessWidget {
 
     if (width case final w?) return fitted(w);
     return LayoutBuilder(builder: (context, box) => fitted(box.maxWidth));
+  }
+}
+
+/// Centred lines of about the same length, so that no word stands alone on the
+/// last one: as narrow as it can be with no more lines.
+class VpBalancedText extends StatelessWidget {
+  const VpBalancedText(
+    this.text, {
+    super.key,
+    required this.width,
+    required this.style,
+  });
+
+  final String text;
+
+  /// The room it has: this works where a parent asks for its size first.
+  final double width;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: width);
+    final height = p.height;
+    // No word is broken for it.
+    var low = math.min(width, p.minIntrinsicWidth), high = width;
+    while (high - low > 1) {
+      final middle = (low + high) / 2;
+      p.layout(maxWidth: middle);
+      p.height > height ? low = middle : high = middle;
+    }
+    p.dispose();
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: math.min(width, high.ceilToDouble()),
+      ),
+      child: Text(text, textAlign: TextAlign.center, style: style),
+    );
   }
 }
 

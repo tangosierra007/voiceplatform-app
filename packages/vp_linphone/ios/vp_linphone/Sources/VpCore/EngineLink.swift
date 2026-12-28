@@ -248,6 +248,26 @@ import Foundation
     start(Wake(forPush: true), "push wake")
   }
 
+  /// The app is open, and the platform's API gives no answer: the stored account
+  /// registers, as for a push, so that calls go through meanwhile. Nothing is sent
+  /// for one the Core has already. False when there is none, or the edge has ever
+  /// refused it: with no word from the platform, only a new password helps, and the
+  /// edge bans an address for refused ones. (A push may try again: `refusalRest`.)
+  public func useStored() -> Bool {
+    guard let host else { return false }
+    if host.hasAccount { return refusedAt == nil }
+    guard refusedAt == nil, host.keptRefusal == nil else {
+      host.log("the stored account was refused: not used")
+      return false
+    }
+    isStopped = false
+    guard host.bringUp() else { return false }
+    if !isOpen { open() }
+    planClosing()
+    updateAwake()
+    return true
+  }
+
   /// A background task renews the registration: a fresh connection, a REGISTER,
   /// and closed again. `done` comes once.
   public func renew(_ done: @escaping (Bool) -> Void) {

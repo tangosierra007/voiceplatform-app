@@ -17,7 +17,7 @@ import 'package:voiceplatform_app/screens/calls/call_widgets.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/transfer_screen.dart';
 import 'package:vp_linphone/vp_linphone.dart'
-    show VpCommand, VpCommandFailure, VpLinphoneEngine;
+    show VpCommand, VpCommandFailure, VpLinphoneEngine, VpMergeRefusal;
 
 import '../support/app_harness.dart';
 import '../support/phone.dart';
@@ -70,8 +70,11 @@ class _App {
     String id,
     VpCommand command, [
     void Function()? then,
+    String? reason,
   ]) async {
-    await t.runAsync(() async => failures.add(VpCommandFailure(id, command)));
+    await t.runAsync(
+      () async => failures.add(VpCommandFailure(id, command, reason: reason)),
+    );
     if (then != null) await t.runAsync(() async => then());
     await settle();
     // A snack bar slides in.
@@ -227,7 +230,9 @@ void main() {
     expect(app.state(consult), CallState.connected);
     expect(find.bySemanticsLabel('Complete transfer'), findsOneWidget);
 
-    // To the caller, and back to the colleague.
+    // To the caller, and back to the colleague: once the notice, which takes
+    // the touches on it, has gone from over them.
+    await tester.pump(CallNotice.shownFor);
     await app.tap(find.bySemanticsLabel(RegExp('Swap to this call')));
     expect(app.state(held), CallState.connected);
     expect(app.state(consult), CallState.heldByMe);
@@ -289,6 +294,43 @@ void main() {
       () => app.e.simulateState(first, CallState.connected),
     );
     expect(app.said, [mergeRefused, "Couldn't put the other call on hold."]);
+    await app.end();
+  });
+
+  // Merge on iOS's own call screen: that one can't say why, so the app does, at
+  // once or when it is opened.
+  testWidgets('a merge refused on the system call screen: said why', (
+    tester,
+  ) async {
+    final (app, first) = await _onACall(tester);
+    await app.tap(find.bySemanticsLabel('Hold'));
+    await tester.runAsync(
+      () async => app.e.simulateIncoming(remoteNumber: '+61491571266'),
+    );
+    await app.settle();
+    await tester.pump(const Duration(milliseconds: 600));
+    await app.tap(find.bySemanticsLabel('Answer'));
+    await app.fail(first, VpCommand.merge, null, VpMergeRefusal.sameNumber);
+    expect(app.said, [mergeSameNumber]);
+    for (final s in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await app.fail(first, VpCommand.merge, null, VpMergeRefusal.hiddenNumber);
+    expect(app.said, [mergeSameNumber]);
+    for (final s in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await app.settle();
+    expect(app.said, [mergeSameNumber, mergeHiddenNumber]);
+    expect(app.state(first), CallState.heldByMe);
     await app.end();
   });
 

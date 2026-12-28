@@ -247,6 +247,15 @@ class FakeCallEngine implements CallEngine {
     final c = _call(callId);
     _requireState(c, {CallState.incoming}, 'answer');
     if (!microphoneGranted) throw const MicrophoneDenied();
+    // As the engines: this call takes the sound, and we leave a merged one. With an
+    // emergency number among the calls Android's doesn't say so, as before.
+    if (!_active.values.any((o) => isEmergencyNumber(o.remoteNumber))) {
+      for (final o in _active.values.toList()) {
+        if (merged.contains(o.id) && o.state == CallState.connected) {
+          _emit(_copy(o, state: CallState.heldByMe));
+        }
+      }
+    }
     _connect(c);
   }
 
@@ -284,7 +293,13 @@ class FakeCallEngine implements CallEngine {
   Future<void> resume(String callId) async {
     final c = _call(callId);
     _requireState(c, {CallState.heldByMe}, 'resume');
-    _emit(_copy(c, state: CallState.connected));
+    // Merged calls come off hold together (IOS-33).
+    final together = merged.contains(callId);
+    for (final o in together ? _active.values.toList() : [c]) {
+      if (o.state != CallState.heldByMe) continue;
+      if (together && !merged.contains(o.id)) continue;
+      _emit(_copy(o, state: CallState.connected));
+    }
   }
 
   @override
@@ -348,11 +363,14 @@ class FakeCallEngine implements CallEngine {
       );
     }
     merged.addAll([a.id, b.id]);
-    if (a.state != CallState.connected) {
-      _emit(_copy(a, state: CallState.connected));
-    }
-    if (b.state != CallState.connected) {
-      _emit(_copy(b, state: CallState.connected));
+    // Both are told of it, the one that was live already too.
+    _emit(_copy(a, state: CallState.connected));
+    _emit(_copy(b, state: CallState.connected));
+    // A third that joins a merge on hold takes us back in with everybody.
+    for (final o in _active.values.toList()) {
+      if (merged.contains(o.id) && o.state == CallState.heldByMe) {
+        _emit(_copy(o, state: CallState.connected));
+      }
     }
   }
 
@@ -528,6 +546,12 @@ class FakeCallEngine implements CallEngine {
     _calls.add(ended);
     _logLine('ended ${c.id} ${reason.name}');
     _updateLevelTimer();
+    // The last one left comes out of the merge.
+    if (merged.length == 1) {
+      final last = _active[merged.single];
+      merged.clear();
+      if (last != null) _emit(_copy(last));
+    }
   }
 
   void _emit(CallSnapshot s) {
@@ -614,7 +638,7 @@ class FakeCallEngine implements CallEngine {
     return '${'*' * (digits.length - 3)}${digits.substring(digits.length - 3)}';
   }
 
-  static CallSnapshot _copy(
+  CallSnapshot _copy(
     CallSnapshot c, {
     CallState? state,
     DateTime? connectedAt,
@@ -637,5 +661,6 @@ class FakeCallEngine implements CallEngine {
     incoming: c.incoming,
     endReason: endReason ?? c.endReason,
     callerApplied: callerApplied ?? c.callerApplied,
+    merged: merged.contains(c.id) && state != CallState.ended,
   );
 }

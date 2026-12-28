@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -10,7 +11,10 @@ import '../../features/me/me_data.dart';
 import '../../features/recents/media_player.dart';
 import '../../features/recents/recents_format.dart';
 import '../../net/api.dart';
+import '../../platform/phone.dart' show phoneLauncherProvider;
 import '../../theme/app_theme.dart';
+import '../../widgets/leaving_stops_player.dart';
+import '../../widgets/privacy_link.dart';
 import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
@@ -334,52 +338,20 @@ class _RecordingsState extends ConsumerState<RecordingsScreen> {
     return o != null && o.startsWith('recording:') ? o.substring(10) : null;
   }
 
-  late final MediaPlayer _player;
-  late final MediaOwnerNotifier _owner;
-
-  @override
-  void initState() {
-    super.initState();
-    _player = ref.read(mediaPlayerProvider);
-    _owner = ref.read(mediaOwnerProvider.notifier);
-  }
-
-  @override
-  void dispose() {
-    // Leaving Recordings stops a recording it was playing.
-    final o = _owner.owner;
-    if (o != null && o.startsWith('recording:')) {
-      unawaited(_player.stop().catchError((_) {}));
-      // After the frame: providers can't change while the tree unmounts.
-      final owner = _owner;
-      Future.microtask(() {
-        try {
-          owner.set(null);
-        } catch (_) {}
-      });
-    }
-    super.dispose();
-  }
-
   Future<void> _toggle(Recording r) async {
     try {
-      if (_playing == r.id) {
-        if (_player.state.playing) return await _player.pause();
-        return await _player.play();
-      }
-      final signed = await ref
-          .read(appApiProvider)
-          .recordings
-          .postRecordingsIdMediaUrl(id: r.id);
-      final (url, headers) = mediaRequest(
-        signed.url,
-        ref.read(apiConfigProvider),
-        ref.read(accessTokenProvider),
-      );
-      await _player.open(url, headers);
-      await _player.setSpeaker(true);
-      ref.read(mediaOwnerProvider.notifier).set('recording:${r.id}');
-      unawaited(_player.play());
+      await ref
+          .read(mediaOwnerProvider.notifier)
+          .toggle(
+            'recording:${r.id}',
+            () async =>
+                (await ref
+                        .read(appApiProvider)
+                        .recordings
+                        .postRecordingsIdMediaUrl(id: r.id))
+                    .url,
+            speaker: () => true,
+          );
     } catch (_) {
       if (mounted) _say(context, "This recording didn't play. Try again.");
     }
@@ -394,59 +366,62 @@ class _RecordingsState extends ConsumerState<RecordingsScreen> {
     final now = ref.watch(clockProvider)();
     final loaded = ref.watch(loadedRecordingsProvider);
     final items = list.hasValue ? loaded.items : null;
-    return _MePage(
-      title: 'Recordings',
-      rows: (header, padding) => VpLongList(
-        padding: padding,
-        what: 'recordings',
-        more: loaded.more,
-        failed: loaded.failed,
-        full: loaded.full,
-        onMore: ref.read(loadedRecordingsProvider.notifier).load,
-        header: header,
-        count: items?.length ?? 0,
-        idOf: (i) => items![i].id,
-        row: (context, i) {
-          final r = items![i];
-          return VpRow(
-            background: c.surface,
-            children: [
-              Expanded(
-                child: VpRowText(
-                  title: r.name ?? formatAuNumber(r.number),
-                  subtitle:
-                      '${r.direction == RecordingDirection.outgoing ? 'Outgoing' : 'Incoming'}'
-                      ' · ${recentsWhen(r.at, now)}'
-                      ' · ${minutesSeconds(r.durationSeconds)}',
+    return LeavingStopsPlayer(
+      whose: 'recording',
+      child: _MePage(
+        title: 'Recordings',
+        rows: (header, padding) => VpLongList(
+          padding: padding,
+          what: 'recordings',
+          more: loaded.more,
+          failed: loaded.failed,
+          full: loaded.full,
+          onMore: ref.read(loadedRecordingsProvider.notifier).load,
+          header: header,
+          count: items?.length ?? 0,
+          idOf: (i) => items![i].id,
+          row: (context, i) {
+            final r = items![i];
+            return VpRow(
+              background: c.surface,
+              children: [
+                Expanded(
+                  child: VpRowText(
+                    title: r.name ?? formatAuNumber(r.number),
+                    subtitle:
+                        '${r.direction == RecordingDirection.outgoing ? 'Outgoing' : 'Incoming'}'
+                        ' · ${recentsWhen(r.at, now)}'
+                        ' · ${minutesSeconds(r.durationSeconds)}',
+                  ),
                 ),
-              ),
-              VpRoundIconButton(
-                icon: _playing == r.id && (playback?.playing ?? false)
-                    ? VpIcon.pause
-                    : VpIcon.play,
-                label: _playing == r.id && (playback?.playing ?? false)
-                    ? 'Pause'
-                    : 'Play ${r.name ?? formatAuNumber(r.number)}',
-                onPressed: () => _toggle(r),
-              ),
-            ],
-          );
-        },
-      ),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-          child: Text(
-            'Your recorded calls from the last 90 days. They play here and '
-            'are never saved on this phone.',
-            style: vpMuted(context, size: 14, line: 20),
-          ),
+                VpRoundIconButton(
+                  icon: _playing == r.id && (playback?.playing ?? false)
+                      ? VpIcon.pause
+                      : VpIcon.play,
+                  label: _playing == r.id && (playback?.playing ?? false)
+                      ? 'Pause'
+                      : 'Play ${r.name ?? formatAuNumber(r.number)}',
+                  onPressed: () => _toggle(r),
+                ),
+              ],
+            );
+          },
         ),
-        if (items == null && list.hasError)
-          const VpEmpty("Recordings didn't load. Try again in a moment.")
-        else if (items != null && items.isEmpty)
-          const VpEmpty('No recorded calls.'),
-      ],
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(
+              'Your recorded calls from the last 90 days. They play here and '
+              'are never saved on this phone.',
+              style: vpMuted(context, size: 14, line: 20),
+            ),
+          ),
+          if (items == null && list.hasError)
+            const VpEmpty("Recordings didn't load. Try again in a moment.")
+          else if (items != null && items.isEmpty)
+            const VpEmpty('No recorded calls.'),
+        ],
+      ),
     );
   }
 }
@@ -558,6 +533,148 @@ class DevicesScreen extends ConsumerWidget {
     );
   }
 }
+
+const askDeleteTitle = 'Ask to delete my account';
+const supportEmail = 'support@voiceplatform.com.au';
+
+/// Who can delete the account, and what stays whatever they decide. The app
+/// can't do it: the workplace's administrator makes the accounts, and the
+/// platform has no request for it. So the page promises nothing, and leaves
+/// what goes and by when to the people asked and to the privacy policy.
+class AskDeleteScreen extends ConsumerWidget {
+  const AskDeleteScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Without an answer yet, the same words with no names in them.
+    final me = ref.watch(meProvider).value;
+    final workplace = me?.tenantName.trim() ?? '';
+    final provider = me?.support.name.trim() ?? '';
+    // As the provider wrote it, which may be "03 5550 4000 (option 2)": words
+    // to read, never a link.
+    final phone = me?.support.phone?.trim() ?? '';
+    return _MePage(
+      title: askDeleteTitle,
+      children: [
+        _Words(
+          'Your account belongs to your workplace'
+          "${workplace.isEmpty ? '' : ', $workplace'}, so it can't be deleted "
+          'in the app. You can ask for that.',
+        ),
+        const _Heading('How to ask'),
+        const _Words('Ask one of these:'),
+        const _Point("Your workplace's administrator for VoicePlatform."),
+        _Point(
+          'Your phone provider'
+          "${provider.isEmpty ? '' : ', $provider'}"
+          "${phone.isEmpty ? '' : ', on $phone'}.",
+        ),
+        const _Point(
+          'Us, by email to $supportEmail, with the subject "Delete my data".',
+        ),
+        _PageLink(
+          'Copy our email address',
+          onTap: () async {
+            await Clipboard.setData(const ClipboardData(text: supportEmail));
+            if (context.mounted) _say(context, 'Email address copied.');
+          },
+        ),
+        const _Words(
+          "Give your name, your work email address and your workplace's name. "
+          'Your workplace and we then go through it with you.',
+        ),
+        const _Heading('What stays'),
+        const _Point('Call and billing records.'),
+        const _Point(
+          'Our record of account actions, such as signing in. It can have your '
+          'name, your email address and the numbers you entered in it.',
+        ),
+        const _Point(
+          'What belongs to your workplace, such as texts, call history and '
+          'call recordings on its lines.',
+        ),
+        const _Words('The privacy policy says more, and for how long.'),
+        _PageLink(
+          'Read the privacy policy',
+          onTap: () =>
+              ref.read(phoneLauncherProvider).openUrl(privacyPolicyDeletionUrl),
+        ),
+        const _Words(
+          "Signing out or removing the app doesn't delete your account.",
+        ),
+      ],
+    );
+  }
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+    child: Semantics(
+      header: true,
+      child: VpWordSafeText(text, style: vpTitle(context, size: 18, line: 24)),
+    ),
+  );
+}
+
+class _Words extends StatelessWidget {
+  const _Words(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+    child: VpWordSafeText(text, heading: false, style: _pageText(context)),
+  );
+}
+
+/// One of a list. The dot is for the eye only.
+class _Point extends StatelessWidget {
+  const _Point(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ExcludeSemantics(child: Text('•', style: _pageText(context))),
+        const SizedBox(width: 10),
+        Expanded(
+          child: VpWordSafeText(
+            text,
+            heading: false,
+            address: true,
+            style: _pageText(context),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _PageLink extends StatelessWidget {
+  const _PageLink(this.text, {required this.onTap});
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 0, 20, 6),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: VpLink(text, onTap: onTap),
+    ),
+  );
+}
+
+TextStyle _pageText(BuildContext context) =>
+    VpType.body.copyWith(color: context.vp.text);
 
 /// Which field a refused number is shown by.
 enum _Refused { mobile, forward, both }

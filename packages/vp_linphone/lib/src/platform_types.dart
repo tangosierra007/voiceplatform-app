@@ -96,19 +96,23 @@ final class VpCallQuality {
   final double roundTripMs;
 }
 
+enum VpCommand { hold, resume, transfer, merge }
+
+/// A command on [callId] that had begun and has failed.
+final class VpCommandFailure {
+  const VpCommandFailure(this.callId, this.command, {this.reason});
+  final String callId;
+  final VpCommand command;
+
+  /// One of [VpMergeRefusal]'s: a merge that was refused on iOS's own call screen,
+  /// which can't say why, or after it had waited.
+  final String? reason;
+}
+
 /// Why the engine refuses a merge before it touches either call: liblinphone's
 /// conference would take one of them for the other's phone calling again, and
 /// hang up. The [InvalidState.message] of `merge`.
 abstract final class VpMergeRefusal {
   static const sameNumber = 'merge_same_number';
   static const hiddenNumber = 'merge_hidden_number';
-}
-
-enum VpCommand { hold, resume, transfer, merge }
-
-/// A command on [callId] that had begun and has failed.
-final class VpCommandFailure {
-  const VpCommandFailure(this.callId, this.command);
-  final String callId;
-  final VpCommand command;
 }

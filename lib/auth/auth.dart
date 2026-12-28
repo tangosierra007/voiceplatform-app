@@ -15,14 +15,20 @@ import '../calls/me_state.dart' show callerIdsProvider, myStatusProvider;
 import '../diagnostics/refusal_diagnostic.dart' show refusalDiagnosticsProvider;
 import '../diagnostics/scrubber.dart';
 import '../engine/engine_provider.dart'
-    show appResumesProvider, callEngineProvider;
+    show
+        appResumesProvider,
+        callEngineProvider,
+        callInTheWayProvider,
+        inBackgroundProvider;
 import '../engine/full_screen_access.dart' show fullScreenPromptProvider;
 import '../engine/kept_account.dart' show keptSipAccountProvider;
+import '../engine/kept_use.dart';
 import '../engine/sign_out_order.dart';
 import '../features/me/me_data.dart' show dndUntilProvider;
 import '../features/messages/messages_data.dart';
 import '../features/recents/greetings.dart'
     show deleteLeftoverGreetings, greetingCutProvider;
+import '../features/recents/media_player.dart' show mediaOwnerProvider;
 import '../features/recents/recents_data.dart'
     show
         openVoicemailProvider,
@@ -209,6 +215,12 @@ final localDataWipersProvider = Provider<List<Future<void> Function()>>(
       ref.invalidate(voicemailBoxProvider);
       ref.invalidate(openVoicemailProvider);
       ref.invalidate(recentsFilterProvider);
+    },
+    // A voicemail or recording that a call has paused.
+    () async {
+      if (ref.read(mediaOwnerProvider.exists)) {
+        await ref.read(mediaOwnerProvider.notifier).stop();
+      }
     },
     // A greeting recorded and not saved: the person's voice.
     deleteLeftoverGreetings,
@@ -656,6 +668,7 @@ class AuthController extends Notifier<AuthState> {
     } catch (_) {
       // Storage unavailable: nothing could have been kept there either.
     }
+    unawaited(ref.read(keptUseProvider).answered(s.deviceId, signedIn: true));
     // Anything still kept from before belongs to someone else (FU463).
     ref.read(accountCacheProvider).dropAll();
     ref.read(accessTokenProvider.notifier).set(s.accessToken);
@@ -710,13 +723,26 @@ class AuthController extends Notifier<AuthState> {
 
   /// New access token with the device key's signature. Single flight.
   /// False when it could not refresh (offline, or signed out).
-  Future<bool> refresh() async {
+  /// iPhone: one asked for in the background waits for the front.
+  Future<bool> refresh() => _renew();
+
+  /// [away]: in the background too.
+  Future<bool> _renew({bool away = false}) async {
     // A wrong clock gets the same answer until it is put right ([clockAgain]).
     if (_leaving || _clockWatch != null) return false;
-    if (_refreshing != null) return _refreshing!.future;
+    if (_refreshing != null) {
+      if (away) _waiting?.call();
+      return _refreshing!.future;
+    }
     final done = _refreshing = Completer<bool>();
+    final epoch = _epoch;
     try {
-      done.complete(await _refresh());
+      if (defaultTargetPlatform == TargetPlatform.iOS && !away) {
+        await _untilInFront();
+      }
+      // Signed out or in meanwhile: that session isn't this one's to renew.
+      final over = !ref.mounted || epoch != _epoch || _leaving;
+      done.complete(!over && await _refresh());
     } catch (_) {
       done.complete(false);
     } finally {
@@ -725,9 +751,72 @@ class AuthController extends Notifier<AuthState> {
     return done.future;
   }
 
+  /// The last refresh got no answer from the platform ([gaveNoAnswer]).
+  bool get platformSilent => _platformSilent;
+  bool _platformSilent = false;
+
+  /// How long the platform may take before the phone goes on without it.
+  static const refreshIsSlow = Duration(seconds: 5);
+
+  /// A refresh has been out for [refreshIsSlow], and still is.
+  Stream<void> get slowRefreshes => _slow.stream;
+  final _slow = StreamController<void>.broadcast();
+
+  Future<T> _sayingSlow<T>(Future<T> request) {
+    final timer = Timer(refreshIsSlow, () => _slow.add(null));
+    ref.onDispose(timer.cancel);
+    return request.whenComplete(timer.cancel);
+  }
+
+  /// Ends the wait of [_untilInFront], while there is one.
+  void Function()? _waiting;
+
+  /// How often iOS is asked again, should Flutter not tell of the front.
+  static const _frontLook = Duration(seconds: 2);
+
+  /// Until iOS has the app active; at once if it is. Inactive isn't enough: iOS can
+  /// have it so for a moment in the background. An app that is opened, or comes out
+  /// from under Face ID or Apple's call screen, goes on with Flutter's `resumed`, and
+  /// else at the next look.
+  ///
+  /// iOS can start the app there for a push or its daily task, run Dart, and
+  /// suspend it a second later. A refresh whose answer is lost has spent its
+  /// token. For 24 hours the platform answers that one again, while its
+  /// replacement hasn't been used. The app doesn't count on it: a platform
+  /// without it takes the next refresh for a stolen session, and the phone is
+  /// signed out and stops ringing. The new SIP password that follows an access
+  /// token can be lost too, and has no such grace. The native side needs neither for a call.
+  Future<void> _untilInFront() async {
+    final front = Completer<void>();
+    void go() {
+      if (!front.isCompleted) front.complete();
+    }
+
+    _waiting = go;
+    // Before iOS is asked, so that no return is missed in between.
+    final resumes = ref.read(appResumesProvider).listen((_) => go());
+    final background = ref.read(inBackgroundProvider);
+    Future<void> look() async {
+      if (!await background()) go();
+    }
+
+    final looks = Timer.periodic(_frontLook, (_) => look());
+    ref.onDispose(looks.cancel);
+    try {
+      // Not waited for: a return to the front counts without iOS's answer.
+      unawaited(look());
+      await front.future;
+    } finally {
+      if (identical(_waiting, go)) _waiting = null;
+      looks.cancel();
+      unawaited(resumes.cancel());
+    }
+  }
+
   /// [lastTry]: one was already refused only for being held back on the phone.
   Future<bool> _refresh({bool lastTry = false}) async {
     final epoch = _epoch;
+    _platformSilent = false;
     var stored = await _store.read();
     if (stored == null) {
       if (state is! SignedIn) return false;
@@ -768,12 +857,14 @@ class AuthController extends Notifier<AuthState> {
     }
     _keyThere();
     try {
-      final t = await _api.signin.postAuthRefresh(
-        body: RefreshInput(
-          deviceId: stored.deviceId,
-          refreshToken: stored.refreshToken,
-          timestamp: DateTime.parse(ts),
-          signature: signature,
+      final t = await _sayingSlow(
+        _api.signin.postAuthRefresh(
+          body: RefreshInput(
+            deviceId: stored.deviceId,
+            refreshToken: stored.refreshToken,
+            timestamp: DateTime.parse(ts),
+            signature: signature,
+          ),
         ),
       );
       if (epoch != _epoch || _leaving) {
@@ -797,10 +888,12 @@ class AuthController extends Notifier<AuthState> {
         unawaited(_signOuts.tell(t.accessToken, null));
         return false;
       }
+      unawaited(ref.read(keptUseProvider).answered(stored.deviceId));
       ref.read(accessTokenProvider.notifier).set(t.accessToken);
       return true;
     } on DioException catch (e) {
       if (epoch != _epoch || _leaving) return false;
+      _platformSilent = gaveNoAnswer(e);
       final status = e.response?.statusCode;
       final data = e.response?.data;
       if (_refusedForClock(e.response, DateTime.parse(ts))) {
@@ -928,7 +1021,10 @@ class AuthController extends Notifier<AuthState> {
   /// forgotten its account.
   Future<void> onSignedOutPush() async {
     if (state is! SignedIn) return;
-    await clockAgain();
+    // In the background too: the phone doesn't ring until this is settled.
+    _clockWatch?.cancel();
+    _clockWatch = null;
+    await _renew(away: true);
   }
 
   /// The key was missing at a refresh in this run of the app.
@@ -1299,6 +1395,7 @@ class SessionInterceptor extends Interceptor {
     this._signIn,
     this._refresh,
     this._updateRequired,
+    this._callInTheWay,
   );
 
   final Dio _dio;
@@ -1307,6 +1404,9 @@ class SessionInterceptor extends Interceptor {
   final int Function() _signIn;
   final Future<bool> Function() _refresh;
   final void Function(Map<String, Object?> config) _updateRequired;
+
+  /// For a new SIP password: the refresh may have waited, and a call come.
+  final Future<bool> Function() _callInTheWay;
 
   static const _retried = 'vp.retried';
 
@@ -1343,6 +1443,9 @@ class SessionInterceptor extends Interceptor {
         _unchanged(err.requestOptions) &&
         await _refresh() &&
         _unchanged(err.requestOptions)) {
+      if (path == '/devices/me/sip-credentials' && await _callInTheWay()) {
+        return handler.next(err.copyWith(error: const CallInTheWay()));
+      }
       final o = err.requestOptions..extra[_retried] = true;
       o.headers.remove('Authorization');
       try {
@@ -1382,6 +1485,7 @@ Dio buildSessionDio(Ref ref) {
         }
         ref.read(updateRequiredProvider.notifier).set(config);
       },
+      () => ref.read(callInTheWayProvider)(),
     ),
   );
   final log = ref.watch(apiLogProvider);

@@ -102,6 +102,13 @@ abstract class LoadedList<T> extends Notifier<Loaded<T>> {
   /// Goes up with each change that a page on its way may not have.
   int _changes = 0;
 
+  /// [byPosition]: the last row before the next page.
+  DateTime? _end;
+
+  /// Left out between two pages: deleted at the platform, or another above them
+  /// was and they moved up. The second time in a row they are gone.
+  final _skipped = <String>{};
+
   /// Deleted here. A page that was on its way can still have them.
   final _removed = <String>{};
 
@@ -143,6 +150,8 @@ abstract class LoadedList<T> extends Notifier<Loaded<T>> {
   Loaded<T> _join(Loaded<T> was, List<T> page) {
     _changes++;
     final next = _newestNext = nextOf(page);
+    _end = page.isEmpty ? null : atOf(page.last);
+    _skipped.removeAll(page.map(idOf));
     final fresh = [
       for (final x in page)
         if (!_removed.contains(idOf(x))) x,
@@ -205,6 +214,7 @@ abstract class LoadedList<T> extends Notifier<Loaded<T>> {
       final cursor = state.next!;
       asked.add(cursor);
       final changes = _changes;
+      final end = _end;
       final List<T> page;
       try {
         page = await older(cursor);
@@ -215,10 +225,10 @@ abstract class LoadedList<T> extends Notifier<Loaded<T>> {
       }
       if (gone()) return true;
       final had = {for (final x in state.items) idOf(x)};
-      final items = _merge(page, changed: changes != _changes);
-      final next = byPosition && changes != _changes
-          ? _newestNext
-          : nextOf(page);
+      final changed = changes != _changes;
+      final items = _merge(page, changed: changed, end: end);
+      final next = byPosition && changed ? _newestNext : nextOf(page);
+      _end = page.isEmpty ? null : atOf(page.last);
       // A cursor that the platform doesn't know brings the first page again, and
       // from there it goes on. Not round and round.
       final round =
@@ -240,8 +250,10 @@ abstract class LoadedList<T> extends Notifier<Loaded<T>> {
 
   /// [page] in its place among those here: at the end, or over what is there. What
   /// lies between its first and its last and isn't in it has been deleted, unless
-  /// something has [changed] since the page was asked for.
-  List<T> _merge(List<T> page, {required bool changed}) {
+  /// something has [changed] since the page was asked for. [byPosition], so has
+  /// what lies below the last page of all, and what is left out twice between
+  /// [end], where the page before it ended, and this one.
+  List<T> _merge(List<T> page, {required bool changed, DateTime? end}) {
     final here = {for (final x in state.items) idOf(x): x};
     final rows = <T>[];
     final ids = <String>{};
@@ -259,13 +271,18 @@ abstract class LoadedList<T> extends Notifier<Loaded<T>> {
     final above = <T>[];
     final below = <T>[];
     final between = <T>[];
+    final sure = byPosition && !changed;
+    final atEnd = sure && nextOf(page) == null;
+    if (sure) _skipped.removeAll(ids);
     for (final x in state.items) {
       if (ids.contains(idOf(x))) continue;
       final at = atOf(x);
       if (!at.isBefore(first)) {
+        final left = sure && end != null && at.isBefore(end);
+        if (left && !_skipped.add(idOf(x))) continue;
         above.add(x);
       } else if (!at.isAfter(last)) {
-        below.add(x);
+        if (!atEnd) below.add(x);
       } else if (changed) {
         between.add(x);
       }

@@ -16,6 +16,7 @@ import '../nav/routes.dart' show isCallRoute, routerProvider;
 import '../net/api.dart';
 import '../screens/calls/call_widgets.dart' show callNoticeProvider;
 import '../screens/calls/microphone_sheet.dart';
+import 'calls_together.dart';
 import 'dial_only.dart';
 import 'me_state.dart';
 
@@ -257,6 +258,9 @@ Future<String?> startCallWith(
   final last = read(_placingProvider);
   if (last.single.ignoresTaps) return null;
   final placing = last.first = _Placing()..begin();
+  // What was said of the call before this one would stay on the call screen, as
+  // if this one had failed.
+  messenger?.clearSnackBars();
 
   final mic = read(micPermissionProvider);
   final bool allowed;
@@ -288,9 +292,13 @@ Future<String?> startCallWith(
   }
 
   final id = callerId ?? read(selectedCallerIdProvider);
+  final together = read(callsTogetherProvider.notifier);
+  final asked = <String>[];
   try {
     for (final c in engine.activeCalls) {
       if (c.state == CallState.connected) {
+        asked.add(c.id);
+        together.holdingForACall(c.id);
         await engine.hold(c.id);
         held.add(c.id);
       }
@@ -316,6 +324,8 @@ Future<String?> startCallWith(
         if (!context.mounted || placing.dropped) return null;
         await showMicrophoneSheet(context, number: number, callerId: callerId);
       default:
+        // Tapped again meanwhile: that call is the one that counts.
+        if (!identical(last.single, placing)) return null;
         final text = e is NotRegistered
             ? 'Not connected yet. Try again in a moment.'
             : "The call didn't start. Try again.";
@@ -334,6 +344,8 @@ Future<String?> startCallWith(
     placing.over();
     await resumeHeld();
     rethrow;
+  } finally {
+    together.heldForACall(asked);
   }
   return null;
 }

@@ -48,6 +48,7 @@ class CallMsg {
     required this.muted,
     required this.encrypted,
     required this.hdAudio,
+    required this.merged,
   });
   String id;
   bool incoming;
@@ -68,6 +69,9 @@ class CallMsg {
   /// Outgoing calls: X-VP-Caller-Applied from the platform's 18x or 200
   /// (follow-up 51), raw; parsed on the Dart side.
   String? headerCallerApplied;
+
+  /// In the conference that this phone mixes for a merge.
+  bool merged;
 }
 
 class AudioMsg {

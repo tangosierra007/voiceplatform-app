@@ -11,6 +11,7 @@ import '../../calls/numbers.dart';
 import '../../auth/auth.dart';
 import '../../engine/engine_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_fit_column.dart';
 import '../../widgets/vp_icons.dart';
 
@@ -130,37 +131,101 @@ class CallNotice extends Notifier<String?> {
   }
 }
 
-/// [callNoticeProvider], over the top of a call screen: Hang up and the other
-/// buttons stay in view and don't move, and touches pass through it.
+/// [callNoticeProvider], over the top of a call screen. It takes the touches
+/// that land on it: one on its words must not reach an End, or another button,
+/// that it covers. So it stays clear of [pinned], and nothing moves for it.
 class _CallNoticeBar extends ConsumerWidget {
-  const _CallNoticeBar();
+  const _CallNoticeBar({required this.pinned});
+
+  /// There is a [CallBody.pinned] at the bottom.
+  final bool pinned;
+
+  static const _margin = EdgeInsets.fromLTRB(16, 8, 16, 0);
+  static const _padding = EdgeInsets.symmetric(horizontal: 14, vertical: 12);
+  static const _most = 420.0;
+
+  /// The height of the buttons at the bottom, at most, and a finger's width over
+  /// them: Hang up, or Answer and Decline with their words.
+  static double _below(BuildContext context) {
+    final words = MediaQuery.textScalerOf(context).scale(12) * 22 / 12;
+    final bar = MediaQuery.viewPaddingOf(context).bottom;
+    // Under them the larger [CallBody.gap] of the two screens.
+    return 8 + math.max(16 + 78, 68 + 8 + words) + 40 + math.max(34, bar);
+  }
+
+  /// As headings, and smaller where it would still be too high (a phone on its
+  /// side), down to its ordinary size.
+  static TextScaler _scaler(
+    BuildContext context,
+    String text,
+    TextStyle style,
+    Size room,
+  ) {
+    var scaler = vpHeadScaler(context);
+    final size = style.fontSize!;
+    for (var by = scaler.scale(size) / size; by > 1; by -= 0.1) {
+      final p = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textAlign: TextAlign.center,
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+      )..layout(maxWidth: room.width);
+      final fits = p.height <= room.height;
+      p.dispose();
+      if (fits) break;
+      scaler = TextScaler.linear(math.max(1, by - 0.1));
+    }
+    return scaler;
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final text = ref.watch(callNoticeProvider);
     if (text == null) return const SizedBox.shrink();
-    return IgnorePointer(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: Semantics(
-          liveRegion: true,
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 420),
-            margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: VpPalette.charcoal800,
-              border: Border.all(color: VpCallColours.tagBorder),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              text,
-              textAlign: TextAlign.center,
-              style: callText(14, weight: FontWeight.w700, height: 20 / 14),
+    final style = callText(14, weight: FontWeight.w700, height: 20 / 14);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final high = math.max(
+          0.0,
+          box.maxHeight - _margin.top - (pinned ? _below(context) : 0),
+        );
+        final wide = math.min(_most, box.maxWidth - _margin.horizontal);
+        // Inside the border as well.
+        final room = Size(
+          wide - _padding.horizontal - 2,
+          high - _padding.vertical - 2,
+        );
+        return Align(
+          alignment: Alignment.topCenter,
+          child: Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: _margin,
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  constraints: BoxConstraints(maxWidth: _most, maxHeight: high),
+                  padding: _padding,
+                  decoration: BoxDecoration(
+                    color: VpPalette.charcoal800,
+                    border: Border.all(color: VpCallColours.tagBorder),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    text,
+                    textAlign: TextAlign.center,
+                    textScaler: _scaler(context, text, style, room),
+                    style: style,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -168,8 +233,11 @@ class _CallNoticeBar extends ConsumerWidget {
 /// The ink ground for incoming, in call and transfer, in both themes, with
 /// light status bar text over it and any [callNoticeProvider].
 class CallScaffold extends StatelessWidget {
-  const CallScaffold({super.key, required this.child});
+  const CallScaffold({super.key, required this.child, this.pinned = true});
   final Widget child;
+
+  /// [child] has a [CallBody.pinned] at the bottom, which a notice never covers.
+  final bool pinned;
 
   @override
   Widget build(BuildContext context) => Theme(
@@ -182,7 +250,10 @@ class CallScaffold extends StatelessWidget {
           bottom: false,
           child: Stack(
             fit: StackFit.expand,
-            children: [child, const _CallNoticeBar()],
+            children: [
+              child,
+              _CallNoticeBar(pinned: pinned),
+            ],
           ),
         ),
       ),
@@ -260,6 +331,7 @@ class CallControl extends StatelessWidget {
     this.iconSize = 26,
     this.rotate = false,
     this.semanticLabel,
+    this.semanticHint,
   });
 
   final String label;
@@ -276,6 +348,9 @@ class CallControl extends StatelessWidget {
   /// The hang-up handset, turned 135 degrees.
   final bool rotate;
   final String? semanticLabel;
+
+  /// What more a tap does than its name says.
+  final String? semanticHint;
 
   @override
   Widget build(BuildContext context) {
@@ -294,14 +369,17 @@ class CallControl extends StatelessWidget {
     }
     return Semantics(
       button: true,
-      // Speaker off a single route is on and can't be changed: still said.
+      // Speaker off a single route is on and can't be changed: still said. One
+      // with words of its own opens a list, and isn't a switch.
       toggled:
-          (onPressed != null || (on && label == 'Speaker')) &&
+          semanticLabel == null &&
+              (onPressed != null || (on && label == 'Speaker')) &&
               (label == 'Mute' || label == 'Speaker' || label == 'Hold')
           ? on
           : null,
       enabled: onPressed != null,
       label: semanticLabel ?? label,
+      hint: semanticHint,
       excludeSemantics: true,
       onTap: onPressed,
       child: Opacity(
@@ -629,6 +707,7 @@ class CallBody extends StatelessWidget {
     required this.pinned,
     required this.side,
     this.gap = 20,
+    this.above = 0,
     this.minBottom = 34,
   });
 
@@ -638,6 +717,9 @@ class CallBody extends StatelessWidget {
 
   /// Left and right of everything.
   final double side;
+
+  /// Over [pinned], where nothing of the page shows.
+  final double above;
 
   /// Below [pinned], above the larger of [minBottom] and the system bar.
   final double gap;
@@ -652,7 +734,7 @@ class CallBody extends StatelessWidget {
           child: VpFitPage(side: side, children: children),
         ),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: side),
+          padding: EdgeInsets.fromLTRB(side, above, side, 0),
           child: pinned,
         ),
         SizedBox(height: gap + math.max(minBottom, bar)),

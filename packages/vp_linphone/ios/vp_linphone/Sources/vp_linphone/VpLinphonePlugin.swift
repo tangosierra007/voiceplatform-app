@@ -334,6 +334,8 @@ extension LinphoneEngine: VpCallMerging {}
 ///   the calls that are up may finish. `register` turns it off again.
 /// - Dart calls `whenSent` with the id `call` gave it: the answer comes once the
 ///   INVITE is out, or as an error with `call`'s codes when CallKit refused.
+/// - Dart asks `hasOtherCall`, no arguments: true with a call on the phone that
+///   isn't ours.
 /// - Swift calls `onCommandFailed` with `callId` and `command` (hold, resume,
 ///   transfer or merge): one that had begun has failed. With `reason`
 ///   (`EngineMergeRule`) it is a merge that was refused: on iOS's own screen, or
@@ -357,6 +359,9 @@ extension LinphoneEngine: VpCallMerging {}
             Task { @MainActor in result(answer) }
           }
         }
+      }
+      if call.method == "hasOtherCall" {
+        return result(MainActor.assumeIsolated { VpCallSystem.shared.hasOtherCall })
       }
       guard call.method == "takeMicrophoneRequest" else { return result(FlutterMethodNotImplemented) }
       result(MainActor.assumeIsolated { LinphoneEngine.shared.takeMicrophoneRequest() })
@@ -422,7 +427,7 @@ extension EngineCallSnapshot {
       startedAtMs: Self.millis(startedAt), connectedAtMs: connectedAt.map(Self.millis), muted: muted,
       encrypted: encrypted, hdAudio: hdAudio, endReason: endReason?.message, headerCalled: called,
       headerAlsoRinging: alsoRinging, headerRepeat: repeatCount, headerLastAnswered: lastAnswered,
-      headerCallerApplied: callerApplied)
+      headerCallerApplied: callerApplied, merged: merged)
   }
 
   private static func millis(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }

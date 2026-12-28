@@ -217,6 +217,27 @@ fixture bad-licence-name-not-exact assets/fonts/Inter/OFL-notes.txt <<'EOF'
 permission to @PR@ the font
 EOF
 
+# Apple's push service has an environment of the same name. Four iPhone files may
+# name it, by exact path; a fifth may not, whatever it is called.
+for f in tool/ios/release/release_tool.py tool/ios/release/release_test.py \
+    tool/ios/release/fake_tools.py tool/ios/mutations.py; do
+  fixture good-apple-push "$f" <<'EOF'
+ENVIRONMENT = "@P@"
+EOF
+done
+expect bad-apple-push-fifth 'the public release channel is named'
+fixture bad-apple-push-fifth tool/ios/release/release_tool.py <<'EOF'
+ENVIRONMENT = "@P@"
+EOF
+fixture bad-apple-push-fifth tool/ios/release_tool.py <<'EOF'
+ENVIRONMENT = "@P@"
+EOF
+# Every other check still reads the four.
+expect bad-apple-push-track "$MSG_T"
+fixture bad-apple-push-track tool/ios/release/release_tool.py <<'EOF'
+@T@ = "@P@"
+EOF
+
 fixture good assets/fonts/Inter/OFL.txt <<'EOF'
 The name of the Copyright Holder may not be used to @PR@ or advertise.
 EOF

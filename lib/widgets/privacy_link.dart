@@ -9,6 +9,11 @@ import 'vp_list.dart';
 const privacyPolicyUrl =
     'https://tangosierra007.github.io/voiceplatform-app/privacy/';
 
+/// Its part on having an account's data deleted. The page keeps that heading's
+/// id; without it the browser opens the top.
+const privacyPolicyDeletionUrl =
+    '$privacyPolicyUrl#how-to-request-deletion-of-your-data';
+
 /// iPhone: the privacy policy, opened in the browser. App Review wants a link
 /// inside the app, easy to reach (guideline 5.1.1(i)). Draws nothing on
 /// Android, whose screens stay as designed.

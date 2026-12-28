@@ -13,6 +13,10 @@ final class WiringSourceTests: XCTestCase {
     try file("packages/vp_linphone/ios/vp_linphone/Sources/vp_linphone/\(name)")
   }
 
+  private func core(_ name: String) throws -> String {
+    try file("packages/vp_linphone/ios/vp_linphone/Sources/VpCore/\(name)")
+  }
+
   /// CallKit and PushKit first; ordinary notifications after Flutter's own part.
   func testTheLaunchKeepsItsOrder() throws {
     let s = try file("ios/Runner/AppDelegate.swift")
@@ -50,12 +54,40 @@ final class WiringSourceTests: XCTestCase {
     }
   }
 
-  /// What Dart's refresh waits for. Neither the scene's state nor Flutter's: one
-  /// meaning of "in the background", iOS's own.
+  /// What Dart's refresh waits for. Neither the scene's state nor Flutter's, but
+  /// iOS's own for the app, as `AppFront` reads it. The engine's is another question.
   func testTheBackgroundIsWhatIOSSays() throws {
+    let channel = try plugin("PushChannel.swift")
     XCTAssertTrue(
-      try body(of: "handle", in: plugin("PushChannel.swift")).contains(
-        #"if call.method == "inBackground" { return result(UIApplication.shared.applicationState == .background) }"#))
+      try body(of: "handle", in: channel).contains(
+        #"if call.method == "inBackground" { return result(AppFront.isAway(AppPlace(UIApplication.shared.applicationState))) }"#))
+    for place in ["active", "inactive", "background"] {
+      XCTAssertTrue(channel.contains("case .\(place): self = .\(place)\n"), place)
+    }
+    XCTAssertTrue(
+      try plugin("LinphoneEngine.swift").contains("inFront: UIApplication.shared.applicationState != .background)"))
+  }
+
+  /// liblinphone makes 603 of a terminate for a call that rings here, and that stops
+  /// the user's other phones.
+  func testNothingTerminatesACallThatRings() throws {
+    let engine = try plugin("LinphoneEngine.swift")
+    XCTAssertEqual(engine.components(separatedBy: "terminateAllCalls()").count - 1, 2)
+    try inOrder(["refuseRinging(c)", "terminateAllCalls()", "c.stop()"], in: body(of: "stopCore", in: engine))
+    try inOrder(["calls.refuseRinging()", "dropAccount()", "stop()"], in: body(of: "signOutFromPush", in: engine))
+    try inOrder(["calls.refuseRinging()", "forgetLocalData()"], in: body(of: "unregister", in: engine))
+    XCTAssertEqual(engine.components(separatedBy: ".terminate()").count - 1, 1, "the leg's own")
+    let calls = try core("EngineCalls.swift")
+    XCTAssertEqual(calls.components(separatedBy: ".terminate()").count - 1, 1)
+    XCTAssertTrue(try body(of: "leave", in: calls).contains("if isUnanswered(t) { try t.leg.declineBusy() } else { try t.leg.terminate() }"))
+    try inOrder(["owner.refuseRinging()", "host.terminateAll()"], in: calls)
+  }
+
+  /// One that a sign-out couldn't remove is another person's.
+  func testTheStoredAccountIsUsedOnlyForTheDeviceSignedIn() throws {
+    try inOrder(
+      ["storedAccount()", "kept.lowercased() == deviceId.lowercased()", "return false", "link.useStored()"],
+      in: body(of: "useStored", in: plugin("LinphoneEngine.swift")))
   }
 
   /// An account that is kept is told to the app all the same, which waits for it. A

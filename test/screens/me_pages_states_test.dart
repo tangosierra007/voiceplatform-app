@@ -11,6 +11,9 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/features/me/me_data.dart';
+import 'package:voiceplatform_app/engine/engine_provider.dart'
+    show callEngineProvider;
+import 'package:voiceplatform_app/engine/fake_call_engine.dart';
 import 'package:voiceplatform_app/features/recents/media_player.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/screens/me/me_pages.dart';
@@ -405,6 +408,232 @@ void main() {
       await tester.pump();
       expect(player.state.playing, isFalse);
       expect(player.state.duration, isNull, reason: 'stopped, not paused');
+    });
+
+    testWidgets('to another tab: it stops, also when it was about to play', (
+      tester,
+    ) async {
+      usePhone(tester);
+      final player = FakeMediaPlayer();
+      Completer<void>? hold;
+      final api = FakeApi({
+        'POST /recordings/rec-1/media-url': (r) async {
+          await hold?.future;
+          return {'url': '/media/rec-1', 'expiresAt': '2026-12-23T10:35:00Z'};
+        },
+      });
+      final shown = ValueNotifier(true);
+      await tester.pumpWidget(
+        _page(
+          ValueListenableBuilder(
+            valueListenable: shown,
+            builder: (_, on, page) => TickerMode(enabled: on, child: page!),
+            child: const RecordingsScreen(),
+          ),
+          api: api,
+          player: player,
+          overrides: [
+            recordingsProvider.overrideWith((ref) async => [recording]),
+          ],
+        ),
+      );
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Play Mia Rossi'));
+      await _settle(tester);
+      expect(player.state.playing, isTrue);
+      shown.value = false;
+      await _settle(tester);
+      expect(player.state.playing, isFalse);
+
+      shown.value = true;
+      await _settle(tester);
+      hold = Completer();
+      await tester.tap(find.bySemanticsLabel('Play Mia Rossi'));
+      await _settle(tester);
+      shown.value = false;
+      await _settle(tester);
+      hold.complete();
+      await _settle(tester);
+      expect(player.state.playing, isFalse);
+    });
+
+    testWidgets('two taps, and the first answer comes last: the second plays', (
+      tester,
+    ) async {
+      usePhone(tester);
+      final player = FakeMediaPlayer();
+      final slow = Completer<void>();
+      Map<String, Object?> url(String id) => {
+        'url': '/media/$id',
+        'expiresAt': '2026-12-23T10:35:00Z',
+      };
+      await tester.pumpWidget(
+        _page(
+          const RecordingsScreen(),
+          api: FakeApi({
+            'POST /recordings/rec-1/media-url': (r) async {
+              await slow.future;
+              return url('rec-1');
+            },
+            'POST /recordings/rec-2/media-url': (r) => url('rec-2'),
+          }),
+          player: player,
+          overrides: [
+            recordingsProvider.overrideWith(
+              (ref) async => [recording, outgoing],
+            ),
+          ],
+        ),
+      );
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Play Mia Rossi'));
+      await tester.tap(find.bySemanticsLabel('Play 207'));
+      await _settle(tester);
+      slow.complete();
+      await _settle(tester);
+      expect(player.opened.last.$1.path, '/media/rec-2');
+      expect(player.state.playing, isTrue);
+    });
+
+    testWidgets(
+      'back to the one that played while another loads: that one plays',
+      (tester) async {
+        usePhone(tester);
+        final player = FakeMediaPlayer();
+        await tester.pumpWidget(
+          _page(
+            const RecordingsScreen(),
+            api: FakeApi({
+              for (final id in ['rec-1', 'rec-2'])
+                'POST /recordings/$id/media-url': (r) => {
+                  'url': '/media/$id',
+                  'expiresAt': '2026-12-23T10:35:00Z',
+                },
+            }),
+            player: player,
+            overrides: [
+              recordingsProvider.overrideWith(
+                (ref) async => [recording, outgoing],
+              ),
+            ],
+          ),
+        );
+        await _settle(tester);
+        await tester.tap(find.bySemanticsLabel('Play Mia Rossi'));
+        await _settle(tester);
+        player.opening = Completer();
+        await tester.tap(find.bySemanticsLabel('Play 207'));
+        await _settle(tester);
+        final hold = player.opening!;
+        player.opening = null;
+        await tester.tap(find.bySemanticsLabel('Play Mia Rossi'));
+        await _settle(tester);
+        hold.complete();
+        await _settle(tester);
+        expect(player.opened.last.$1.path, '/media/rec-1');
+        expect(player.state.playing, isTrue);
+      },
+    );
+
+    for (final how in ['Back', 'another tab']) {
+      for (final during in ['opens', "'s speaker is set"]) {
+        testWidgets('$how while a second one $during: silence', (tester) async {
+          usePhone(tester);
+          final player = FakeMediaPlayer();
+          final there = ValueNotifier(0);
+          await tester.pumpWidget(
+            _page(
+              ValueListenableBuilder(
+                valueListenable: there,
+                builder: (_, n, page) => n == 2
+                    ? const SizedBox()
+                    : TickerMode(enabled: n == 0, child: page!),
+                child: const RecordingsScreen(),
+              ),
+              api: FakeApi({
+                for (final id in ['rec-1', 'rec-2'])
+                  'POST /recordings/$id/media-url': (r) => {
+                    'url': '/media/$id',
+                    'expiresAt': '2026-12-23T10:35:00Z',
+                  },
+              }),
+              player: player,
+              overrides: [
+                recordingsProvider.overrideWith(
+                  (ref) async => [recording, outgoing],
+                ),
+              ],
+            ),
+          );
+          await _settle(tester);
+          await tester.tap(find.bySemanticsLabel('Play Mia Rossi'));
+          await _settle(tester);
+          expect(player.state.playing, isTrue);
+          final hold = Completer<void>();
+          during == 'opens' ? player.opening = hold : player.switching = hold;
+          await tester.tap(find.bySemanticsLabel('Play 207'));
+          await _settle(tester);
+          expect(player.opened.last.$1.path, '/media/rec-2');
+          final speaker = player.speaker.length;
+          there.value = how == 'Back' ? 2 : 1;
+          await _settle(tester);
+          expect(player.state.playing, isFalse);
+          hold.complete();
+          await _settle(tester);
+          expect(player.state.playing, isFalse);
+          // It may belong to a voicemail by now.
+          expect(player.speaker, hasLength(speaker));
+        });
+      }
+    }
+
+    testWidgets('a call over a recording only pauses it', (tester) async {
+      usePhone(tester);
+      final player = FakeMediaPlayer();
+      final engine = FakeCallEngine();
+      final shown = ValueNotifier(true);
+      await tester.pumpWidget(
+        _page(
+          ValueListenableBuilder(
+            valueListenable: shown,
+            builder: (_, on, page) => TickerMode(enabled: on, child: page!),
+            child: const RecordingsScreen(),
+          ),
+          api: FakeApi({
+            'POST /recordings/rec-1/media-url': (r) => {
+              'url': '/media/rec-1',
+              'expiresAt': '2026-12-23T10:35:00Z',
+            },
+          }),
+          player: player,
+          overrides: [
+            callEngineProvider.overrideWithValue(engine),
+            recordingsProvider.overrideWith((ref) async => [recording]),
+          ],
+        ),
+      );
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Play Mia Rossi'));
+      await _settle(tester);
+      await player.seek(const Duration(seconds: 40));
+      await tester.runAsync(engine.start);
+      // Its screen covers the page, and Android pauses the player.
+      final id = engine.simulateIncoming(remoteNumber: '+61491570737');
+      await player.pause();
+      shown.value = false;
+      await _settle(tester);
+      expect(engine.activeCalls, hasLength(1));
+      engine.remoteHangup(id);
+      shown.value = true;
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Play Mia Rossi'));
+      await _settle(tester);
+      expect(player.state.playing, isTrue);
+      expect(player.opened, hasLength(1), reason: 'started from the top');
+      expect(player.state.position, const Duration(seconds: 40));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 2));
+      await engine.dispose();
     });
 
     testWidgets("a recording that won't play says so", (tester) async {

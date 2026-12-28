@@ -131,4 +131,72 @@ class KeptAccountTest {
         assertEquals(issuedAt, withToken.issuedAtMillis)
         assertEquals(withToken, AccountRecord.decode(withToken.encode()))
     }
+
+    // ------------------------------------------------------------ the kept account runs already
+
+    @Test
+    fun openedRightAfterAPushTheAccountIsLeftAsItIs() {
+        assertTrue(AccountSetup.keepsRunning(record, record.copy(), ok = true, agoMs = 3_000, held = false))
+    }
+
+    @Test
+    fun anythingInDoubtRegistersAgain() {
+        val changed = record.copy(pushPrid = "fcm-token-2")
+        assertFalse(AccountSetup.keepsRunning(record, changed, ok = true, agoMs = 3_000, held = false))
+        assertFalse(AccountSetup.keepsRunning(record, record.copy(password = "x"), ok = true, agoMs = 3_000, held = false))
+        assertFalse(AccountSetup.keepsRunning(null, record, ok = true, agoMs = 3_000, held = false))
+        assertFalse(AccountSetup.keepsRunning(record, record, ok = false, agoMs = 3_000, held = false))
+        assertFalse(AccountSetup.keepsRunning(record, record, ok = true, agoMs = 3_000, held = true))
+        for (ago in listOf(null, -1L, 30_001L)) {
+            assertFalse(AccountSetup.keepsRunning(record, record, ok = true, agoMs = ago, held = false))
+        }
+    }
+
+    @Test
+    fun onlyTheAppsStartMayKeepIt() {
+        assertTrue("AccountSetup.keepsRunning(" in body("    fun registerKept("))
+        assertTrue("emitRegistration(currentRegistration())" in body("    fun registerKept("))
+        assertFalse("keepsRunning" in body("    private fun registerNow("))
+        assertFalse("keepsRunning" in body("    private fun registerAndKeep("))
+    }
+
+    /** `System.nanoTime` stands still in deep sleep: hours later the last 200 would look seconds old. */
+    @Test
+    fun theTimeSinceTheLastRegistrationCountsSleep() {
+        assertTrue("registeredAtMs?.let { SystemClock.elapsedRealtime() - it }" in body("    fun registerKept("))
+        val set = Regex("""registeredAtMs = (.*)""").findAll(engine).map { it.groupValues[1] }.toSet()
+        assertEquals(setOf("null", "SystemClock.elapsedRealtime()"), set)
+    }
+
+    // ------------------------------------------------------------ a refusal is kept with it
+
+    @Test
+    fun aRefusalOutlivesTheProcess() {
+        val refused = record.copy(refusedAtMillis = 1_800_000_000_000)
+        assertEquals(refused, AccountRecord.decode(refused.encode()))
+        assertTrue(String(refused.encode(), Charsets.UTF_8).startsWith("v3|"))
+        // An older app still reads any other.
+        assertTrue(String(record.encode(), Charsets.UTF_8).startsWith("v2|"))
+        assertNull(assertNotNull(AccountRecord.decode(record.encode())).refusedAtMillis)
+    }
+
+    @Test
+    fun aTimeThatCannotBeReadDoesNotCostTheAccount() {
+        val bad = String(record.copy(refusedAtMillis = 1_800_000_000_000).encode(), Charsets.UTF_8)
+            .replace("13:1800000000000", "13:abcdefghijklm")
+        val back = assertNotNull(AccountRecord.decode(bad.toByteArray(Charsets.UTF_8)))
+        assertNull(back.refusedAtMillis)
+        assertEquals(record.password, back.password)
+    }
+
+    @Test
+    fun anAccountThatWasRefusedIsNotTheAppsToUse() {
+        val registerKept = body("    fun registerKept(")
+        val check = registerKept.indexOf("if (kept.refusedAtMillis != null)")
+        assertTrue(check in 0 until registerKept.indexOf("registerNow("))
+        assertTrue("return false" in registerKept.substring(check, registerKept.indexOf("AccountSetup.withPush(")))
+        assertEquals(1, Regex("""keepRefusal\(System\.currentTimeMillis\(\)\)""").findAll(engine).count())
+        assertEquals(1, Regex("""keepRefusal\(null\)""").findAll(engine).count())
+        assertTrue("it.password == password" in body("    private fun keepRefusal("), "never on a newer password")
+    }
 }

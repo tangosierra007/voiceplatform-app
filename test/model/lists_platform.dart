@@ -41,6 +41,7 @@ class Lists {
     history = copy(fx.history);
     voicemails = copy(fx.voicemails);
     threads = copy(fx.threads);
+    recordings = copy(fx.recordings);
     texts = {
       for (final MapEntry(:key, :value) in fx.threadMessages.entries)
         key: copy(value),
@@ -54,6 +55,7 @@ class Lists {
   late final List<Json> history;
   late final List<Json> voicemails;
   late final List<Json> threads;
+  late final List<Json> recordings;
   late final Map<String, List<Json>> texts;
 
   /// Missed calls nobody has looked at.
@@ -109,10 +111,13 @@ class ListsPlatform extends MemoryPlatform {
   }) {
     this.now = now;
     void on(String route, Object? Function(SeenRequest, Lists) f) =>
-        api.routes[route] = (r) => answer(
+        api.routes[route] = (r) => _older(
           r,
-          (r, d) => MemoryPlatform.marked(f(r, _of(d)), who[d]!),
-          signedIn: true,
+          () => answer(
+            r,
+            (r, d) => MemoryPlatform.marked(f(r, _of(d)), who[d]!),
+            signedIn: true,
+          ),
         );
     String? q(SeenRequest r, String name) => r.uri.queryParameters[name];
     on(
@@ -169,6 +174,7 @@ class ListsPlatform extends MemoryPlatform {
         'unreadTotal': l.unread(q(r, 'lineId')),
       },
     );
+    on('GET /recordings', (r, l) => _page(r, l.recordings, by: By.position));
     on('POST /messages/send', (r, l) {
       final body = jsonDecode(r.body) as Json;
       final text = body['text']! as String;
@@ -187,6 +193,9 @@ class ListsPlatform extends MemoryPlatform {
     }
     for (final t in fx.threads) {
       _threadRoutes('${t['id']}');
+    }
+    for (final r in fx.recordings) {
+      _recordingRoutes('${r['id']}');
     }
   }
 
@@ -235,6 +244,14 @@ class ListsPlatform extends MemoryPlatform {
           'waveform': const <double>[],
         });
         _voicemailRoutes('old-voicemail-$i');
+        l.recordings.add({
+          ...l.recordings.first,
+          'id': 'old-recording-$i',
+          'at': at,
+          'number': number,
+          'name': 'Old $i',
+        });
+        _recordingRoutes('old-recording-$i');
       }
       final id = 'old-thread-$i';
       final text = {
@@ -269,6 +286,7 @@ class ListsPlatform extends MemoryPlatform {
     for (final rows in [
       l.history,
       l.voicemails,
+      l.recordings,
       l.threads,
       ...l.texts.values,
     ]) {
@@ -279,6 +297,39 @@ class ListsPlatform extends MemoryPlatform {
     }
     return l;
   }
+
+  /// Now and then an older page takes its time or doesn't come.
+  bool oddPages = false;
+
+  Future<Object?> _older(SeenRequest r, Future<Object?> Function() ask) async {
+    final odd = oddPages && r.uri.queryParameters['before'] != null
+        ? random.nextInt(8)
+        : 7;
+    if (odd > 3) return ask();
+    pending++;
+    try {
+      if (odd == 0) return (500, {'error': 'internal', 'message': 'Later'});
+      // What it says is from before the wait, or from after it.
+      if (odd == 1) await _wait();
+      final a = await ask();
+      if (odd == 2) await _wait();
+      if (odd == 3) throw const SocketException('the page is lost');
+      return a;
+    } finally {
+      pending--;
+    }
+  }
+
+  Future<void> _wait() =>
+      Future.delayed(Duration(milliseconds: 500 + random.nextInt(9000)));
+
+  /// How much of [Lists.voicemails] had been deleted as a cursor was given.
+  final _given = <String, int>{};
+
+  /// A page counted from the top came after one had gone: the platform left one
+  /// out, and the app can't know.
+  bool leftOut = false;
+  int _deleted = 0;
 
   Json _page(
     SeenRequest r,
@@ -295,8 +346,12 @@ class ListsPlatform extends MemoryPlatform {
       by: by,
     );
     if (page == null) throw StateError('no such limit: ${r.uri}');
-    if (q['before'] != null) {
+    if (q['before'] case final before?) {
       olderPages++;
+      if (by == By.position && _given[before] != _deleted) leftOut = true;
+    }
+    if (page.next case final next? when by == By.position) {
+      _given[next] = _deleted;
     }
     return {'items': page.items, 'nextBefore': ?page.next};
   }
@@ -369,10 +424,13 @@ class ListsPlatform extends MemoryPlatform {
     Object? Function(SeenRequest r, Lists l) f, {
     bool changes = true,
   }) {
-    api.routes[route] = (r) => answer(
+    api.routes[route] = (r) => _older(
       r,
-      (r, d) => MemoryPlatform.marked(f(r, _of(d)), who[d]!),
-      signedIn: true,
+      () => answer(
+        r,
+        (r, d) => MemoryPlatform.marked(f(r, _of(d)), who[d]!),
+        signedIn: true,
+      ),
     );
     if (changes) api.routes[route] = _changing(route);
   }
@@ -398,6 +456,12 @@ class ListsPlatform extends MemoryPlatform {
       return null;
     });
   }
+
+  void _recordingRoutes(String id) =>
+      _own('POST /recordings/$id/media-url', (_, l) {
+        if (!l.recordings.any((r) => r['id'] == id)) return _gone;
+        return {'url': '/app/v1/media/$id', 'expiresAt': _time(now())};
+      });
 
   void _threadRoutes(String id) {
     _own('GET /messages/threads/$id/messages', changes: false, (r, l) {
@@ -496,11 +560,29 @@ class ListsPlatform extends MemoryPlatform {
   }
 
   void delete(Lists l, String id) => change(l, quiet: Part.recents, () {
+    _deleted++;
     l.voicemails.removeWhere((v) => v['id'] == id);
     for (final h in l.history) {
       if (h['voicemailId'] == id) h.remove('voicemailId');
     }
   });
+
+  void recording(Lists l, String number) {
+    final id = _id('recording');
+    _recordingRoutes(id);
+    l.recordings.insert(0, {
+      ...fx.recordings.first,
+      'id': id,
+      'at': _time(now()),
+      'number': number,
+      'name': 'Caller $_ids',
+    });
+  }
+
+  void unrecord(Lists l, String id) {
+    _deleted++;
+    l.recordings.removeWhere((r) => r['id'] == id);
+  }
 
   void read(Lists l, String thread) => change(l, () {
     l.threads.firstWhere((t) => t['id'] == thread)['unread'] = 0;

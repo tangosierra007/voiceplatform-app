@@ -28,7 +28,11 @@ import VpCore
       return result(voipMessage(VpCallSystem.shared.token.current))
     }
     if call.method == "hasPushedCall" { return result(VpCallSystem.shared.coordinator?.hasCalls ?? false) }
-    if call.method == "inBackground" { return result(UIApplication.shared.applicationState == .background) }
+    if call.method == "registerStored" {
+      let deviceId = (call.arguments as? [String: Any])?["deviceId"] as? String
+      return result(deviceId.map { LinphoneEngine.shared.useStored(deviceId: $0) } ?? false)
+    }
+    if call.method == "inBackground" { return result(AppFront.isAway(AppPlace(UIApplication.shared.applicationState))) }
     let command: AlertCommand?
     do {
       command = try AlertCommand.parse(call.method, call.arguments)
@@ -119,5 +123,17 @@ extension EngineNotice {
     case .config: type = .config
     }
     self.init(type: type, pushId: notice.pushId, sentAt: notice.sentAt)
+  }
+}
+
+extension AppPlace {
+  fileprivate init(_ state: UIApplication.State) {
+    switch state {
+    case .active: self = .active
+    case .inactive: self = .inactive
+    case .background: self = .background
+    // Dart asks again, and a return to the front doesn't wait for this.
+    @unknown default: self = .background
+    }
   }
 }

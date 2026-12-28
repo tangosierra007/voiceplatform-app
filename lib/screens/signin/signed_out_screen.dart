@@ -62,12 +62,15 @@ class SignedOutScreen extends ConsumerWidget {
     final now = ref.watch(clockProvider)();
     final ext = info?.extensionValue;
     final support = info?.support;
+    // As the provider wrote it, which may be "03 5550 4000 (option 2)": words
+    // to read, never a link.
+    final phone = support?.phone?.trim() ?? '';
     final who = info?.revokedBy;
     final ask = [
       if (who != null && who.isNotEmpty && !isSelfRevocation(info!))
         'Ask ${who.split(RegExp('[ ,]')).first}',
       if (support != null)
-        'call ${support.name}${support.phone == null ? '' : ' on ${formatAuNumber(support.phone!)}'}',
+        'call ${support.name}${phone.isEmpty ? '' : ' on $phone'}',
     ];
     String sentence(List<String> parts) {
       final s = parts.join(', or ');

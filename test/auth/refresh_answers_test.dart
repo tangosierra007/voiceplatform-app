@@ -502,10 +502,9 @@ void main() {
     });
   });
 
-  // NOT what anyone wants: the platform revokes a device that uses a refresh
-  // token twice. Written down as it is until the platform has said whether
-  // there is a time in which the same token may come again. Whoever changes
-  // it changes this test.
+  // The platform answers it for 24 hours, while the replacement hasn't been used.
+  // One without that grace, as here, revokes a device that uses a refresh token
+  // twice. Written down as it is. Whoever changes it changes this test.
   test('an answer that is lost: today the app sends the old token again by '
       'itself, seconds later', () {
     phone = _right;

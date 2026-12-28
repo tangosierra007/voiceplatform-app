@@ -170,6 +170,7 @@ void main() {
     final asked = <MethodCall>[];
     // Android has nobody there.
     await engine.refuseNewCalls(true);
+    expect(await engine.hasOtherCall(), isFalse);
     messenger.setMockMethodCallHandler(VpAlerts.microphoneChannel, (call) async {
       asked.add(call);
       return null;
@@ -178,16 +179,38 @@ void main() {
     await engine.refuseNewCalls(false);
     expect([for (final c in asked) (c.method, c.arguments)], [('refuseNewCalls', true), ('refuseNewCalls', false)]);
 
+    // A call that isn't ours: not known counts as one.
+    for (final (Object? answer, bool other) in [
+      (true, true),
+      (false, false),
+      (null, false),
+      (PlatformException(code: 'x'), true),
+    ]) {
+      messenger.setMockMethodCallHandler(
+        VpAlerts.microphoneChannel,
+        (call) async => answer is PlatformException ? throw answer : answer,
+      );
+      expect(await engine.hasOtherCall(), other, reason: '$answer');
+    }
+
     final alerts = VpAlerts();
     final failures = <VpCommandFailure>[];
     final sub = engine.commandFailures.listen(failures.add);
     var microphone = 0;
     alerts.microphoneNeeded.listen((_) => microphone++);
     await native('onCommandFailed', {'callId': 'call-1', 'command': 'resume'}, VpAlerts.microphoneChannel);
+    await native('onCommandFailed', {
+      'callId': 'call-2',
+      'command': 'merge',
+      'reason': 'merge_same_number',
+    }, VpAlerts.microphoneChannel);
     await native('onCommandFailed', {'callId': 'call-1', 'command': 'dance'}, VpAlerts.microphoneChannel);
     await native('onMicrophoneNeeded', null, VpAlerts.microphoneChannel);
     await pumpEventQueue();
-    expect([for (final f in failures) (f.callId, f.command)], [('call-1', VpCommand.resume)]);
+    expect(
+      [for (final f in failures) (f.callId, f.command, f.reason)],
+      [('call-1', VpCommand.resume, null), ('call-2', VpCommand.merge, VpMergeRefusal.sameNumber)],
+    );
     expect(microphone, 1, reason: 'both listen on one channel');
     await sub.cancel();
     await alerts.close();

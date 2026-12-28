@@ -9,6 +9,7 @@ import 'package:vp_linphone/vp_linphone.dart'
 
 import '../../api/models/caller_id.dart';
 import '../../calls/call_actions.dart';
+import '../../calls/calls_together.dart';
 import '../../calls/directory.dart';
 import '../../calls/me_state.dart';
 import '../../calls/numbers.dart';
@@ -93,40 +94,75 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     final live = connected || held || call.state == CallState.heldByRemote;
     final transfer = book.transfer;
     final isConsult = transfer != null && transfer.$2 == call.id;
+    ref.watch(callsTogetherProvider);
+    final together = ref.read(callsTogetherProvider.notifier);
+    final merged = {for (final c in together.withCall(call.id)) c.id};
+    final mergedLarge = merged.isNotEmpty && _large(context);
 
+    final avatar = FittedBox(child: CallAvatar(name: local, size: 96));
+    final title = Semantics(
+      header: true,
+      child: VpWordSafeText(
+        callTitle(call, local),
+        textAlign: TextAlign.center,
+        style: callName,
+      ),
+    );
     // Hang up stays put above the system bar. On a small phone the gaps and
     // the avatar give way, so every control shows without a scroll; only
     // large text still scrolls.
     final column = CallBody(
       side: 28,
+      // Clear of what scrolls: an End that is half out of view must not be a
+      // finger's width from the button that ends the call for everybody.
+      above: mergedLarge ? 16 : 0,
       pinned: CallTapGuard(
         key: ValueKey(call.id),
         waits: widget.afterAnother,
         child: CallControl(
           label: '',
           semanticLabel: 'Hang up',
+          semanticHint: switch (merged.length) {
+            0 => null,
+            2 => 'Ends the call with both of them',
+            final n => 'Ends the call with all $n of them',
+          },
           icon: VpIcon.phone,
           rotate: true,
           size: 78,
           iconSize: 30,
           background: VpCallColours.hangUp,
           iconColour: VpCallColours.onControl,
-          onPressed: () => ref
-              .read(callNoticeProvider.notifier)
-              .guard(() => _engine.hangup(call.id), _hangUpRefused),
+          onPressed: () => together.hangUp(call.id),
         ),
       ),
       children: [
         const VpFit.gap(24, least: 8),
         for (final o in others) ...[
           _HeldBar(
+            // A caller who leaves must not hand a screen reader's focus, and with it
+            // End, to the next one.
+            key: ValueKey(o.id),
             call: o,
             matcher: matcher,
             isTransfer: isConsult && o.id == transfer.$1,
             // Only a merge has two live calls.
             isMerged: connected,
+            canEnd: merged.contains(o.id),
           ),
           const VpFit.gap(10, least: 6),
+        ],
+        // Both callers and their Ends come first, in view without a scroll and
+        // far from Hang up.
+        if (mergedLarge) ...[
+          title,
+          const SizedBox(height: 6),
+          _EndOne(
+            key: ValueKey(call.id),
+            call: call,
+            name: callTitle(call, local),
+          ),
+          const VpFit.gap(16, least: 10),
         ],
         Text(
           _lineCalled(call, book),
@@ -140,18 +176,26 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           VpFit(
             least: 48,
             most: 96,
-            child: FittedBox(child: CallAvatar(name: local, size: 96)),
+            child: merged.isEmpty || mergedLarge
+                ? avatar
+                // Beside the caller, where it takes no height from the controls.
+                : Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      avatar,
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _EndOne(
+                          key: ValueKey(call.id),
+                          call: call,
+                          name: callTitle(call, local),
+                        ),
+                      ),
+                    ],
+                  ),
           ),
         ],
-        const VpFit.gap(10 + 8, least: 4),
-        Semantics(
-          header: true,
-          child: VpWordSafeText(
-            callTitle(call, local),
-            textAlign: TextAlign.center,
-            style: callName,
-          ),
-        ),
+        if (!mergedLarge) ...[const VpFit.gap(10 + 8, least: 4), title],
         if (callSubtitle(call, local) case final sub?) ...[
           const VpFit.gap(10, least: 2),
           Text(sub, style: callText(16, colour: VpCallColours.soft)),
@@ -345,7 +389,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     final route = audio?.route ?? AudioRoute.earpiece;
     final routes =
         audio?.available ?? const {AudioRoute.earpiece, AudioRoute.speaker};
-    final speakerOn = route != AudioRoute.earpiece;
+    final speakerOn = route == AudioRoute.speaker;
     final simpleRoutes = routes.difference({
       AudioRoute.earpiece,
       AudioRoute.speaker,
@@ -367,12 +411,11 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
       ),
       CallControl(label: 'Keypad', icon: VpIcon.keypad, onPressed: onKeypad),
       CallControl(
-        label: 'Speaker',
+        // With a headset or a car it opens the list, and says where the call plays.
+        label: simpleRoutes ? 'Speaker' : audioRouteName(route),
         icon: VpIcon.speaker,
         on: speakerOn,
-        semanticLabel: simpleRoutes
-            ? 'Speaker'
-            : 'Audio: ${audioRouteName(route)}',
+        semanticLabel: simpleRoutes ? null : 'Audio: ${audioRouteName(route)}',
         // One route (an iPad has no earpiece): nothing to change to.
         onPressed: routes.length == 1
             ? null
@@ -390,7 +433,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
         icon: VpIcon.hold,
         on: held,
         onPressed: connected
-            ? () => notice.guard(() => engine.hold(call.id), holdRefused)
+            ? () => ref.read(callsTogetherProvider.notifier).hold(call.id)
             : held
             ? () => notice.guard(() => engine.resume(call.id), resumeRefused)
             : null,
@@ -493,7 +536,6 @@ const transferRefused =
 const transferNotYet =
     "The transfer hasn't gone through yet. The caller is still on hold.";
 const _routeRefused = "Couldn't change where the call plays.";
-const _hangUpRefused = "Couldn't hang up. Try again.";
 const _keyRefused = "Couldn't send that key.";
 
 /// Why a merge was refused, from the engine's [reason]. Trying again helps only
@@ -526,7 +568,7 @@ String? lateFailureText(
       other ? "Couldn't take the other call off hold." : resumeRefused,
     VpCommand.transfer =>
       held ? transferRefused : "The transfer didn't go through.",
-    VpCommand.merge => calls.length < 2 ? null : mergeRefused,
+    VpCommand.merge => calls.length < 2 ? null : mergeRefusedText(f.reason),
   };
 }
 
@@ -580,15 +622,21 @@ Future<void> showAudioRouteSheet(
   ),
 );
 
+/// Text too large for an End beside something else.
+bool _large(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(10) > 13;
+
 /// The other call: on hold, with a tap to swap to it. Merged, both are connected,
 /// and a tap only shows it, as it does a live call from the screen of the one on
 /// hold.
 class _HeldBar extends ConsumerWidget {
   const _HeldBar({
+    super.key,
     required this.call,
     required this.matcher,
     required this.isTransfer,
     required this.isMerged,
+    required this.canEnd,
   });
   final CallSnapshot call;
   final ContactMatcher matcher;
@@ -596,6 +644,9 @@ class _HeldBar extends ConsumerWidget {
 
   /// With the call on the screen, if this one is live.
   final bool isMerged;
+
+  /// Merged with the call on the screen: it can be ended by itself.
+  final bool canEnd;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -614,7 +665,10 @@ class _HeldBar extends ConsumerWidget {
         ? '$name · calling'
         : '$name · on hold';
     final action = live ? 'Show' : 'Swap';
-    return Semantics(
+    // Large text with an End: the name has the bar to itself, on two lines if
+    // it needs them, and how the call stands is under it.
+    final stacked = canEnd && _large(context);
+    final bar = Semantics(
       button: true,
       label: live ? '$text. Show this call' : '$text. Swap to this call',
       excludeSemantics: true,
@@ -629,35 +683,97 @@ class _HeldBar extends ConsumerWidget {
             // 48 px to touch on both phones; larger text makes it higher.
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              children: [
-                VpSvgIcon(
-                  live || calling ? VpIcon.phone : VpIcon.hold,
-                  size: 18,
-                  colour: VpCallColours.muted,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: callText(13, colour: VpCallColours.muted),
+            child: stacked
+                ? _stacked(context, name, text.substring(name.length), action)
+                : Row(
+                    children: [
+                      VpSvgIcon(
+                        live || calling ? VpIcon.phone : VpIcon.hold,
+                        size: 18,
+                        colour: VpCallColours.muted,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: callText(13, colour: VpCallColours.muted),
+                        ),
+                      ),
+                      Text(
+                        action,
+                        style: callText(
+                          13,
+                          weight: FontWeight.w700,
+                          colour: VpCallColours.wave,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                Text(
-                  action,
-                  style: callText(
-                    13,
-                    weight: FontWeight.w700,
-                    colour: VpCallColours.wave,
-                  ),
-                ),
-              ],
-            ),
           ),
         ),
       ),
+    );
+    if (!canEnd) return bar;
+    // Large text: beside the name it would leave nothing of it.
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          bar,
+          const SizedBox(height: 6),
+          _EndOne(call: call, name: name),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: bar),
+        const SizedBox(width: 8),
+        _EndOne(call: call, name: name),
+      ],
+    );
+  }
+
+  /// [state] as it follows the name on one line: " · on this call".
+  Widget _stacked(
+    BuildContext context,
+    String name,
+    String state,
+    String action,
+  ) {
+    // As headings: at twice its size a name is easy to read, and the other
+    // caller and both Ends still fit on a small phone.
+    final scaler = vpHeadScaler(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        VpWordSafeText(
+          name,
+          maxLines: 2,
+          style: callText(13, weight: FontWeight.w700),
+        ),
+        Wrap(
+          spacing: 12,
+          children: [
+            Text(
+              state.replaceFirst(' · ', ''),
+              textScaler: scaler,
+              style: callText(13, colour: VpCallColours.muted),
+            ),
+            Text(
+              action,
+              textScaler: scaler,
+              style: callText(
+                13,
+                weight: FontWeight.w700,
+                colour: VpCallColours.wave,
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -678,6 +794,50 @@ class _HeldBar extends ConsumerWidget {
       if (call.state == CallState.heldByMe) await engine.resume(call.id);
     }, "Couldn't swap calls. Try again.");
     if (swapped && context.mounted) backToCall(context, ref, call.id);
+  }
+}
+
+/// The small End beside each caller of a merged call.
+class _EndOne extends ConsumerWidget {
+  const _EndOne({super.key, required this.call, required this.name});
+  final CallSnapshot call;
+  final String name;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    void end() => ref.read(callsTogetherProvider.notifier).endOne(call.id);
+    return Semantics(
+      button: true,
+      label: 'End call with $name',
+      excludeSemantics: true,
+      onTap: end,
+      child: Material(
+        color: VpCallColours.hangUp,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: end,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48, minWidth: 56),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                'End',
+                // As the words on every button.
+                textScaler: vpHeadScaler(context),
+                style: callText(
+                  13,
+                  weight: FontWeight.w700,
+                  colour: VpCallColours.onControl,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

@@ -23,7 +23,8 @@ String melb(int day, int hour, int minute) => DateTime.utc(
 
 final avaId = uid(0xa, 202);
 
-const support = {'name': 'Demo Telco', 'phone': '+61355504000'};
+// The number as a provider types it: the app shows it as it is.
+const support = {'name': 'Demo Telco', 'phone': '03 5550 4000'};
 
 Map<String, Object?> me({required String status}) => {
   'userId': avaId,

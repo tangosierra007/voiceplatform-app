@@ -29,6 +29,41 @@ abstract final class PushChannel {
     }
   }
 
+  /// Whether iOS's screen has a call of ours (`hasPushedCall`), also one whose INVITE
+  /// isn't here yet. False without the native side.
+  static Future<bool> hasPushedCall() async {
+    try {
+      return await const MethodChannel(name).invokeMethod<bool>('hasPushedCall') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether iOS has the app anywhere but in front (`inBackground`): inactive counts
+  /// as the background too (`AppFront.isAway`). iOS is asked, since Flutter has no
+  /// state yet, or not the right one, when iOS started the app there.
+  ///
+  /// False when there is no answer, or no native side: somebody may be using the
+  /// app, and waiting for ever there would be worse than one refresh too early.
+  static Future<bool> inBackground() async {
+    try {
+      return await const MethodChannel(name).invokeMethod<bool>('inBackground') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Registers with the account kept for pushes, if it is this device's
+  /// (`registerStored`). False when there is none, it was refused a short time
+  /// ago, or there is no native side.
+  static Future<bool> registerStored(String deviceId) async {
+    try {
+      return await const MethodChannel(name).invokeMethod<bool>('registerStored', {'deviceId': deviceId}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// A line for the engine's call log (`logLine`), which "Send call logs to
   /// support" sends. The caller keeps personal things out of it; the log's
   /// scrubber is only the second net. [signingIn]: of someone signing in, so it is

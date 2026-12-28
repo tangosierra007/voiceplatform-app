@@ -178,6 +178,7 @@ final class CallSnapshot {
     this.incoming,
     this.endReason,
     this.callerApplied,
+    this.merged = false,
   });
 
   /// Engine-local call id, stable for the life of the call.
@@ -206,6 +207,11 @@ final class CallSnapshot {
   /// 200 (follow-up 51). Null until the platform says, and on an incoming
   /// call. The in-call screen shows this, never what the user asked for.
   final String? callerApplied;
+
+  /// In a local 3-way ([CallEngine.merge]) with the other calls that say so, on
+  /// hold or not. The engine says it, also of a merge made on the phone's own call
+  /// screen.
+  final bool merged;
 }
 
 /// Engine-wide audio facts for the in-call screen.

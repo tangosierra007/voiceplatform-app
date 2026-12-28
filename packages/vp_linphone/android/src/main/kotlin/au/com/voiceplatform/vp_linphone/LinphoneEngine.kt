@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -15,6 +16,7 @@ import org.linphone.core.AudioDevice
 import org.linphone.core.AuthInfo
 import org.linphone.core.Call
 import org.linphone.core.CallParams
+import org.linphone.core.Conference
 import org.linphone.core.Core
 import org.linphone.core.CoreListenerStub
 import org.linphone.core.Factory
@@ -55,6 +57,23 @@ object LinphoneEngine {
     private const val UNREGISTER_TIMEOUT_MS = 5000L
     private const val INSECURE_RETRY_MS = 1000L
 
+    private const val REGISTER_OUT_MS = 5_000L
+
+    /** For the 480 to a ringing call before the Core stops: one round trip. */
+    private const val REFUSAL_FLUSH_MS = 500L
+
+    /** An incoming call's states before its 200. */
+    private val UNANSWERED = setOf(
+        Call.State.IncomingReceived,
+        Call.State.PushIncomingReceived,
+        Call.State.IncomingEarlyMedia,
+        Call.State.EarlyUpdatedByRemote,
+        Call.State.EarlyUpdating,
+    )
+
+    /** Longer than the edge holds a call for a phone it woke (8 s). */
+    private const val SETTLED_MS = 30_000L
+
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArraySet<Listener>()
     val scrubber = LogScrubber()
@@ -64,6 +83,16 @@ object LinphoneEngine {
     private var account: Account? = null
     /** What [account] was registered with; read only while [account] is set. */
     private var accountBinding: AccountSetup.Binding? = null
+
+    /**
+     * What the account was registered with, and when the edge last took it
+     * ([AccountSetup.keepsRunning]). By the clock that goes on while the phone sleeps.
+     */
+    private var running: AccountRecord? = null
+    private var registeredAtMs: Long? = null
+
+    /** When the last register with credentials went out ([registerIsOut]). */
+    private var registerSentAtMs: Long? = null
     private var authInfo: AuthInfo? = null
     private var domain: String? = null
     private var service: EngineService? = null
@@ -92,13 +121,37 @@ object LinphoneEngine {
         var hdrRepeat: String? = null
         var hdrLastAnswered: String? = null
         var hdrCallerApplied: String? = null
+        var saidMerged = false
+        /** [MergeHold.isOn] as last told. */
+        var saidHold = false
+        var isMuted = false
+        /** What Telecom last heard. */
+        var told: CallStateMsg? = null
+        val mergeHold = MergeHold()
         var announced = false
         var answering = false
         val retry = MediaSecurity.Retry()
     }
 
     private val calls = LinkedHashMap<String, Tracked>()
+
+    /** An emergency number is among the calls, or was since there last were none. As in the app (calls_together.dart). */
+    private var emergencySeen = false
+
+    /** While a merge is being made, its conference may not have us in it yet. */
+    private var merging = false
+
+    private val oneActive = OneActive()
+
+    /** For tests off the phone: every state that Telecom hears. */
+    internal var telecomTold: ((CallMsg) -> Unit)? = null
     private val idByPointer = HashMap<Long, String>()
+
+    /** Second INVITEs of a call that is here, being ended: nobody hears of them ([endCopy]). */
+    private val copies = HashMap<Long, Call>()
+
+    /** The SIP Call-IDs of calls answered, declined or ended here, and when ([SETTLED_MS]). */
+    private val settled = LinkedHashMap<String, Long>()
 
     /** Keypad tones, one key at a time so none is lost ([EngineTones]). */
     private val tones = EngineTones(
@@ -280,6 +333,8 @@ object LinphoneEngine {
         val c = core ?: return
         main.removeCallbacks(levelTick)
         c.removeListener(coreListener)
+        refuseRinging(c)
+        // Only what was answered is left, or is our own: BYE or CANCEL.
         c.terminateAllCalls()
         c.stop()
         // The listener is gone, so liblinphone sends no End: tell the app, Telecom
@@ -290,14 +345,34 @@ object LinphoneEngine {
         core = null
         account = null
         authInfo = null
+        running = null
         domain = null
         calls.clear()
         idByPointer.clear()
+        copies.clear()
+        refused.clear()
         scrubber.clearSecrets()
         // No call is left: the screen comes back on (once nothing is at the sensor).
         // After the secrets are cleared, so the lock can never stand in their way.
         updateProximity()
         log("core stopped")
+    }
+
+    /**
+     * 480 before the Core stops, and up to [REFUSAL_FLUSH_MS] for it to leave:
+     * the edge's ACK releases the call. A sign-out waits no longer than that.
+     */
+    private fun refuseRinging(c: Core) {
+        declineRinging()
+        // A second INVITE on its way out isn't tracked.
+        copies.values.filter { isUnanswered(it) }.forEach { it.decline(Reason.Busy) }
+        if (refused.isEmpty()) return
+        val until = SystemClock.elapsedRealtime() + REFUSAL_FLUSH_MS
+        while (refused.values.any { it.state != Call.State.Released } && SystemClock.elapsedRealtime() < until) {
+            c.iterate()
+            Thread.sleep(10)
+        }
+        log("ringing calls refused before the core stops")
     }
 
 
@@ -478,6 +553,7 @@ object LinphoneEngine {
             r.authUsername, r.password, r.domain, r.outboundProxy, r.displayName, r.expiresSeconds, r.instanceId,
             r.pushProvider, r.pushPrid, r.pushParam,
         )
+        running = r
     }
 
     /**
@@ -486,22 +562,35 @@ object LinphoneEngine {
      * (Q356-1). The password stays on this side; the issue time is kept as
      * it was, so the 7 days run from the POST. New push params replace the
      * kept ones when given. False when no account is kept (or it can't be
-     * read): the app asks the API then.
+     * read), or the edge has refused it, also by a push with the app closed:
+     * the app asks the API then.
      */
     fun registerKept(pushProvider: String?, pushPrid: String?, pushParam: String?): Boolean {
         val ctx = appContext ?: return false
         val store = CredentialStore(ctx)
         val kept = runCatching { store.load() }.getOrNull() ?: return false
+        if (kept.refusedAtMillis != null) {
+            log("the kept account was refused: not used")
+            return false
+        }
         val next = AccountSetup.withPush(kept, pushProvider, pushPrid, pushParam)
         if (next != kept) {
             runCatching { store.save(next) }.onFailure { e -> log("push params not kept: ${e.javaClass.simpleName}") }
         }
         // After a sign-out the log stays shut until an account registers.
         logFile?.open()
+        val ago = registeredAtMs?.let { SystemClock.elapsedRealtime() - it }
+        val ok = pendingUnregister == null && core?.isNetworkReachable == true && account?.state == RegistrationState.Ok
+        if (AccountSetup.keepsRunning(running, next, ok, ago, hold.held)) {
+            log("the kept account runs already: kept as it is")
+            emitRegistration(currentRegistration())
+            return true
+        }
         registerNow(
             next.authUsername, next.password, next.domain, next.outboundProxy, next.displayName,
             next.expiresSeconds, next.instanceId, next.pushProvider, next.pushPrid, next.pushParam,
         )
+        running = next
         log("registered with the kept account")
         return true
     }
@@ -519,6 +608,8 @@ object LinphoneEngine {
         pushParam: String?,
     ) {
         requireCore()
+        registeredAtMs = null
+        registerSentAtMs = SystemClock.elapsedRealtime()
         val plan = AccountSetup.plan(authUsername, sipDomain, outboundProxy)
             ?: throw VpFlutterError("invalid_state", "Bad SIP account: identity or outbound proxy")
         val uuid = Rules.instanceUuid(instanceId)
@@ -636,6 +727,8 @@ object LinphoneEngine {
     fun updatePush(provider: String, prid: String, param: String) {
         val acc = account ?: throw VpFlutterError("not_registered", "No account")
         scrubber.addSecret(prid)
+        running = running?.copy(pushProvider = provider, pushPrid = prid, pushParam = param)
+        registeredAtMs = null
         // A held account isn't touched: new Contact params would send its
         // refused password again. The store keeps the new token either way.
         val refreshed = hold.refreshUnlessHeld {
@@ -652,6 +745,7 @@ object LinphoneEngine {
     }
 
     fun unregister(done: () -> Unit) {
+        declineRinging(Mapping.LocalIntent.HANGUP)
         appContext?.let { forgetLocalData(it) }
         val c = core
         val acc = account
@@ -712,6 +806,7 @@ object LinphoneEngine {
         authInfo?.let { c.removeAuthInfo(it) }
         c.clearAllAuthInfo()
         account = null
+        running = null
         authInfo = null
         hold.onNewAccount()
         scrubber.clearSecrets()
@@ -734,6 +829,27 @@ object LinphoneEngine {
 
     private fun emitRegistration(event: RegistrationMsg) = listeners.forEach { it.onRegistration(event) }
 
+    /** With the stored account, if it is still the one that was refused or taken. */
+    private fun keepRefusal(at: Long?) {
+        val password = running?.password ?: return
+        running = running?.copy(refusedAtMillis = at)
+        val ctx = appContext ?: return
+        runCatching {
+            val store = CredentialStore(ctx)
+            store.load()?.takeIf { it.password == password }?.let { store.save(it.copy(refusedAtMillis = at)) }
+        }.onFailure { e -> log("time of the refusal not kept: ${e.javaClass.simpleName}") }
+    }
+
+    /**
+     * A REGISTER of the last seconds has no answer yet. An older one doesn't
+     * count: its connection may have died while the phone slept.
+     */
+    private fun registerIsOut(acc: Account): Boolean {
+        if (acc.state != RegistrationState.Progress) return false
+        val sent = registerSentAtMs ?: return false
+        return SystemClock.elapsedRealtime() - sent < REGISTER_OUT_MS
+    }
+
     private fun onRegistrationState(acc: Account, state: RegistrationState) {
         if (acc != account && pendingUnregister == null) return
         val event = when (state) {
@@ -741,7 +857,11 @@ object LinphoneEngine {
             RegistrationState.Progress -> RegistrationMsg(RegStateMsg.PROGRESS)
             RegistrationState.Ok -> {
                 appContext?.let { VpPush.get(it).onRegistered() }
-                if (acc == account) hold.onRegistered()
+                if (acc == account) {
+                    hold.onRegistered()
+                    registeredAtMs = SystemClock.elapsedRealtime()
+                    if (running?.refusedAtMillis != null) keepRefusal(null)
+                }
                 RegistrationMsg(RegStateMsg.OK, sipCode = 200)
             }
             RegistrationState.Cleared -> RegistrationMsg(RegStateMsg.CLEARED)
@@ -756,6 +876,7 @@ object LinphoneEngine {
                 // new credentials. Network, timeout and TLS failures are
                 // retried as before.
                 if (acc == account && pendingUnregister == null && hold.onFailed(failure, sipCode)) {
+                    keepRefusal(System.currentTimeMillis())
                     log("registration refused ($code): held until new credentials")
                 }
                 RegistrationMsg(RegStateMsg.FAILED, failure, sipCode)
@@ -918,9 +1039,26 @@ object LinphoneEngine {
     fun hangup(callId: String) {
         val t = tracked(callId)
         t.intent = Mapping.LocalIntent.HANGUP
-        if (t.state == CallStateMsg.ENDED) return
-        t.call.terminate()
+        endByUser(t)
     }
+
+    /**
+     * BYE, or 486 for a call that isn't answered yet: liblinphone makes 603 of
+     * a terminate then, and a 6xx has the edge cancel the user's other phones.
+     * A 486 that fails is sent again; if it never can be, the edge's own timer
+     * ends the branch.
+     */
+    private fun endByUser(t: Tracked) {
+        if (t.state == CallStateMsg.ENDED) return
+        if (!isUnanswered(t.call)) {
+            t.call.terminate()
+        } else if (t.call.decline(Reason.Busy) != 0) {
+            main.postDelayed({ endByUser(t) }, 1_000)
+        }
+    }
+
+    /** An incoming call without a 200, by liblinphone's own state. */
+    private fun isUnanswered(call: Call): Boolean = call.dir == Call.Dir.Incoming && call.state in UNANSWERED
 
     fun hold(callId: String) {
         val t = tracked(callId)
@@ -928,13 +1066,58 @@ object LinphoneEngine {
         if (t.state != CallStateMsg.CONNECTED && t.state != CallStateMsg.HELD_BY_REMOTE) {
             throw VpFlutterError("invalid_state", "Call is not connected")
         }
+        // liblinphone refuses to pause a call in a conference: hold is leaving it, for
+        // all of them.
+        if (!emergencySeen && mergeOf(t.call) == MergeState.JOINED) {
+            if (t.call.conference?.leave() != 0) throw VpFlutterError("invalid_state", "Hold failed")
+            return emitMerges()
+        }
         if (t.call.pause() != 0) throw VpFlutterError("invalid_state", "Hold failed")
     }
 
     fun resume(callId: String) {
         val t = tracked(callId)
         if (t.state != CallStateMsg.HELD_BY_ME) throw VpFlutterError("invalid_state", "Call is not on hold")
+        if (t.mergeHold.isOn) return resumeMerge(t)
         if (t.call.resume() != 0) throw VpFlutterError("invalid_state", "Resume failed")
+    }
+
+    /** Out of a hold that liblinphone doesn't show: back in a merge with everybody, or this one alone. */
+    private fun resumeMerge(t: Tracked) {
+        if (mergeOf(t.call) == MergeState.LEFT) {
+            if (t.call.conference?.enter() != 0) throw VpFlutterError("invalid_state", "Resume failed")
+            // One that never came back for the merge: they are resumed together.
+            calls.values.filter { isMerged(it.call) && it.call.state == Call.State.Paused }.forEach { it.call.resume() }
+            // A conference forgets its device when we leave it.
+            telecomAudio?.let { followTelecom(it.route) }
+            othersGiveWay(t)
+        } else {
+            othersGiveWay(t)
+            t.mergeHold.over()
+        }
+        emitMerges()
+    }
+
+    /**
+     * [t] has the sound now. liblinphone asks the call that had it to pause, and goes on
+     * when that is refused ([enter][Conference.enter]): a call that is still coming back
+     * would then hear us as well.
+     */
+    private fun othersGiveWay(t: Tracked) {
+        if (emergencySeen) return
+        for (o in calls.values.toList()) {
+            if (o === t || o.state != CallStateMsg.CONNECTED && o.state != CallStateMsg.HELD_BY_REMOTE) continue
+            when (mergeOf(o.call)) {
+                MergeState.JOINED -> if (!isMerged(t.call)) o.call.conference?.leave()
+                MergeState.LEFT -> {}
+                MergeState.NONE -> if (o.call.pause() != 0) holdLater(o)
+            }
+        }
+    }
+
+    private fun holdLater(t: Tracked) {
+        log("call ${t.id} can't be held in ${t.call.state}: its microphone is off until it can")
+        t.mergeHold.want()
     }
 
     fun setMuted(muted: Boolean) {
@@ -1020,25 +1203,101 @@ object LinphoneEngine {
             throw VpFlutterError("invalid_state", it)
         }
         val (first, second) = if (plan.reversed) b to a else a to b
-        if (existing != null) {
-            val other = if (a.call.conference == null) a.call else b.call
-            if (existing.addParticipant(other) != 0) throw VpFlutterError("invalid_state", "Merge failed")
-        } else {
-            val params = c.createConferenceParams(null)
-            params.isVideoEnabled = false
-            params.isAudioEnabled = true
-            params.isLocalParticipantEnabled = true
-            val conference = c.createConferenceWithParams(params)
-                ?: throw VpFlutterError("invalid_state", "Merge failed")
-            // One call at a time, each 0 on success, as above. The plural
-            // addParticipants passes liblinphone's bool straight through (1 on
-            // success), so `!= 0` threw on every merge that worked (3423 item 1).
-            // liblinphone's plural adds the calls one by one too.
-            for (call in arrayOf(first.call, second.call)) {
-                if (conference.addParticipant(call) != 0) throw VpFlutterError("invalid_state", "Merge failed")
+        merging = true
+        try {
+            if (existing != null) {
+                val other = if (a.call.conference == null) a.call else b.call
+                if (existing.addParticipant(other) != 0) throw VpFlutterError("invalid_state", "Merge failed")
+            } else {
+                val params = c.createConferenceParams(null)
+                params.isVideoEnabled = false
+                params.isAudioEnabled = true
+                params.isLocalParticipantEnabled = true
+                val conference = c.createConferenceWithParams(params)
+                    ?: throw VpFlutterError("invalid_state", "Merge failed")
+                // One call at a time, each 0 on success, as above. The plural
+                // addParticipants passes liblinphone's bool straight through (1 on
+                // success), so `!= 0` threw on every merge that worked (3423 item 1).
+                // liblinphone's plural adds the calls one by one too.
+                for (call in arrayOf(first.call, second.call)) {
+                    if (conference.addParticipant(call) != 0) throw VpFlutterError("invalid_state", "Merge failed")
+                }
             }
+            // Two that were both on hold: nobody has taken us in. As on the iPhone.
+            if (!emergencySeen) first.call.conference?.let { if (!it.isIn) it.enter() }
+        } finally {
+            merging = false
         }
         log("merge ${a.id} ${b.id}")
+        emitMerges()
+    }
+
+    /**
+     * In the conference this phone mixes. The first test is liblinphone's own: a
+     * call that has come out of a conference may still name it. As on the iPhone.
+     */
+    private fun isMerged(call: Call): Boolean =
+        call.params.localConferenceMode && call.conference?.state == Conference.State.Created
+
+    private fun mergeOf(call: Call): MergeState = when {
+        !isMerged(call) -> MergeState.NONE
+        merging || call.conference?.isIn == true -> MergeState.JOINED
+        else -> MergeState.LEFT
+    }
+
+    private fun followMerge(t: Tracked) {
+        val pause = t.mergeHold.follow(mergeOf(t.call), t.call.state, emergencySeen)
+        // Apart from the user's own Mute, which is the Core's.
+        if (t.isMuted != t.mergeHold.isMuted) {
+            t.isMuted = t.mergeHold.isMuted
+            t.call.microphoneMuted = t.isMuted
+        }
+        // Not from inside liblinphone's callback.
+        if (pause) main.post { pauseHeld(t) }
+    }
+
+    private fun pauseHeld(t: Tracked) {
+        if (stateIfUp(t) != Call.State.StreamsRunning || !t.mergeHold.isMuted || t.call.pause() == 0) return
+        main.postDelayed({ pauseHeld(t) }, 1_000)
+    }
+
+    /**
+     * What changes without a state of liblinphone's: who is in a merge, that we have left
+     * it or are back, and a hold that waits. [but] is told by its own change. All of them
+     * first, and then the news: Telecom hears of the whole.
+     */
+    private fun emitMerges(but: Tracked? = null) {
+        val changed = calls.values.filter { t ->
+            if (t === but || t.state == CallStateMsg.ENDED) return@filter false
+            followMerge(t)
+            val state = if (t.mergeHold.isOn == t.saidHold || t.transferring) t.state else Mapping.callState(t.call.state)?.let(t.mergeHold::shown) ?: t.state
+            // Its own change to ended is still to come.
+            if (state == CallStateMsg.ENDED || state == t.state && isMerged(t.call) == t.saidMerged) return@filter false
+            t.state = state
+            true
+        }
+        changed.forEach(::emitCall)
+    }
+
+    /** From a headset or a car: a merged call ends for everybody, as with the app's Hang up. */
+    private fun hangupFromOutside(callId: String) {
+        val merged = calls.values.filter { it.state != CallStateMsg.ENDED && isMerged(it.call) }.map { it.id }
+        MergeRule.hangUp(callId, merged, emergencySeen).forEach { hangup(it) }
+    }
+
+    /**
+     * From Telecom: a headset, a car, or a mobile call that is answered. It asks once, so
+     * a call that can't be held at this moment is held as soon as it can.
+     */
+    private fun holdFromOutside(callId: String) {
+        try {
+            hold(callId)
+        } catch (e: VpFlutterError) {
+            val t = calls[callId]
+            if (emergencySeen || t == null || t.state != CallStateMsg.CONNECTED && t.state != CallStateMsg.HELD_BY_REMOTE) throw e
+            holdLater(t)
+            emitMerges()
+        }
     }
 
     private fun leg(t: Tracked) =
@@ -1103,6 +1362,10 @@ object LinphoneEngine {
             val p = proximity ?: appContext?.let { ProximityScreen.forContext(it) }?.also { proximity = it } ?: return@guarded
             p.update(calls.values.map { it.state }, audioRoute)
         }
+    }
+
+    private fun followTelecom(route: AudioRouteMsg) {
+        runCatching { applyLinphoneRoute(if (route == AudioRouteMsg.CAR) AudioRouteMsg.BLUETOOTH else route) }
     }
 
     private fun emitAudio() {
@@ -1170,8 +1433,8 @@ object LinphoneEngine {
                 when (command) {
                     is EngineCommand.Answer -> answer(command.callId)
                     is EngineCommand.Decline -> decline(command.callId)
-                    is EngineCommand.Hangup -> hangup(command.callId)
-                    is EngineCommand.Hold -> hold(command.callId)
+                    is EngineCommand.Hangup -> hangupFromOutside(command.callId)
+                    is EngineCommand.Hold -> holdFromOutside(command.callId)
                     is EngineCommand.Resume -> resume(command.callId)
                     is EngineCommand.Dtmf -> sendDtmf(command.callId, command.digits)
                 }
@@ -1182,7 +1445,7 @@ object LinphoneEngine {
 
         override fun onTelecomAudio(route: AudioRouteMsg, available: List<AudioRouteMsg>) {
             // Keep liblinphone's devices in step with Telecom's route.
-            runCatching { applyLinphoneRoute(if (route == AudioRouteMsg.CAR) AudioRouteMsg.BLUETOOTH else route) }
+            followTelecom(route)
             val msg = AudioMsg(route, available)
             telecomAudio = msg
             audioRoute = route
@@ -1214,18 +1477,30 @@ object LinphoneEngine {
                 log("push wake no longer wanted")
                 return@requestStart
             }
+            val now = System.currentTimeMillis()
             val acc = account
             if (acc != null) {
-                if (hold.refreshUnlessHeld { acc.refreshRegister() }) {
+                if (registerIsOut(acc)) {
+                    // Refused, it would be refused twice; taken, it brings the call.
+                    log("push wake: a REGISTER is on its way")
+                } else if (hold.refreshUnlessHeld { acc.refreshRegister() }) {
                     log("push wake: registration refreshed")
+                } else if (RegisterHold.mayTryForPush(running?.refusedAtMillis, now)) {
+                    // Still paused, so this one alone goes out.
+                    acc.refreshRegister()
+                    log("push wake: refused a while ago, tried once more")
                 } else {
-                    log("push wake: not refreshed, the edge refused this account's password (held until new credentials)")
+                    log("push wake: not refreshed, the edge refused this account's password a short time ago")
                 }
                 return@requestStart
             }
             val record = CredentialStore(context).load()
             if (record == null) {
                 log("push wake: no stored account")
+                return@requestStart
+            }
+            if (!RegisterHold.mayTryForPush(record.refusedAtMillis, now)) {
+                log("push wake: the stored account was refused a short time ago")
                 return@requestStart
             }
             try {
@@ -1248,7 +1523,9 @@ object LinphoneEngine {
         },
         actions = object : HeadlessCore.Actions {
             override fun stopCore() = this@LinphoneEngine.stopCore()
-            override fun declineCalls() = declineRinging()
+            override fun declineCalls() {
+                declineRinging()
+            }
             override fun hasConnectedCall() = calls.values.any {
                 it.state != CallStateMsg.ENDED && (it.connectedAt != null || it.answering || it.state == CallStateMsg.CONNECTED)
             }
@@ -1262,16 +1539,26 @@ object LinphoneEngine {
     private var backgroundRetried = false
 
     /**
-     * 480 for every call still ringing on this device, before its Core stops:
-     * a bare stop could end them with a 603, which may stop the edge trying
-     * the user's other devices.
+     * 480 for every call nobody has answered on this device, before its Core
+     * stops: a bare stop ends them with a 603, and a 6xx has the edge cancel
+     * the user's other devices. This phone is going away, and 486 is the user's
+     * own no; the platform treats both as busy today, so nothing depends on it.
      */
-    private fun declineRinging() {
-        for (t in calls.values) {
-            if (t.state != CallStateMsg.INCOMING) continue
-            t.call.decline(Reason.TemporarilyUnavailable)
+    private fun declineRinging(intent: Mapping.LocalIntent? = null) {
+        for (t in calls.values.toList()) {
+            val ptr = t.call.nativePointer
+            if (t.state == CallStateMsg.ENDED || ptr in refused || !isUnanswered(t.call)) continue
+            if (t.intent == null) t.intent = intent
+            if (t.call.decline(Reason.TemporarilyUnavailable) == 0) {
+                refused[ptr] = t.call
+            } else {
+                logLine("ERROR", "call ${t.id} could not be refused")
+            }
         }
     }
+
+    /** Refused by [declineRinging], by native pointer, until the Core stops or they are released. */
+    private val refused = mutableMapOf<Long, Call>()
 
     /**
      * After a phone restart or an app update ([ReregisterWorker]): register
@@ -1298,6 +1585,13 @@ object LinphoneEngine {
             stopped = lifecycle.state == EngineLifecycle.State.STOPPED,
             running = lifecycle.state == EngineLifecycle.State.RUNNING && service != null,
         )
+        if (account == null && record != null &&
+            !RegisterHold.mayTryForPush(record.refusedAtMillis, System.currentTimeMillis())
+        ) {
+            log("background registration: the stored account was refused a short time ago")
+            done(BackgroundRegistration.Outcome.REFUSED)
+            return
+        }
         when (val plan = BackgroundRegistration.plan(record, store.exists(), engine, fcmToken)) {
             BackgroundRegistration.Plan.NoAccount -> done(BackgroundRegistration.Outcome.NO_ACCOUNT)
             BackgroundRegistration.Plan.Unreadable -> {
@@ -1335,7 +1629,7 @@ object LinphoneEngine {
                     updatePush(r.pushProvider, prid, r.pushParam)
                     PushTokenFlag.setUnsent(app)
                 } else {
-                    val acc = account
+                    val acc = account?.takeUnless { registerIsOut(it) }
                     if (acc != null && !hold.refreshUnlessHeld { acc.refreshRegister() }) {
                         log("background registration: not refreshed, the account is held (refused)")
                     }
@@ -1404,6 +1698,9 @@ object LinphoneEngine {
     fun signOutFromPush(context: Context) {
         // A push may arrive with no Flutter running: nothing has attached the log yet.
         attach(context)
+        // The engine stays for a call that is up, not for one that rings.
+        val free = calls.values.none { it.state != CallStateMsg.ENDED && !isUnanswered(it.call) }
+        declineRinging(Mapping.LocalIntent.HANGUP)
         forgetLocalData(context)
         core?.let { dropAccount(it) }
         account = null
@@ -1411,7 +1708,7 @@ object LinphoneEngine {
         scrubber.clearSecrets()
         endBackgroundRefresh(BackgroundRegistration.Outcome.NO_ACCOUNT)
         log("signed out by push: account forgotten, engine stops")
-        if (!hasLiveCall) requestStop(context) {}
+        if (free) requestStop(context) {}
     }
 
     /** After a push wake that brought no call (or `call_cancelled`): stop unless the app started us. */
@@ -1535,6 +1832,7 @@ object LinphoneEngine {
             headerRepeat = t.hdrRepeat,
             headerLastAnswered = t.hdrLastAnswered,
             headerCallerApplied = t.hdrCallerApplied,
+            merged = t.state != CallStateMsg.ENDED && isMerged(call),
         )
     }
 
@@ -1550,21 +1848,83 @@ object LinphoneEngine {
         updateProximity()
     }
 
+    /** [changed], and every call whose state is another for Telecom because of it ([OneActive]). */
+    private fun tellTelecom(changed: Tracked) {
+        val legs = calls.values.map { OneActive.Leg(it.id, it.state, isMerged(it.call)) }
+        for ((id, state) in oneActive.of(legs, emergencySeen)) {
+            val t = calls[id] ?: continue
+            if (t.told == CallStateMsg.ENDED || t !== changed && (t.told == null || t.told == state)) continue
+            t.told = state
+            val msg = snapshot(t).copy(state = state)
+            appContext?.let { TelecomBridge.onSnapshot(it, msg) }
+            telecomTold?.invoke(msg)
+        }
+    }
+
     private fun emitCall(t: Tracked) {
         val msg = snapshot(t)
-        appContext?.let { TelecomBridge.onSnapshot(it, msg) }
+        t.saidMerged = msg.merged
+        t.saidHold = t.mergeHold.isOn
+        emergencySeen = calls.values.any { it.state != CallStateMsg.ENDED } &&
+            (emergencySeen || Rules.isEmergency(msg.remoteNumber))
+        tellTelecom(t)
         updateService()
         // A waiting call rings properly once no other call is up.
         if (msg.state == CallStateMsg.ENDED) appContext?.let { IncomingCallNotifier.ringWaitingCalls(it) }
         listeners.forEach { it.onCall(msg) }
     }
 
+    /**
+     * The edge holds a call for a phone it woke, and forks it again for each
+     * REGISTER in that time. liblinphone answers no 482: it makes a new call of
+     * an INVITE that differs only in its Via branch, and leaves it to the app
+     * (call_get_or_create in callbacks.c). As on the iPhone.
+     */
+    private fun isSecondInvite(call: Call): Boolean {
+        val sipId = call.callLog.callId?.takeIf { it.isNotEmpty() } ?: return false
+        val now = System.nanoTime() / 1_000_000
+        settled.values.removeAll { now - it > SETTLED_MS }
+        return sipId in settled || calls.values.any {
+            it.incoming && it.state != CallStateMsg.ENDED &&
+                it.call.nativePointer != call.nativePointer && it.call.callLog.callId == sipId
+        }
+    }
+
+    /** 486 on its own branch, so the first call goes on. Not from inside liblinphone's callback. */
+    private fun endCopy(call: Call) {
+        val ptr = call.nativePointer
+        // Its earlier states may have tracked it; nobody has heard of it.
+        idByPointer.remove(ptr)?.let { calls.remove(it) }
+        copies[ptr] = call
+        log("a second INVITE of a call that is here: ending it, the first goes on")
+        declineCopy(ptr)
+    }
+
+    private fun declineCopy(ptr: Long, afterMs: Long = 0) {
+        main.postDelayed({
+            val copy = copies[ptr] ?: return@postDelayed
+            if (copy.state != Call.State.IncomingReceived && copy.state != Call.State.IncomingEarlyMedia) return@postDelayed
+            if (copy.decline(Reason.Busy) != 0) declineCopy(ptr, afterMs = 1_000)
+        }, afterMs)
+    }
+
     private fun onCallState(call: Call, state: Call.State) {
+        if (call.nativePointer in copies) {
+            if (state == Call.State.Released) copies.remove(call.nativePointer)
+            return
+        }
+        if ((state == Call.State.IncomingReceived || state == Call.State.IncomingEarlyMedia) &&
+            calls[idByPointer[call.nativePointer]]?.announced != true && isSecondInvite(call)
+        ) {
+            endCopy(call)
+            return
+        }
         val t = track(call)
         log("call ${t.id} $state")
         // On hold, in a transfer or ended: keys still waiting are dropped now.
         tones.onCallChanged(t.id)
         if (state == Call.State.Released) {
+            refused.remove(call.nativePointer)
             calls.remove(t.id)
             idByPointer.remove(call.nativePointer)
             updateService()
@@ -1598,6 +1958,8 @@ object LinphoneEngine {
         var mapped = Mapping.callState(state) ?: return
         if (mapped == CallStateMsg.CONNECTED && t.connectedAt == null) t.connectedAt = System.currentTimeMillis()
         if (t.transferring && mapped != CallStateMsg.ENDED) mapped = CallStateMsg.TRANSFERRING
+        followMerge(t)
+        mapped = t.mergeHold.shown(mapped)
         t.state = mapped
         if (mapped == CallStateMsg.ENDED) {
             val ei = call.errorInfo
@@ -1614,7 +1976,13 @@ object LinphoneEngine {
                 ),
             )
             log("call ${t.id} ended ${t.endReason}")
+            if (t.incoming && (t.intent != null || t.connectedAt != null)) {
+                call.callLog.callId?.takeIf { it.isNotEmpty() }?.let { settled[it] = System.nanoTime() / 1_000_000 }
+            }
         }
+        // First, or Telecom would hear of two active calls: this one may have taken the
+        // sound from a merge.
+        emitMerges(but = t)
         emitCall(t)
     }
 
@@ -1647,9 +2015,10 @@ object LinphoneEngine {
     private fun endInsecureCall(t: Tracked) {
         val call = t.call
         val ending = MediaSecurity.endInsecure(
-            terminate = { call.terminate() },
+            terminate = { if (isUnanswered(call)) call.decline(Reason.Busy) else call.terminate() },
             stateNow = { call.state },
             beforeTerminateAll = {
+                declineRinging()
                 calls.values.filter { it.state != CallStateMsg.ENDED }
                     .forEach { it.intent = Mapping.LocalIntent.INSECURE_MEDIA }
             },

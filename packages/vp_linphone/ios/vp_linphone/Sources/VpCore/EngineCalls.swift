@@ -25,10 +25,15 @@ import Foundation
 
   /// 200 OK, SRTP only.
   func accept() throws
-  /// 486 Busy Here.
+  /// 486 Busy Here: the user doesn't take it.
   func declineBusy() throws
+  /// 480 Temporarily Unavailable: this phone is going away.
+  func declineUnavailable() throws
   /// 302 to `uri`.
   func redirect(to uri: String) throws
+  /// BYE. liblinphone makes 603 of it for an incoming call without a 200, and
+  /// that ends the call on the user's other phones too: only `EngineCalls.leave`
+  /// calls it.
   func terminate() throws
   func pause() throws
   func resume() throws
@@ -106,6 +111,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   public var repeatCount: String?
   public var lastAnswered: String?
   public var callerApplied: String?
+  /// In a merge, live or on hold.
+  public var merged = false
 }
 
 /// The Core and the account, as the calls need them.
@@ -265,6 +272,16 @@ public struct EngineCallSnapshot: Equatable, Sendable {
 
   /// liblinphone has it, so the Core can't be replaced.
   public var hasDialledCall: Bool { calls.contains { $0.state != .ended } }
+
+  /// Every call here is an incoming one that nobody has answered.
+  public var onlyRings: Bool {
+    let live = calls.filter { $0.state != .ended }
+    return waiting == nil && !live.isEmpty && live.allSatisfy(isUnanswered)
+  }
+
+  /// Whether each 480 of `refuseRinging` has reached the edge, as its ACK ends the
+  /// transaction. Read from liblinphone: the engine may be past its delegate.
+  public var refusalsAreOut: Bool { calls.allSatisfy { !$0.leaves480 || $0.leg.state == .released } }
 
   /// liblinphone still has something to send or to wait for.
   public var hasLegs: Bool { !calls.isEmpty }
@@ -679,23 +696,60 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     answerIsSettled(t)
     t.intent = .hangUp
     t.referred = false
+    // Tapped while the answer still waits for the sound.
+    if isUnanswered(t) {
+      if callbackDepth > 0 { return declineSoon(t) }
+      if (try? leave(t)) == nil { declineSoon(t, after: 1) }
+      return
+    }
     // As on Android, a refusal is not an error: the call is ending already.
-    try? perform("Hang up failed", on: t) { try t.leg.terminate() }
+    try? perform("Hang up failed", on: t) { try self.leave(t) }
   }
 
-  /// iOS is ending the app: every call ends here. A ringing one is declined for
+  /// iOS is ending the app: every call ends here. A ringing one is refused for
   /// this phone only, so the others keep ringing.
   public func endAll() {
     endWaiting(.local)
-    for t in calls where t.state != .ended {
-      if t.state == .incoming {
-        t.intent = .decline
-        if (try? t.leg.declineBusy()) != nil { continue }
-      } else {
-        t.intent = .hangUp
-      }
-      try? t.leg.terminate()
+    refuseRinging()
+    for t in calls where t.state != .ended && !isUnanswered(t) {
+      t.intent = .hangUp
+      try? leave(t)
     }
+  }
+
+  /// Before the engine stops, for whatever reason: 480 to each call that nobody has
+  /// answered: the phone is going away, and 486 is the user's own no. The platform
+  /// treats both as busy today, so nothing depends on which it is. True when one was
+  /// sent.
+  @discardableResult public func refuseRinging() -> Bool {
+    var sent = false
+    for t in calls where t.state != .ended && isUnanswered(t) && !t.leaves480 {
+      answerIsSettled(t)
+      t.intent = t.intent ?? .hangUp
+      do {
+        try t.leg.declineUnavailable()
+        t.leaves480 = true
+        sent = true
+      } catch {
+        // The edge's own timer ends the branch: better than a 603.
+        log("call \(t.id) could not be refused", level: "ERROR")
+      }
+    }
+    return sent
+  }
+
+  /// An incoming call without a 200, also one whose answer still waits. By
+  /// liblinphone's own state, not what the app shows.
+  private func isUnanswered(_ t: Tracked) -> Bool {
+    t.incoming && Self.unansweredHere.contains(t.leg.state)
+  }
+  private static let unansweredHere: Set<LpCallState> = [
+    .incomingReceived, .pushIncomingReceived, .incomingEarlyMedia, .earlyUpdatedByRemote, .earlyUpdating,
+  ]
+
+  /// Ends a call, whatever it is at. The one place with a `terminate`.
+  private func leave(_ t: Tracked) throws {
+    if isUnanswered(t) { try t.leg.declineBusy() } else { try t.leg.terminate() }
   }
 
   /// Tapping Hold, Resume, Transfer or Merge quickly one after the other works:
@@ -1067,6 +1121,14 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       t.state = shown
       publish(t)
     }
+    // Two live calls are live before a merge and after it, so no state says it. For
+    // the app only: nothing changes for CallKit.
+    for t in calls where !t.isHidden && t.state != .ended && !t.awaitingMedia {
+      let call = snapshot(t)
+      if call.merged == t.saidMerged { continue }
+      t.saidMerged = call.merged
+      host?.emit(call)
+    }
   }
 
   /// On hold until the sound runs again. An offer on its way, ours or theirs,
@@ -1225,7 +1287,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     let together = { a.leg.merged != .none && b.leg.merged != .none }
     if together() { return try bringBack([a, b]) }
     // Before anything is touched: both calls stay as they are.
-    _ = try mergeOrder(a, b)
+    _ = try mergeOrder(a, b, isNow: false)
     let notMerged = { [weak self] in
       // Posted: it may be a Hold on the other one that stops the merge.
       _ = self?.scheduler.after(0) {
@@ -1245,7 +1307,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       }
       // Merged while this one waited.
       if together() { return try self.bringBack([a, b]) }
-      let order = try self.mergeOrder(a, b)
+      let order = try self.mergeOrder(a, b, isNow: true)
       // Before liblinphone resumes the held one: CallKit answers a plain resume by
       // holding the other call.
       host.merging(callIdA: a.id, callIdB: b.id)
@@ -1268,16 +1330,18 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   }
 
   /// The order the two go in, or a refusal: liblinphone would end one of the calls.
-  private func mergeOrder(_ a: Tracked, _ b: Tracked) throws -> (first: Tracked, second: Tracked) {
-    let isJoining = a.leg.merged != .none || b.leg.merged != .none
-    let isReversed = isJoining ? b.leg.merged != .none : EngineMergeRule.isReversed(a.leg.party, b.leg.party)
-    let order = isReversed ? (first: b, second: a) : (first: a, second: b)
-    let members = isJoining ? calls.filter { $0.state != .ended && $0.leg.merged != .none } : [order.first]
-    if let why = EngineMergeRule.refusal(of: order.second.leg.party, joining: members.map(\.leg.party)) {
+  private func mergeOrder(_ a: Tracked, _ b: Tracked, isNow: Bool) throws -> (first: Tracked, second: Tracked) {
+    let leg = { (t: Tracked) in
+      EngineMergeRule.Leg(id: t.id, party: t.leg.party, inConference: t.leg.merged != .none, ended: t.state == .ended)
+    }
+    let plan = EngineMergeRule.plan(leg(a), leg(b), all: calls.map(leg))
+    // Once for each merge: at the tap only when it's refused there.
+    if isNow || plan.refusal != nil { log("merge \(a.id) \(b.id) check: \(plan.log)") }
+    if let why = plan.refusal {
       log("merge \(a.id) \(b.id) refused: \(why)")
       throw VpEngineError.invalidState(why)
     }
-    return order
+    return plan.reversed ? (first: b, second: a) : (first: a, second: b)
   }
 
   /// Merged already. One that is on hold, or whose far end refused to come back for
@@ -1486,6 +1550,11 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   private func declineSoon(_ t: Tracked, after seconds: TimeInterval = 0) {
     _ = scheduler.after(seconds) { [weak self, weak t] in
       guard let self, let t, t.state != .ended, self.calls.contains(where: { $0 === t }) else { return }
+      // Its answer went out after all.
+      if t.intent == .hangUp, !self.isUnanswered(t) {
+        try? self.leave(t)
+        return
+      }
       if (try? t.leg.declineBusy()) == nil { self.declineSoon(t, after: 1) }
     }
   }
@@ -1585,7 +1654,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     t.ending = true
     _ = scheduler.after(seconds) { [weak self, weak t] in
       guard let self, let t, t.state != .ended, self.calls.contains(where: { $0 === t }) else { return }
-      if (try? t.leg.terminate()) != nil { return }
+      if (try? self.leave(t)) != nil { return }
       t.ending = false
       self.endSoon(t, after: 1)
     }
@@ -1696,6 +1765,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     var redirected = false
     var refusingRedirects = false
     var ending = false
+    /// It got 480, as the engine stops.
+    var leaves480 = false
     /// Connected, and the app hasn't heard.
     var awaitingMedia = false
     /// Once a key has been pressed.
@@ -1710,6 +1781,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     var saidConnecting = false
     var saidConnected = false
     var saidHeld = false
+    var saidMerged = false
 
     lazy var enforcer = MediaSecurity.Enforcer(call: self, scheduler: owner.scheduler)
 
@@ -1736,9 +1808,10 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     func markAllInsecure() {
       for t in owner.calls where t.state != .ended { t.intent = .insecureMedia }
     }
-    func terminate() -> Bool { (try? leg.terminate()) != nil }
+    func terminate() -> Bool { (try? owner.leave(self)) != nil }
     func terminateAll() -> Bool {
       guard let host = owner.host else { return false }
+      owner.refuseRinging()
       return (try? host.terminateAll()) != nil
     }
     func insecureEnding(_ ending: MediaSecurity.Ending) {
@@ -1809,6 +1882,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   private func publish(_ t: Tracked) {
     if t.isHidden { return }
     let call = snapshot(t)
+    t.saidMerged = call.merged
     report(t, call)
     host?.callsChanged()
     if !t.awaitingMedia { host?.emit(call) }
@@ -1862,7 +1936,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       alsoRinging: t.alsoRinging,
       repeatCount: t.repeatCount,
       lastAnswered: t.lastAnswered,
-      callerApplied: t.callerApplied)
+      callerApplied: t.callerApplied,
+      merged: !ended && t.leg.merged != .none)
   }
 
   private func snapshot(_ w: Waiting, ended: VpEndReason? = nil) -> EngineCallSnapshot {
@@ -1930,7 +2005,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       } catch {
         self.log("call \(t.id): \(failure), ending it")
         t.intent = t.intent ?? .hangUp
-        try? t.leg.terminate()
+        if self.isUnanswered(t) { self.declineSoon(t, after: 1) } else { try? self.leave(t) }
       }
     }
   }

@@ -12,8 +12,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/auth/local_wipe.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
-import 'package:voiceplatform_app/features/recents/media_player.dart';
-import 'package:voiceplatform_app/features/recents/voicemail_actions.dart';
 import 'package:voiceplatform_app/auth/pending_sign_out.dart';
 import 'package:voiceplatform_app/auth/session_store.dart';
 import 'package:voiceplatform_app/engine/phone_extras.dart';
@@ -58,13 +56,13 @@ Finder _tab(String label) =>
 
 final _now = DateTime.utc(2026, 10, 27, 4, 40);
 
-SignedOut _revoked() => SignedOut.fromJson({
+SignedOut _revoked({String? support = '03 5550 4000'}) => SignedOut.fromJson({
   'error': 'device_revoked',
   'message': "You've been signed out",
   'revokedBy': 'Priya Shah, your admin',
   'revokedAt': DateTime.utc(2026, 10, 27, 4, 12).toIso8601String(),
   'extension': '202',
-  'support': {'name': 'Demo Telco', 'phone': '+61355504000'},
+  'support': {'name': 'Demo Telco', 'phone': support},
 });
 
 void main() {
@@ -603,6 +601,41 @@ void main() {
       expect(router, isA<GoRouter>());
     });
 
+    // The platform takes any text of up to 40 characters, or none.
+    for (final (typed, shown) in [
+      (' 03 5550 4000 (option 2) ', ' on 03 5550 4000 (option 2)'),
+      ('03 5550 4000 or 03 5550 4001', ' on 03 5550 4000 or 03 5550 4001'),
+      ('1300 975 707 ext 12', ' on 1300 975 707 ext 12'),
+      (' ', ''),
+      (null, ''),
+    ]) {
+      testWidgets("the provider's number as they wrote it: $typed", (
+        tester,
+      ) async {
+        usePhone(tester);
+        final phone = FakePhone();
+        await tester.pumpWidget(
+          await appUnderTest(
+            phone: phone,
+            clock: () => _now,
+            authController: ScriptedAuth(
+              SignedOutRemotely(_revoked(support: typed)),
+            ),
+          ),
+        );
+        await _settle(tester);
+        final line = find.text(
+          'Not expecting this? Ask Priya, or call Demo Telco$shown.',
+        );
+        expect(line, findsOneWidget);
+        // Words, not a link: a tap does nothing.
+        await tester.tap(line);
+        await _settle(tester);
+        expect(phone.opened, isEmpty);
+        expect(phone.dialled, isEmpty);
+      });
+    }
+
     test('the line reads as the artboard', () {
       final now = DateTime(2026, 10, 27, 16);
       final info = SignedOut(
@@ -693,20 +726,6 @@ void main() {
       await clearDiagnosticsOnDevice(cacheDir: dir);
       expect(Directory('${dir.path}/sentry').existsSync(), isFalse);
       expect(File('${dir.path}/other').existsSync(), isTrue);
-    });
-
-    test('another screen taking the player resets the voicemail card', () {
-      final c = ProviderContainer(
-        overrides: [mediaPlayerProvider.overrideWithValue(FakeMediaPlayer())],
-      );
-      addTearDown(c.dispose);
-      final vm = c.read(voicemailPlayerProvider.notifier);
-      c.listen(voicemailPlayerProvider, (_, _) {});
-      vm.debugLoad('v1');
-      c.read(mediaOwnerProvider.notifier).set('voicemail:v1');
-      expect(c.read(voicemailPlayerProvider).loadedId, 'v1');
-      c.read(mediaOwnerProvider.notifier).set('recording:r1');
-      expect(c.read(voicemailPlayerProvider).loadedId, isNull);
     });
   });
 }

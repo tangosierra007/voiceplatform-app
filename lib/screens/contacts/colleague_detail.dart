@@ -14,6 +14,7 @@ import '../../widgets/vp_controls.dart';
 import '../../widgets/vp_icons.dart';
 import '../../widgets/vp_list.dart';
 import '../recents/recent_detail.dart';
+import 'on_call_time.dart';
 
 /// The colleague picked in Contacts (by user id): beside the list from
 /// about 680 dp ([listDetailMinWidth]; FoldContacts), else on its own page.
@@ -102,17 +103,10 @@ class ColleagueDetail extends ConsumerWidget {
     final first = col.name.split(' ').first;
     final status = switch (p.presence) {
       Presence.available => 'Free',
-      Presence.onCall when p.since != null =>
-        'On a call · ${minutesSeconds(now.difference(p.since!).inSeconds)}',
       Presence.dnd when p.dndUntil != null =>
         'Do not disturb until ${clockTime(p.dndUntil!.toLocal())}',
       _ => presenceText(p.presence),
     };
-    final sub = [
-      col.role,
-      'ext ${col.extensionValue}',
-      status,
-    ].whereType<String>().join(' · ');
     final teams = [
       for (final t in ref.watch(teamsProvider).value ?? const <Team>[])
         if (t.members.contains(col.userId)) t.name,
@@ -128,7 +122,18 @@ class ColleagueDetail extends ConsumerWidget {
       backLabel: 'Back to Contacts',
       onBack: onBack,
       children: [
-        _Header(name: col.name, sub: sub, presence: p),
+        OnCallTime(
+          presence: p,
+          builder: (_, onCall) => _Header(
+            name: col.name,
+            sub: [
+              col.role,
+              'ext ${col.extensionValue}',
+              onCall ?? status,
+            ].whereType<String>().join(' · '),
+            presence: p,
+          ),
+        ),
         Wrap(
           spacing: 10,
           runSpacing: 10,
