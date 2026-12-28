@@ -781,9 +781,11 @@ class AuthController extends Notifier<AuthState> {
   ///
   /// iOS can start the app there for a push or its daily task, run Dart, and
   /// suspend it a second later. A refresh whose answer is lost has spent its
-  /// token, and the platform takes the next one for a stolen session: the phone
-  /// is signed out and stops ringing. The new SIP password that follows an
-  /// access token has the same risk. The native side needs neither for a call.
+  /// token. For 24 hours the platform answers that one again, while its
+  /// replacement hasn't been used. The app doesn't count on it: a platform
+  /// without it takes the next refresh for a stolen session, and the phone is
+  /// signed out and stops ringing. The new SIP password that follows an access
+  /// token can be lost too, and has no such grace. The native side needs neither for a call.
   Future<void> _untilInFront() async {
     final front = Completer<void>();
     void go() {

@@ -42,7 +42,7 @@ class KeptUse {
   final DateTime seenAt;
 
   /// How long after the platform's last answer the kept password may still be
-  /// used without it. To be confirmed.
+  /// used without it. Decided, not measured.
   static const limit = Duration(hours: 24);
 
   bool mayServe(String device, DateTime now) =>

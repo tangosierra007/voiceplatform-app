@@ -2,8 +2,10 @@
 // and run Dart there. The simulator does; the phone may. It suspends the app soon
 // after, so nothing that loses the phone when its answer is lost may be asked
 // there: the session's refresh spends its token, and the platform signs out a
-// phone that sends a spent one (`refresh_reuse`, no grace); a new SIP password
-// drops the phone's contacts.
+// phone that sends a spent one (`refresh_reuse`). For 24 hours it answers the last
+// one again, while its replacement hasn't been used. The app doesn't count on it,
+// and the platform here has no such grace. A new SIP password drops the phone's
+// contacts.
 import 'dart:async';
 import 'dart:convert';
 
@@ -62,7 +64,7 @@ void main() {
     Object? out(Object? answer) =>
         answersLost ? Completer<Object?>().future : answer;
     api = FakeApi({
-      // As `service.ts`, `refresh`: a token used before revokes the device.
+      // A token used before revokes the device, without the 24 hours of grace.
       _refresh: (r) {
         final token = (jsonDecode(r.body) as Map)['refreshToken'] as String;
         if (spent.contains(token)) revoked = true;
