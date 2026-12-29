@@ -241,6 +241,7 @@ import XCTest
     reporter?.ended(callId: callId, reason: .remote)
   }
   func setHeld(callId: String, held: Bool) throws { try act("hold \(callId) \(held)") }
+  func keepOnHold(callId: String) throws { try act("keep on hold \(callId)") }
   func setMuted(_ muted: Bool) { log.add("engine mute \(muted)") }
   func sendDtmf(callId: String, digits: String) throws { try act("dtmf \(callId) \(digits)") }
   var hasLiveCall = false

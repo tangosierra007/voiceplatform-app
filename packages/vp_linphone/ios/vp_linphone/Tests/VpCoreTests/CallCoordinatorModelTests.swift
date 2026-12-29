@@ -578,6 +578,7 @@ private struct Dice: RandomNumberGenerator {
     ends(c, .remote)
   }
 
+  func keepOnHold(callId: String) throws { try setHeld(callId: callId, held: true) }
   func setHeld(callId: String, held: Bool) throws {
     guard let c = call(callId), c.state == .up else { throw VpEngineError.invalidState("not up") }
     if c.held != held { hold(c, held) }

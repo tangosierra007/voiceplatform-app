@@ -176,9 +176,6 @@ import XCTest
     /// The dialler was opened for an emergency number while this call was up, or one
     /// it was merged with later.
     var keepsQuiet = false
-    /// Left on hold by a merge, and never put right by itself for that reason: the
-    /// call goes silent when it's the only one left, as before the resume was added.
-    var staysHeld = false
     var muted = false
     var group: Int?
     /// When iOS was told of it.
@@ -240,6 +237,8 @@ import XCTest
   private(set) var ends: [String: Int] = [:]
   private(set) var failures: [String] = []
   var onFailure: ((String, EngineCommand) -> Void)?
+  /// Each state the app hears of.
+  var onEmit: ((VpCallState) -> Void)?
   var onDecline: ((Leg) -> Void)?
 
   // CallKit
@@ -430,9 +429,8 @@ import XCTest
 
   /// As the app does it before the dialler opens (`willOpenDialler`).
   func opensDiallerForEmergency() {
-    for s in screens where s.active {
+    for s in screens where s.active || shown.values.contains(where: { $0.number == s.number && $0.connectedAt != nil }) {
       s.keepsQuiet = true
-      if s.held, let leg = legs.first(where: { $0.number == s.number }), !leg.microphoneOff { s.staysHeld = true }
     }
     coordinator.cancelWaitingCall()
     calls.cancelWaiting()
@@ -469,7 +467,7 @@ import XCTest
       if !on { holdOthers(than: id) }
       coordinator.performHold(id, on) { ok in
         took.append(ok)
-        if ok { (s.held, s.staysHeld) = (on, false) }
+        if ok { s.held = on }
       }
     case .mute(let id, let on):
       guard let s = screens.first(where: { $0.id == id }) else { return false }
@@ -495,10 +493,7 @@ import XCTest
         self.groups += 1
         // Whoever was on hold still is (an iPhone on iOS 26.5, 27 Dec 2026).
         let quiet = a.keepsQuiet || b.keepsQuiet
-        for s in [a, b] {
-          (s.group, s.keepsQuiet) = (self.groups, quiet)
-          if s.keepsQuiet, s.held { s.staysHeld = true }
-        }
+        for s in [a, b] { (s.group, s.keepsQuiet) = (self.groups, quiet) }
       }
     }
     if took.count > 1 { fault("an action completed twice") }
@@ -676,6 +671,7 @@ extension CallsTogether: EngineCallHost {
       call.number = name
     }
     shown[call.id] = call
+    onEmit?(call.state)
     if !calls.hasLiveCall { earlyClose.callsEnded() }
   }
   func log(_ message: String, level: String) {}
@@ -704,6 +700,7 @@ extension CallsTogether: VpCallControlling, VpCallMerging {
   func hangUp(callId: String) throws { try calls.hangUp(callId) }
   func rangOut(callId: String) throws { try calls.ringOut(callId) }
   func setHeld(callId: String, held: Bool) throws { try calls.setHeld(callId, held) }
+  func keepOnHold(callId: String) throws { try calls.keepOnHold(callId) }
   func setMuted(_ muted: Bool) { try? calls.setMuted(muted) }
   func sendDtmf(callId: String, digits: String) throws {}
   func audioSessionActivated() {
@@ -751,9 +748,12 @@ extension CallsTogether: CallKitPresenting {
       if !on { resumesAsked += 1 }
       if refusesHolds { return done(false) }
     }
-    // iOS could hold the emergency call for it.
-    if case .hold(let id, false) = request, screens.contains(where: { $0.id == id && $0.staysHeld }) {
-      sends("a resume to iOS after a merge")
+    // Whatever it comes from.
+    switch request {
+    case .hold(_, false): sends("a resume to iOS")
+    case .answer: sends("an answer to iOS")
+    case .start: sends("a start to iOS")
+    default: break
     }
     requests.append(request)
     done(true)

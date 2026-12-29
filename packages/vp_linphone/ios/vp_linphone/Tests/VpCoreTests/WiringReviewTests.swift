@@ -76,6 +76,7 @@ import XCTest
     func hangUp(callId: String) throws {}
     func rangOut(callId: String) {}
     func setHeld(callId: String, held: Bool) throws {}
+    func keepOnHold(callId: String) throws {}
     func setMuted(_ muted: Bool) {}
     func sendDtmf(callId: String, digits: String) throws {}
     func audioSessionActivated() {}

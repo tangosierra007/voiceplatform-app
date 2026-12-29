@@ -253,21 +253,21 @@ import XCTest
     XCTAssertGreaterThan(runs, 10_000)
   }
 
-  /// What that costs, and is accepted: the first call is silent once it's the only
-  /// one, until the user's own Hold and Resume.
-  func testTheSilenceAfterAMergeStaysWithACallThatSawAnEmergencyCall() throws {
+  /// What that costs, and is accepted: the first call is on hold once it's the only one,
+  /// in the app too, until the user's own Resume.
+  func testTheLastOfAMergeIsOnHoldWithACallThatSawTheDialler() throws {
     try dialler("back, and the other leaves") { a, b in
       phone.answers(a)
       phone.over(b)
       phone.turn()
     }
     let a = phone.legs[0]
-    XCTAssertEqual(phone.state(a), .connected)
+    XCTAssertEqual(phone.state(a), .heldByMe)
     XCTAssertEqual(phone.screen(a)?.held, true, "as iOS left it")
     XCTAssertFalse(phone.isAudioActive, "silent both ways")
     phone.emergency = false
-    try calls.hold(try id(a))
     phone.settle()
+    XCTAssertEqual(phone.state(a), .heldByMe)
     try calls.resume(try id(a))
     phone.settle()
     XCTAssertEqual(phone.state(a), .connected)

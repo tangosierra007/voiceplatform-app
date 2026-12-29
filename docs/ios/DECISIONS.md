@@ -670,3 +670,12 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **Answered in the app just before, and still waiting for another call's sound** (10 seconds at most): declined, as before. CallKit has no call left to give it sound with.
 - **No INVITE yet:** this takes one push after another. The waiting call is forgotten and nobody is declined, so an INVITE that still comes rings.
 - **Date:** 30 Dec 2026
+
+## IOS-74. While the phone's dialler has the line, a call of ours stays on hold until somebody resumes it
+
+- **Decision:** for a call that was up when the dialler was opened, the app never asks iOS by itself to take it off hold or to answer it, whatever happened: a merge, a caller who left, or a far end that wouldn't take the hold. The app shows the call on hold, with Resume to tap. A tap on Resume, in the app or on iOS's screen, lets the app ask once.
+- **For the rest of that call,** as nothing tells the app when the dialler is done.
+- **On hold for the far end too, when it can be:** a call that came back by itself is held again. A far end that says no is asked once more. If it still says no, its call goes on without sound: it hears silence and not the hold music, our microphone is off, and nothing is heard here. So on hold is what the app shows. Resume starts the sound again.
+- **Two merged calls** keep their sound as long as iOS has one of them live. Left alone, the last one is on hold. If iOS has both on hold, the merge is.
+- **Before this,** such a call could show as connected and be silent both ways.
+- **Date:** 30 Dec 2026

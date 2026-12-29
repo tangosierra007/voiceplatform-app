@@ -8,13 +8,14 @@ import XCTest
 /// (`CallsTogether`). After each step:
 /// - nobody hears the microphone while the user's last word on that call was Hold,
 ///   while the app shows it as on hold or over, or after a Mute;
-/// - nothing goes out once the phone's dialler has an emergency number;
+/// - nothing goes out once the phone's dialler has an emergency number, and iOS isn't
+///   asked to resume, answer or start a call of ours;
 /// - a call the user answers is not declined.
 /// And when all is quiet, a call shown as connected has its sound, the app and iOS's screen show the same calls, each
 /// on hold, muted and merged alike, each ended once, and no timer is left.
 @MainActor final class CallsTogetherModelTests: XCTestCase {
-  /// `SEED=n` for one, `SEEDS=n` for more than the usual 3,000, `TRACE=1` to read
-  /// its story.
+  /// `SEED=n` for one, `SEEDS=n` for more than the usual 3,000, `FROM=n` for others,
+  /// `TRACE=1` to read its story.
   func testAnyOrder() { tell(more: false) }
 
   /// The same, and with it what goes wrong around a call: media that isn't SRTP, an
@@ -39,7 +40,8 @@ import XCTest
 
   private func tell(more: Bool, oneNumber: String? = nil, _ kinds: [String] = []) {
     let env = ProcessInfo.processInfo.environment
-    let seeds = env["SEED"].flatMap(Int.init).map { $0...$0 } ?? 1...(env["SEEDS"].flatMap(Int.init) ?? 3000)
+    let from = env["FROM"].flatMap(Int.init) ?? 1
+    let seeds = env["SEED"].flatMap(Int.init).map { $0...$0 } ?? from...(from - 1 + (env["SEEDS"].flatMap(Int.init) ?? 3000))
     var faults: [String: (count: Int, first: Int)] = [:]
     var seen: [String: Int] = [:]
     for seed in seeds {
@@ -553,7 +555,9 @@ private struct StoryDice: RandomNumberGenerator {
         fault("a call that iOS doesn't show")
         continue
       }
-      if screen.held != (call.state == .heldByMe), !screen.staysHeld {
+      // Merged since the dialler was opened: it has its sound with the other one's.
+      let isLeft = screen.keepsQuiet && phone.leg(call.id)?.conference != nil && phone.screens.contains { !$0.held && $0.active }
+      if screen.held != (call.state == .heldByMe), !isLeft {
         fault(call.state == .heldByMe ? "on hold here, live on iOS's screen" : "live here, on hold on iOS's screen")
       }
       if screen.muted != phone.isMuted { fault("iOS's screen says muted \(screen.muted), and it is \(phone.isMuted)") }

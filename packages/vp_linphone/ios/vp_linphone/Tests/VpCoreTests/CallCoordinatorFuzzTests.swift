@@ -166,6 +166,7 @@ private struct Random: RandomNumberGenerator {
     end(callId, .remote)
   }
   func setHeld(callId: String, held: Bool) throws { reporter?.held(callId: callId, held: held) }
+  func keepOnHold(callId: String) throws { try setHeld(callId: callId, held: true) }
   func setMuted(_ muted: Bool) { reporter?.muteChanged(muted) }
   func sendDtmf(callId: String, digits: String) throws {}
   func audioSessionActivated() {}

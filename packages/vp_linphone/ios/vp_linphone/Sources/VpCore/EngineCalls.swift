@@ -849,11 +849,16 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   public func resume(_ callId: String) throws {
     let t = try tracked(callId)
     guard t.state == .heldByMe else { throw VpEngineError.invalidState("Call is not on hold") }
+    reporting?.resuming(callId: t.id)
     // The merge that waits brings it back. By itself it would put the other one on
     // hold first.
     if let merge = steps.first(where: { $0.command == .merge && $0.calls.contains { $0 === t } }) {
       merge.resumed = t
       return
+    }
+    if t.keptOnHold {
+      t.keptOnHold = false
+      if t.hold.isIdle, t.leg.merged == .none, t.leg.state != .paused { return try startSoundAgain(t) }
     }
     if t.leg.merged == .left {
       return try perform("Resume failed", on: t) { [weak self] in
@@ -883,6 +888,31 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     try change(t, "Resume failed")
   }
 
+  /// While the phone's dialler has the line CallKit isn't asked to take a call off hold.
+  /// One that comes back by itself is held again. Its far end may say no, twice, and
+  /// then hears silence and no music. We hear nothing of it either, so on hold is still
+  /// what the app shows.
+  public func keepOnHold(_ callId: String) throws {
+    let t = try tracked(callId)
+    guard Self.up.contains(t.state) || t.state == .heldByRemote else { throw VpEngineError.invalidState("Call isn't up") }
+    log("call \(t.id) stays on hold until it is resumed")
+    // All of a merge, by leaving it. No far end can refuse that.
+    if t.leg.merged != .none, calls.contains(where: { $0 !== t && $0.state != .ended && $0.leg.merged != .none }) {
+      return try hold(callId)
+    }
+    t.keptOnHold = true
+    holdAgain(t)
+  }
+
+  /// liblinphone has it live, as its far end refused the hold.
+  private func startSoundAgain(_ t: Tracked) throws {
+    for other in calls where other !== t && (other.state == .connected || other.state == .heldByRemote) {
+      try hold(other.id)
+    }
+    keepOthersHeld(t)
+    soundIsBack(t)
+  }
+
   // MARK: Hold, step by step
 
   /// The user has moved on to `t`, or to a new call: one whose resume isn't
@@ -897,6 +927,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   }
 
   private func mute(_ t: Tracked, _ on: Bool) {
+    let on = on || t.keptOnHold
     if t.microphoneOff == on { return }
     t.microphoneOff = on
     t.leg.muteMicrophone(on)
@@ -941,7 +972,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     for t in calls where !t.isHidden && t.state != .ended {
       switch t.leg.merged {
       case .left: t.heldInMerge = true
-      case .joined: t.heldInMerge = false
+      // The last one, which is held as soon as liblinphone has it out.
+      case .joined: t.heldInMerge = t.keptOnHold
       case .none:
         guard t.heldInMerge else { continue }
         t.heldInMerge = false
@@ -1028,7 +1060,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       log("call \(t.id): the far end refused the \(hold ? "hold" : "resume")")
       if hold { soundIsBack(t) } else { mute(t, true) }
       refresh(t)
-      if stillWanted { failed(t, hold ? .hold : .resume) }
+      if stillWanted, !t.keptOnHold { failed(t, hold ? .hold : .resume) }
     }
   }
 
@@ -1044,6 +1076,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   /// pause, CallSessionPrivate::failure).
   private func soundIsBack(_ t: Tracked) {
     refresh(t)
+    // That may have been CallKit's side saying so.
+    if t.keptOnHold { return }
     mute(t, false)
     do {
       try t.leg.restoreSound()
@@ -1070,6 +1104,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   }
 
   private func failed(_ t: Tracked, _ command: EngineCommand, _ reason: String? = nil) {
+    if t.keptOnHold, command == .hold { return }
     // The merge that waits asks once more, and says so if that fails too.
     if command == .resume, steps.contains(where: { $0.command == .merge && $0.calls.contains { $0 === t } }) {
       return log("call \(t.id): \(command) failed, and a merge waits")
@@ -1189,7 +1224,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   private func shown(_ state: VpCallState, _ t: Tracked) -> VpCallState {
     guard state == .connected || state == .heldByRemote else { return state }
     let merged = t.leg.merged
-    if merged == .left || (merged == .none && t.hold.wanted == true) { return .heldByMe }
+    if t.keptOnHold || merged == .left || (merged == .none && t.hold.wanted == true) { return .heldByMe }
     switch t.leg.state {
     case .resuming: return .heldByMe
     case .updating, .updatedByRemote: return Self.up.contains(t.state) || t.state == .heldByRemote ? t.state : state
@@ -1381,6 +1416,11 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       // call's route along only when that one goes in first (ServerConference::
       // addParticipant), and iOS drops the speaker when the session is set up again.
       if EngineSound.putsSpeakerBack(before: sound, after: host.sound) { host.speakerAgain() }
+      // The person's own word on one that was kept on hold.
+      for t in [a, b] where t.keptOnHold {
+        t.keptOnHold = false
+        self.mute(t, false)
+      }
       self.mergeChanged()
       for t in [a, b] { self.refresh(t) }
     }, undo: notMerged)
@@ -1811,6 +1851,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     var comingBack = false
     /// Held by iOS before it was up.
     var holdsWhenUp = false
+    /// On hold here whatever liblinphone has, until it is resumed: see `keepOnHold`.
+    var keptOnHold = false
     /// Answered by the user, and not by liblinphone yet.
     var answering = false
     var cancelAnswerTimeout: (() -> Void)?
@@ -1948,7 +1990,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     t.saidMerged = call.merged
     report(t, call)
     host?.callsChanged()
-    if !t.awaitingMedia { host?.emit(call) }
+    // CallKit's side may have put it on hold again just now, and that was told.
+    if !t.awaitingMedia, t.state == call.state { host?.emit(call) }
   }
 
   private func report(_ t: Tracked, _ call: EngineCallSnapshot) {

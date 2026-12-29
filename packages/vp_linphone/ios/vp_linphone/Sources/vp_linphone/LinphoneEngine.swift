@@ -1002,6 +1002,7 @@ extension LinphoneEngine: VpCallControlling {
   func hangUp(callId: String) throws { try calls.hangUp(callId) }
   func rangOut(callId: String) throws { try calls.ringOut(callId) }
   func setHeld(callId: String, held: Bool) throws { try calls.setHeld(callId, held) }
+  func keepOnHold(callId: String) throws { try calls.keepOnHold(callId) }
   func setMuted(_ muted: Bool) { try? calls.setMuted(muted) }
   func sendDtmf(callId: String, digits: String) throws { try calls.sendDtmf(callId, digits) }
 

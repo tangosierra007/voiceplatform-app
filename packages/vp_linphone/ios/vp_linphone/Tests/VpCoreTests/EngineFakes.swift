@@ -247,6 +247,7 @@ struct EngineRefused: Error {}
   func held(callId: String, held: Bool) { say("held \(callId) \(held)") }
   func ended(callId: String, reason: VpEndReason) { say("ended \(callId) \(reason)") }
   func mergeFailed(callIdA: String, callIdB: String) { say("merge failed \(callIdA) \(callIdB)") }
+  func resuming(callId: String) {}
   func stayedOnHold(callId: String) { say("still held \(callId)") }
   var hasCalls = false
 }

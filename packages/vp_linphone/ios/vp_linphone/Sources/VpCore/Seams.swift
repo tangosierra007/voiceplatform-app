@@ -72,6 +72,9 @@ public struct VpCallerDisplay: Equatable, Sendable {
   /// as missed, and nothing is sent. Throws when it is being answered.
   func rangOut(callId: String) throws
   func setHeld(callId: String, held: Bool) throws
+  /// On hold, and shown so, until somebody resumes it. Also when its far end won't take
+  /// the hold: nobody hears anybody then.
+  func keepOnHold(callId: String) throws
   func setMuted(_ muted: Bool)
   func sendDtmf(callId: String, digits: String) throws
 
@@ -104,6 +107,8 @@ public struct VpCallerDisplay: Equatable, Sendable {
   func connected(callId: String)
   func updated(callId: String, caller: VpCallerDisplay)
   func held(callId: String, held: Bool)
+  /// Somebody resumes this call. Said before anything comes of it.
+  func resuming(callId: String)
   func ended(callId: String, reason: VpEndReason)
   /// A merge that was said to be under way, or that CallKit asked for, came to
   /// nothing: the two calls are as they were.
