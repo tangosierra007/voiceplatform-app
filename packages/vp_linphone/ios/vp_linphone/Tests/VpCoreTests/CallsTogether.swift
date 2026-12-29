@@ -192,6 +192,7 @@ import XCTest
   var isRunning = true
   var isRegistered = true
   var isMuted = false
+  var isOnSpeaker = false
   var registrationMayCome = true
 
   // What the app has been told, by call id.
@@ -496,10 +497,21 @@ import XCTest
     for s in screens where !screens.contains(where: { $0 !== s && $0.group == s.group }) { s.group = nil }
   }
 
+  /// iOS takes a hold or a resume that changes nothing on its screen, and never
+  /// performs it. Nobody has seen it do so; the app must not depend on it.
+  var dropsWhatChangesNothing = false
+
   func performRequests() {
-    while !requests.isEmpty { perform(requests.removeFirst()) }
+    while !requests.isEmpty { performOne() }
   }
-  func performOne() { if !requests.isEmpty { perform(requests.removeFirst()) } }
+  func performOne() {
+    if requests.isEmpty { return }
+    let request = requests.removeFirst()
+    if dropsWhatChangesNothing, case .hold(let id, let on) = request, screens.first(where: { $0.id == id })?.held == on {
+      return
+    }
+    perform(request)
+  }
 
   /// CallKit has started over: its calls, its requests and the session are gone.
   func resets() {
@@ -574,10 +586,13 @@ extension CallsTogether: EngineCallHost {
     // the first is ended (ServerConference::addParticipant).
     let (first, second) = (both[0].party, both[1].party)
     if first.contact == second.contact, first.user == second.user || second.user == "anonymous" { return over(both[0]) }
+    // A new sound card, and the route of the live call only if that goes in first.
+    if both[0].state == .paused { isOnSpeaker = false }
     let conference = Conference()
     both.forEach { $0.conference = conference }
     for leg in both where leg.state == .paused { leg.go(.resuming) }
   }
+  func speakerAgain() { isOnSpeaker = true }
   func leaveMerge(_ leg: any EngineCallLeg) throws { (leg as? Leg)?.conference?.isIn = false }
   func rejoinMerge(_ leg: any EngineCallLeg) throws {
     if legs.contains(where: \.locksSound) { throw EngineRefused() }

@@ -1120,6 +1120,12 @@ extension LinphoneEngine: EngineCallHost {
     if !conference.isIn { _ = conference.enter() }
   }
 
+  var isOnSpeaker: Bool { routes.isActive && routes.state.route == .speaker }
+  /// As a tap on Speaker. Refused by iOS, it is in the log, and the merge goes on.
+  func speakerAgain() {
+    if let core { try? routes.set(.speaker, core: core) }
+  }
+
   func leaveMerge(_ leg: any EngineCallLeg) throws {
     guard let conference = (leg as? LinphoneLeg)?.call.conference else {
       throw VpEngineError.invalidState("Not a merged call")

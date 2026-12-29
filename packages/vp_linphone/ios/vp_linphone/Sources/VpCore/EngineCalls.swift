@@ -144,6 +144,9 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   func sayAudioClosed()
   /// Mixes the two on this phone. `a` goes in first.
   func merge(_ a: any EngineCallLeg, _ b: any EngineCallLeg) throws
+  /// The sound comes from the phone's own speaker now.
+  var isOnSpeaker: Bool { get }
+  func speakerAgain()
   /// Our own part of the merge `leg` is in. The calls in it stay up.
   func leaveMerge(_ leg: any EngineCallLeg) throws
   func rejoinMerge(_ leg: any EngineCallLeg) throws
@@ -1314,6 +1317,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       // liblinphone resumes them itself now.
       for t in [a, b] { self.mute(t, false) }
       self.merging = true
+      let onSpeaker = host.isOnSpeaker
       do {
         try host.merge(order.first.leg, order.second.leg)
         self.merging = false
@@ -1324,6 +1328,10 @@ public struct EngineCallSnapshot: Equatable, Sendable {
         throw error
       }
       self.log("merge \(a.id) \(b.id)")
+      // liblinphone opens the sound card anew for a conference. It takes the live
+      // call's route along only when that one goes in first (ServerConference::
+      // addParticipant), and iOS drops the speaker when the session is set up again.
+      if onSpeaker { host.speakerAgain() }
       self.mergeChanged()
       for t in [a, b] { self.refresh(t) }
     }, undo: notMerged)

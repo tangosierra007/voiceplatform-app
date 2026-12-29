@@ -68,6 +68,14 @@ final class WiringSourceTests: XCTestCase {
       try plugin("LinphoneEngine.swift").contains("inFront: UIApplication.shared.applicationState != .background)"))
   }
 
+  /// Before CallKit has the session open iOS reports the speaker, which nobody chose;
+  /// and it comes back the way a tap on Speaker does.
+  func testAMergeKeepsTheSpeakerAsATapWould() throws {
+    let engine = try plugin("LinphoneEngine.swift")
+    XCTAssertTrue(engine.contains("var isOnSpeaker: Bool { routes.isActive && routes.state.route == .speaker }"))
+    XCTAssertTrue(try body(of: "speakerAgain", in: engine).contains("try? routes.set(.speaker, core: core)"))
+  }
+
   /// liblinphone makes 603 of a terminate for a call that rings here, and that stops
   /// the user's other phones.
   func testNothingTerminatesACallThatRings() throws {
