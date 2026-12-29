@@ -193,6 +193,14 @@ import XCTest
   var isRegistered = true
   var isMuted = false
   var isOnSpeaker = false
+  /// Headsets and cars.
+  var devices: Set<String> = []
+  /// iOS has given the sound to something else.
+  var isInterrupted = false
+  var sound: EngineSound? { isInterrupted ? nil : EngineSound(onSpeaker: isOnSpeaker, devices: devices) }
+  /// Something happens while liblinphone merges.
+  var insideMerge: (() -> Void)?
+  private(set) var speakerAgains = 0
   var registrationMayCome = true
 
   // What the app has been told, by call id.
@@ -588,11 +596,15 @@ extension CallsTogether: EngineCallHost {
     if first.contact == second.contact, first.user == second.user || second.user == "anonymous" { return over(both[0]) }
     // A new sound card, and the route of the live call only if that goes in first.
     if both[0].state == .paused { isOnSpeaker = false }
+    insideMerge?()
     let conference = Conference()
     both.forEach { $0.conference = conference }
     for leg in both where leg.state == .paused { leg.go(.resuming) }
   }
-  func speakerAgain() { isOnSpeaker = true }
+  func speakerAgain() {
+    speakerAgains += 1
+    isOnSpeaker = true
+  }
   func leaveMerge(_ leg: any EngineCallLeg) throws { (leg as? Leg)?.conference?.isIn = false }
   func rejoinMerge(_ leg: any EngineCallLeg) throws {
     if legs.contains(where: \.locksSound) { throw EngineRefused() }

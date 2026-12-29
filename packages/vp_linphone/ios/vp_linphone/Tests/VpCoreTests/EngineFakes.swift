@@ -164,6 +164,7 @@ struct EngineRefused: Error {}
     for leg in [a, b] { (leg as? EngineFakeLeg)?.conference = conference }
   }
   var isOnSpeaker = false
+  var sound: EngineSound? { EngineSound(onSpeaker: isOnSpeaker) }
   func speakerAgain() { order.append("speakerAgain") }
   var rejoinRefused = false
   func leaveMerge(_ leg: any EngineCallLeg) throws {

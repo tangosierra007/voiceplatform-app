@@ -70,6 +70,16 @@ import linphonesw
       active: isActive)
   }
 
+  /// Before CallKit has the session open iOS reports the speaker, which nobody chose.
+  var sound: EngineSound? {
+    guard isActive, !isInterrupted else { return nil }
+    let route = session.currentRoute
+    let ports = route.outputs + route.inputs + (session.availableInputs ?? [])
+    return EngineSound(
+      onSpeaker: state.route == .speaker,
+      devices: Set(ports.compactMap { EngineSound.device(port: Self.port($0.portType), name: $0.portName) }))
+  }
+
   /// Before each call: returns what iOS refused.
   func prepareForCall() -> [String] { EngineAudio.prepareForCall(CallSession(), active: isActive) }
 

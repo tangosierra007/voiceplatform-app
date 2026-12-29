@@ -68,12 +68,17 @@ final class WiringSourceTests: XCTestCase {
       try plugin("LinphoneEngine.swift").contains("inFront: UIApplication.shared.applicationState != .background)"))
   }
 
-  /// Before CallKit has the session open iOS reports the speaker, which nobody chose;
-  /// and it comes back the way a tap on Speaker does.
+  /// Nothing without the session, or while a mobile call has the sound; and it comes
+  /// back the way a tap on Speaker does.
   func testAMergeKeepsTheSpeakerAsATapWould() throws {
     let engine = try plugin("LinphoneEngine.swift")
-    XCTAssertTrue(engine.contains("var isOnSpeaker: Bool { routes.isActive && routes.state.route == .speaker }"))
+    XCTAssertTrue(engine.contains("var sound: EngineSound? { routes.sound }"))
+    XCTAssertTrue(try plugin("AudioRoutes.swift").contains("guard isActive, !isInterrupted else { return nil }"))
     XCTAssertTrue(try body(of: "speakerAgain", in: engine).contains("try? routes.set(.speaker, core: core)"))
+    // After iOS has taken it: a choice that was refused changes nothing.
+    try inOrder(["try routes.set(route, core: core)", "mergeRoute.chosen()"], in: body(of: "setAudioRoute", in: engine))
+    XCTAssertTrue(try body(of: "leaveMerge", in: engine).contains("mergeRoute.left("))
+    XCTAssertTrue(try body(of: "rejoinMerge", in: engine).contains("mergeRoute.back()"))
   }
 
   /// liblinphone makes 603 of a terminate for a call that rings here, and that stops
