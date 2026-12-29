@@ -122,3 +122,46 @@ public enum EngineAudio {
     return found ?? kinds.lazy.compactMap(ofKind).first ?? devices.firstIndex(where: \.followsSystem)
   }
 }
+
+/// The sound around a merge, for which liblinphone opens its card anew.
+public struct EngineSound: Equatable, Sendable {
+  /// It comes from the phone's own speaker.
+  public var onSpeaker: Bool
+  /// What is connected besides the phone's own parts (`device`).
+  public var devices: Set<String>
+  public init(onSpeaker: Bool, devices: Set<String> = []) {
+    self.onSpeaker = onSpeaker
+    self.devices = devices
+  }
+
+  /// Whether the speaker the person had on is to be put back after the merge. Not
+  /// when a headset or a car has connected meanwhile: iOS has moved the sound there,
+  /// and a room would hear the call. Nor without the session: nil, before or after.
+  public static func putsSpeakerBack(before: EngineSound?, after: EngineSound?) -> Bool {
+    guard let before, let after, before.onSpeaker else { return false }
+    return after.devices.isSubset(of: before.devices)
+  }
+
+  /// One and the same for a headset's microphone and its earphones, whose ports have
+  /// names of their own. Bluetooth has one name for both, and there may be several.
+  /// Nil for the phone's own. A name can be a person's: never for the log.
+  public static func device(port: VpAudioPort, name: String) -> String? {
+    if [.builtInMic, .builtInReceiver, .builtInSpeaker].contains(port) { return nil }
+    guard let route = Mapping.audioRoute(port: port) else { return "\(port)" }
+    return route == .bluetooth ? "bluetooth \(name)" : route.rawValue
+  }
+}
+
+/// The device of a merge we have left, as a conference forgets its own.
+public struct EngineMergeRoute: Sendable {
+  private var device: String?
+  public init() {}
+  public mutating func left(_ device: String?) { self.device = device }
+  /// The person has chosen a route since, and that is the one that counts.
+  public mutating func chosen() { device = nil }
+  /// Once, for the way back in.
+  public mutating func back() -> String? {
+    defer { device = nil }
+    return device
+  }
+}

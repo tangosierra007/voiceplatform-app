@@ -103,7 +103,7 @@ import XCTest
     for _ in 0..<4 { kit.performRequests() }
     XCTAssertTrue(kit.isQuiet, "still asking CallKit for things, seed \(seed)")
     for call in engine.calls.keys.sorted() { engine.end(call, .remote) }
-    clock.advance(CallCoordinator.inviteTimeout)
+    clock.advance(CallCoordinator.answeredInviteTimeout)
 
     XCTAssertEqual(pushesDone, pushes, "push completions, seed \(seed)")
     XCTAssertEqual(kit.onScreen, [], "calls left on screen, seed \(seed)")
@@ -161,6 +161,10 @@ private struct Random: RandomNumberGenerator {
     end(callId, .declined)
   }
   func hangUp(callId: String) throws { end(callId, .local) }
+  func rangOut(callId: String) {
+    if calls[callId] != .ringing { faults.append("\(callId) rang out when not ringing") }
+    end(callId, .remote)
+  }
   func setHeld(callId: String, held: Bool) throws { reporter?.held(callId: callId, held: held) }
   func setMuted(_ muted: Bool) { reporter?.muteChanged(muted) }
   func sendDtmf(callId: String, digits: String) throws {}

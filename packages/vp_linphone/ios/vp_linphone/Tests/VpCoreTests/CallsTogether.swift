@@ -81,7 +81,15 @@ import XCTest
     /// liblinphone's canSoundResourcesBeFreed.
     var canBeHeld: Bool { state == .streamsRunning || state == .pausedByRemote }
 
+    /// The params' tone indications.
+    var hasTone = true
+    func hush() {
+      hasTone = false
+      phone.isBeeping = false
+    }
+
     func go(_ next: LpCallState) {
+      phone.toneManager(self, next)
       state = next
       phone.calls.legChanged(self, next)
     }
@@ -173,6 +181,8 @@ import XCTest
     var staysHeld = false
     var muted = false
     var group: Int?
+    /// When iOS was told of it.
+    var since = Date.distantPast
     init(_ id: UUID, outgoing: Bool, number: String) {
       self.id = id
       self.outgoing = outgoing
@@ -192,6 +202,37 @@ import XCTest
   var isRunning = true
   var isRegistered = true
   var isMuted = false
+  var isOnSpeaker = false
+  /// Headsets and cars.
+  var devices: Set<String> = []
+  /// iOS has given the sound to something else.
+  var isInterrupted = false
+  var sound: EngineSound? { isInterrupted ? nil : EngineSound(onSpeaker: isOnSpeaker, devices: devices) }
+  /// Something happens while liblinphone merges.
+  var insideMerge: (() -> Void)?
+  private(set) var speakerAgains = 0
+  /// The call-waiting tone, in the call that is up. ToneManager goes by liblinphone's
+  /// calls, whatever the app has been told of them.
+  fileprivate(set) var isBeeping = false
+  private var ringingLeg: Leg?
+  /// updateRingingSessions, and IncomingReceived in notifyState.
+  fileprivate func toneManager(_ leg: Leg, _ next: LpCallState) {
+    if ringingLeg === leg, next != .incomingReceived {
+      (ringingLeg, isBeeping) = (nil, false)
+      _ = clock.after(0) { [unowned self] in
+        if let other = legs.first(where: \.isRinging) { rings(other) }
+      }
+    }
+    if next == .incomingReceived { rings(leg) }
+  }
+  /// notifyIncomingCall. With no call up CallKit rings, and it remembers nothing.
+  private func rings(_ leg: Leg) {
+    if let ringingLeg, ringingLeg !== leg { return }
+    let inCall: Set<LpCallState> = [.connected, .streamsRunning, .pausedByRemote, .resuming, .updating, .updatedByRemote]
+    guard legs.contains(where: { $0 !== leg && inCall.contains($0.state) }) else { return }
+    ringingLeg = leg
+    if leg.hasTone { isBeeping = true }
+  }
   var registrationMayCome = true
 
   // What the app has been told, by call id.
@@ -371,6 +412,7 @@ import XCTest
     earlyClose.forget()
     (isAudioActive, liblinphoneHasSession) = (false, false)
     legs = []
+    (ringingLeg, isBeeping) = (nil, false)
     isRunning = false
     calls.engineStopped(restarting: restarting)
     coordinator.engineStopped(restarting: restarting)
@@ -496,10 +538,21 @@ import XCTest
     for s in screens where !screens.contains(where: { $0 !== s && $0.group == s.group }) { s.group = nil }
   }
 
+  /// iOS takes a hold or a resume that changes nothing on its screen, and never
+  /// performs it. Nobody has seen it do so; the app must not depend on it.
+  var dropsWhatChangesNothing = false
+
   func performRequests() {
-    while !requests.isEmpty { perform(requests.removeFirst()) }
+    while !requests.isEmpty { performOne() }
   }
-  func performOne() { if !requests.isEmpty { perform(requests.removeFirst()) } }
+  func performOne() {
+    if requests.isEmpty { return }
+    let request = requests.removeFirst()
+    if dropsWhatChangesNothing, case .hold(let id, let on) = request, screens.first(where: { $0.id == id })?.held == on {
+      return
+    }
+    perform(request)
+  }
 
   /// CallKit has started over: its calls, its requests and the session are gone.
   func resets() {
@@ -516,6 +569,13 @@ import XCTest
     turn()
     meanwhile()
     newCore(restarting: false)
+  }
+
+  /// Nobody answers it, and after a minute iOS ends it.
+  func minuteIsUp(_ s: Screen) {
+    clock.advance(max(0, 60.06 - clock.now.timeIntervalSince(s.since)))
+    turn()
+    if !s.active, screens.contains(where: { $0 === s }) { endsInCallKit(s) }
   }
 
   func endsInCallKit(_ s: Screen) {
@@ -574,9 +634,16 @@ extension CallsTogether: EngineCallHost {
     // the first is ended (ServerConference::addParticipant).
     let (first, second) = (both[0].party, both[1].party)
     if first.contact == second.contact, first.user == second.user || second.user == "anonymous" { return over(both[0]) }
+    // A new sound card, and the route of the live call only if that goes in first.
+    if both[0].state == .paused { isOnSpeaker = false }
+    insideMerge?()
     let conference = Conference()
     both.forEach { $0.conference = conference }
     for leg in both where leg.state == .paused { leg.go(.resuming) }
+  }
+  func speakerAgain() {
+    speakerAgains += 1
+    isOnSpeaker = true
   }
   func leaveMerge(_ leg: any EngineCallLeg) throws { (leg as? Leg)?.conference?.isIn = false }
   func rejoinMerge(_ leg: any EngineCallLeg) throws {
@@ -635,6 +702,7 @@ extension CallsTogether: VpCallControlling, VpCallMerging {
   func answer(callId: String) throws { try calls.answer(callId, fromSystem: true) }
   func decline(callId: String) throws { try calls.decline(callId) }
   func hangUp(callId: String) throws { try calls.hangUp(callId) }
+  func rangOut(callId: String) throws { try calls.ringOut(callId) }
   func setHeld(callId: String, held: Bool) throws { try calls.setHeld(callId, held) }
   func setMuted(_ muted: Bool) { try? calls.setMuted(muted) }
   func sendDtmf(callId: String, digits: String) throws {}
@@ -660,6 +728,7 @@ extension CallsTogether: CallKitPresenting {
     if screens.contains(where: { $0.id == call }) { return done(.alreadyExists) }
     if screens.count >= CallCoordinator.maximumCalls { return done(.unknown) }
     screens.append(Screen(call, outgoing: false, number: Self.named(display.name) ?? display.handle.value))
+    screens.last?.since = clock.now
     done(nil)
   }
   func update(_ call: UUID, _ display: CallKitDisplay) {

@@ -368,6 +368,26 @@ Before, how to switch, and what to write down: as C17. Steps 4 and 5 need push.
   - Steps 4 and 5: it rings within 8 seconds, as in item 4, and answers with sound both ways.
 - **If "Not connected" stays:** note the time and send the call logs. The phone won't ring until it goes.
 
+### C19. Nobody answers for a whole minute (P, L: RING)
+iOS stops ringing 60 seconds after the push. The edge gives up on the phone 60 seconds after its INVITE, so a moment later the caller goes to voicemail or wherever the call goes next. Set the ring time on the platform to 60 seconds or more first, and put it back after. Touch nothing while it rings.
+
+- **Do:**
+  1. The iPhone locked. RING, and let it ring until it stops by itself. Then open the app.
+  2. The same with the app open and its incoming screen in front.
+  3. As step 1. As soon as the iPhone has gone quiet, RING it again and answer. Talk for half a minute.
+  4. In a call on the iPhone, RING it from a third phone and let that ring until it stops. Then, still in the call, RING once more and take that one with Hold & Accept. Listen for half a minute.
+  5. As step 1, and when it has gone quiet call out from the app.
+  6. RING, and tap Decline after about 5 seconds, then again after about 50.
+- **Pass:**
+  - The platform's trace has **no 486 from the iPhone** in steps 1 to 5. It has none at all, or one 480 about 20 seconds after the ringing stopped.
+  - When iOS stops ringing the call goes from iOS's screen and from the app's. It doesn't ring again. Recents has it once, as missed.
+  - No sound is left: no ringing, and **no beep** in the call that is up or in the next one, steps 3 and 4 above all.
+  - The next call rings, is answered at once and has sound both ways (steps 3 and 4). The call out does too (step 5). Nothing is left on the screen after them.
+  - Step 4: the first call keeps its sound, its route and its mute until Hold & Accept.
+  - Step 6: this iPhone stops at once, both times, and the trace has its 486.
+- **Evidence:** the call log says "rang for iOS's minute" once for each call that rang out.
+- **Write down** how long after the push iOS stopped ringing, and the iOS version: on another one it may not be 60 seconds. Also whether anything flashes on the screen when the caller gives up.
+
 ## N. Ordinary notifications
 
 Voicemail, message and sign-out notices. The design is [NOTIFICATIONS.md](ios/NOTIFICATIONS.md), and N1 to N6 are its section 11. The app's part is done. All but N7 need push. Every notice says only "New voicemail", "New message" or "You've been signed out".
@@ -408,7 +428,7 @@ Voicemail, message and sign-out notices. The design is [NOTIFICATIONS.md](ios/NO
 
 | Items | Why |
 |---|---|
-| 4, 5, 10, 13, 16 (the ringing part), C1, C2, C7, C9, C16, R1, R2 | They need a real VoIP push and the system call screen. Apple's pages we checked don't say plainly what the simulator does with these, so we count only a phone |
+| 4, 5, 10, 13, 16 (the ringing part), C1, C2, C7, C9, C16, C19, R1, R2 | They need a real VoIP push and the system call screen. Apple's pages we checked don't say plainly what the simulator does with these, so we count only a phone |
 | C8 | It needs a real restart and first unlock |
 | C10 (step 2), C11, C12 (ringing) | As the first row |
 | C13 | It needs the sensor at the ear |
@@ -428,7 +448,7 @@ The rest can run there first as a quick check: 1, 2 (code), 3, 7, 8, 9, 11, 14, 
 One sitting, with the iPhone, a headset and a second phone:
 1. Item 4, steps 1 and 2, with R1 first on the fresh install.
 2. Item 20, listening once, with C13 straight after.
-3. C1, C2, C3 and C5.
+3. C1, C2, C3, C5 and C19.
 4. M1 to M4.
 5. C10 with item 15, then C11.
 6. N1, N3, N4 and N6.

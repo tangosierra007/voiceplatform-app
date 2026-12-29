@@ -233,10 +233,9 @@ import XCTest
   func testASlowEdgesInviteRingsAsANewCall() {
     let h = Harness()
     h.push("p1")
-    h.answer(1)
     h.coordinator.registered()
     h.clock.advance(5)
-    XCTAssertEqual(h.log.lines.suffix(2), ["answer1 failed", "ended 1 remoteEnded"])
+    XCTAssertEqual(h.log.lines.last, "ended 1 remoteEnded")
     h.log.clear()
     h.invite("a", name: "Mia", push: "p1")
     XCTAssertEqual(h.log.lines, ["report 2 Mia"])

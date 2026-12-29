@@ -68,6 +68,9 @@ public struct VpCallerDisplay: Equatable, Sendable {
   func answer(callId: String) throws
   func decline(callId: String) throws
   func hangUp(callId: String) throws
+  /// iOS has stopped ringing for this call, and nobody has answered: it is over here,
+  /// as missed, and nothing is sent. Throws when it is being answered.
+  func rangOut(callId: String) throws
   func setHeld(callId: String, held: Bool) throws
   func setMuted(_ muted: Bool)
   func sendDtmf(callId: String, digits: String) throws

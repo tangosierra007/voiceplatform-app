@@ -138,7 +138,7 @@ struct EngineCallQuality {
   private var lastRegistration: EngineRegistrationEvent?
   private var lastAudio: EngineAudioState?
   /// The device in use when we left a merge.
-  private var mergeRoute: String?
+  private var mergeRoute = EngineMergeRoute()
   private var cancelTick: (() -> Void)?
   private var ticks = 0
   private var audioWatch = EngineAudioWatch()
@@ -883,6 +883,7 @@ struct EngineCallQuality {
   func setAudioRoute(_ route: VpAudioRoute) throws {
     guard let core else { throw VpEngineError.invalidState("Engine not started") }
     try routes.set(route, core: core)
+    mergeRoute.chosen()
     emitAudio()
   }
 
@@ -999,6 +1000,7 @@ extension LinphoneEngine: VpCallControlling {
 
   func decline(callId: String) throws { try calls.decline(callId) }
   func hangUp(callId: String) throws { try calls.hangUp(callId) }
+  func rangOut(callId: String) throws { try calls.ringOut(callId) }
   func setHeld(callId: String, held: Bool) throws { try calls.setHeld(callId, held) }
   func setMuted(_ muted: Bool) { try? calls.setMuted(muted) }
   func sendDtmf(callId: String, digits: String) throws { try calls.sendDtmf(callId, digits) }
@@ -1120,11 +1122,17 @@ extension LinphoneEngine: EngineCallHost {
     if !conference.isIn { _ = conference.enter() }
   }
 
+  var sound: EngineSound? { routes.sound }
+  /// As a tap on Speaker. Refused by iOS, it is in the log, and the merge goes on.
+  func speakerAgain() {
+    if let core { try? routes.set(.speaker, core: core) }
+  }
+
   func leaveMerge(_ leg: any EngineCallLeg) throws {
     guard let conference = (leg as? LinphoneLeg)?.call.conference else {
       throw VpEngineError.invalidState("Not a merged call")
     }
-    mergeRoute = conference.outputAudioDevice?.deviceName
+    mergeRoute.left(conference.outputAudioDevice?.deviceName)
     guard conference.leave() == 0 else { throw VpEngineError.invalidState("Hold failed") }
     log("left the merge")
   }
@@ -1135,10 +1143,9 @@ extension LinphoneEngine: EngineCallHost {
     }
     guard conference.enter() == 0 else { throw VpEngineError.invalidState("Resume failed") }
     // Unlike a call, a conference forgets its device when we leave it.
-    if let name = mergeRoute, let device = core?.extendedAudioDevices.first(where: { $0.deviceName == name }) {
+    if let name = mergeRoute.back(), let device = core?.extendedAudioDevices.first(where: { $0.deviceName == name }) {
       conference.outputAudioDevice = device
     }
-    mergeRoute = nil
     log("back in the merge")
   }
 
@@ -1454,6 +1461,17 @@ private final class LinphoneAccountParams: AccountPlanParams {
 
   func declineBusy() throws { try call.decline(reason: .Busy) }
   func declineUnavailable() throws { try call.decline(reason: .TemporarilyUnavailable) }
+  func hush() {
+    guard let core = call.core else { return }
+    // ToneManager::notifyIncomingCall asks the call's own params each time.
+    if let params = try? core.createCallParams(call: call) {
+      LinphoneEngine.secure(params)
+      params.toneIndicationsEnabled = false
+      call.params = params
+    }
+    // The beep there is now: ToneManager::stopTone does the same.
+    core.stopDtmf()
+  }
   func redirect(to uri: String) throws {
     try call.redirectTo(redirectAddress: Factory.Instance.createAddress(addr: uri))
   }

@@ -154,8 +154,12 @@ void main() {
       expect(inner.speaker, isEmpty);
       expect(session, isEmpty);
       await expectLater(p.open(url, const {}), throwsA(isA<CallInProgress>()));
+      // Answered, it may still come.
+      now = now.add(const Duration(seconds: 12));
+      await p.play();
+      expect(p.state.playing, isFalse);
       // It never came.
-      now = now.add(const Duration(seconds: 10));
+      now = now.add(const Duration(seconds: 1));
       await p.play();
       expect(p.state.playing, isTrue);
       await p.dispose();
@@ -301,7 +305,7 @@ void main() {
         await r.start();
         await r.cancel();
         coming.add(null);
-        now = now.add(const Duration(seconds: 9));
+        now = now.add(const Duration(seconds: 12));
         await expectLater(r.start(), throwsA(isA<CallInProgress>()));
         now = now.add(const Duration(seconds: 1));
         await r.start();

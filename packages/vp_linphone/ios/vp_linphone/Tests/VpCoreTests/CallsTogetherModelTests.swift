@@ -34,6 +34,7 @@ import XCTest
 
   private static let troubles = [
     "plain", "reset", "signed out", "signed out in a call", "cancelled", "late session", "refused end", "interrupted",
+    "rang out",
   ]
 
   private func tell(more: Bool, oneNumber: String? = nil, _ kinds: [String] = []) {
@@ -89,6 +90,8 @@ private struct StoryDice: RandomNumberGenerator {
   private let more: Bool
   /// Pushes whose call may still come.
   private var pushed: [String] = []
+  /// And how much each had been told before.
+  private var rangOut: [(leg: CallsTogether.Leg, did: Int)] = []
 
   init(seed: UInt64, more: Bool, oneNumber: String?) {
     self.more = more
@@ -185,7 +188,8 @@ private struct StoryDice: RandomNumberGenerator {
   // MARK: Troubles
 
   private func trouble() {
-    switch roll(14) {
+    switch roll(16) {
+    case 14, 15: minute()
     case 0, 1:
       // From the start, or with an offer in the middle of the call.
       guard let leg = pick(phone.legs.filter { !$0.isOver }) else { return }
@@ -232,6 +236,19 @@ private struct StoryDice: RandomNumberGenerator {
       phone.isAudioInterrupted = true
     default: signOut()
     }
+  }
+
+  /// One that nobody answers, and iOS ends it.
+  private func minute() {
+    phone.performRequests()
+    let unanswered = ringing.filter { leg in phone.id(leg).map { !answered.contains($0) } ?? false }
+    guard let leg = pick(unanswered), let screen = phone.screen(leg), !screen.active else { return }
+    phone.minuteIsUp(screen)
+    guard phone.legs.contains(where: { $0 === leg }), phone.screen(leg) == nil, !leg.isOver else { return }
+    note("\(name(leg)) rang for its minute")
+    seen.insert("rang out")
+    rangOut.append((leg, leg.did.count))
+    if phone.state(leg) != .ended { fault("a call that rang out is still in the app") }
   }
 
   private func signOut() {
@@ -476,6 +493,8 @@ private struct StoryDice: RandomNumberGenerator {
   // MARK: What must be so
 
   private func check() {
+    // Not even when another call is hung up, or the user taps on what is gone.
+    if rangOut.contains(where: { $0.leg.did.dropFirst($0.did).contains { $0 != "480" } }) { fault("a call that rang out got an answer") }
     for leg in phone.legs {
       if leg.encryption != .srtp, MediaSecurity.CheckedState(leg.state) != nil {
         if !phone.refusesEnds { fault("a call goes on with plain media") }
@@ -489,6 +508,9 @@ private struct StoryDice: RandomNumberGenerator {
         if held.contains(id) { fault("heard after a tap on Hold") }
         if state == .heldByMe || state == .ended { fault("heard while the app shows \(state)") }
       }
+    }
+    if phone.isBeeping, !phone.legs.contains(where: { $0.isRinging && phone.state($0) != .ended }) {
+      fault("a beep for a call that nobody can see")
     }
     if let muted, !phone.isMuted {
       if muted.contains(where: { (phone.shown[$0]?.state ?? .ended) != .ended }) { fault("unmuted by itself") }

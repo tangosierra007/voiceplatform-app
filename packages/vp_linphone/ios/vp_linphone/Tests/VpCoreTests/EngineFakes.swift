@@ -75,6 +75,8 @@ struct EngineRefused: Error {}
   func accept() throws { try act("accept") }
   func declineBusy() throws { try act("486") }
   func declineUnavailable() throws { try act("480") }
+  private(set) var isHushed = false
+  func hush() { isHushed = true }
   func redirect(to uri: String) throws { try act("302 \(uri)") }
   func terminate() throws { try act("terminate") }
   var conference: EngineFakeConference?
@@ -163,6 +165,9 @@ struct EngineRefused: Error {}
     let conference = EngineFakeConference()
     for leg in [a, b] { (leg as? EngineFakeLeg)?.conference = conference }
   }
+  var isOnSpeaker = false
+  var sound: EngineSound? { EngineSound(onSpeaker: isOnSpeaker) }
+  func speakerAgain() { order.append("speakerAgain") }
   var rejoinRefused = false
   func leaveMerge(_ leg: any EngineCallLeg) throws {
     order.append("leaveMerge")

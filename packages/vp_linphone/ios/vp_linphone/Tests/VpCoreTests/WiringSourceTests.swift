@@ -1,5 +1,7 @@
 import XCTest
 
+@testable import VpCore
+
 /// The app target and the plugin can't be compiled on Linux, so what their
 /// wiring must keep is checked in the source.
 final class WiringSourceTests: XCTestCase {
@@ -42,6 +44,23 @@ final class WiringSourceTests: XCTestCase {
     XCTAssertTrue(try plugin("PushChannel.swift").contains("VpLinphonePlugin.signedOut()"))
   }
 
+  /// Nothing goes to the caller, and liblinphone's beep in another call stops.
+  func testACallThatRangOutGetsNoAnswer() throws {
+    let s = try plugin("LinphoneEngine.swift")
+    XCTAssertTrue(s.contains("func rangOut(callId: String) throws { try calls.ringOut(callId) }"))
+    // The tone is off for that call before the beep there is stops.
+    let hush = try body(of: "hush", in: try plugin("LinphoneEngine.swift"))
+    try inOrder(["createCallParams(call: call)", "toneIndicationsEnabled = false", "call.params = params", "core.stopDtmf()"], in: hush)
+  }
+
+  /// Dart keeps its players and its recorder off the audio session for as long as an
+  /// announced call may still come, answered already perhaps.
+  @MainActor func testDartWaitsAsLongForACallAsWeDo() throws {
+    let wait = Int(max(CallCoordinator.inviteTimeout, CallCoordinator.answeredInviteTimeout))
+    XCTAssertTrue(
+      try file("lib/features/recents/call_safe_audio.dart").contains("_comesWithin = Duration(seconds: \(wait));"))
+  }
+
   private func body(of function: String, in s: String) throws -> String {
     let start = try XCTUnwrap(s.range(of: "func \(function)("), function)
     let end = try XCTUnwrap(s.range(of: "\n  }\n", range: start.upperBound..<s.endIndex))
@@ -66,6 +85,19 @@ final class WiringSourceTests: XCTestCase {
     }
     XCTAssertTrue(
       try plugin("LinphoneEngine.swift").contains("inFront: UIApplication.shared.applicationState != .background)"))
+  }
+
+  /// Nothing without the session, or while a mobile call has the sound; and it comes
+  /// back the way a tap on Speaker does.
+  func testAMergeKeepsTheSpeakerAsATapWould() throws {
+    let engine = try plugin("LinphoneEngine.swift")
+    XCTAssertTrue(engine.contains("var sound: EngineSound? { routes.sound }"))
+    XCTAssertTrue(try plugin("AudioRoutes.swift").contains("guard isActive, !isInterrupted else { return nil }"))
+    XCTAssertTrue(try body(of: "speakerAgain", in: engine).contains("try? routes.set(.speaker, core: core)"))
+    // After iOS has taken it: a choice that was refused changes nothing.
+    try inOrder(["try routes.set(route, core: core)", "mergeRoute.chosen()"], in: body(of: "setAudioRoute", in: engine))
+    XCTAssertTrue(try body(of: "leaveMerge", in: engine).contains("mergeRoute.left("))
+    XCTAssertTrue(try body(of: "rejoinMerge", in: engine).contains("mergeRoute.back()"))
   }
 
   /// liblinphone makes 603 of a terminate for a call that rings here, and that stops

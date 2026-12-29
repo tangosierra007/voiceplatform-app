@@ -22,6 +22,8 @@ import Foundation
 ///   when the INVITE has brought the number. If it still says no, the call rings
 ///   out unseen here and the other devices go on ringing. Only a caller the user
 ///   has blocked is declined.
+/// - **A call nobody answers** is ended by CallKit itself after a minute. That is no
+///   Decline: it is a missed call here, and goes on ringing for the caller.
 /// - **The engine is the truth.** What it reports is passed on to CallKit as a
 ///   request where CallKit has to perform it (answer, hold, mute). CallKit then
 ///   calls back, and that echo is recognised and never sent to the engine.
@@ -41,6 +43,11 @@ import Foundation
   /// time decides whether a push and an INVITE can belong together.
   public static let inviteTimeout: TimeInterval = 10
 
+  /// The same for a call that somebody has answered. They wait with the phone at their
+  /// ear, and the edge's 8 s, its 1 s for the push's id and the gateway's 2 s can come
+  /// to more than 10.
+  public static let answeredInviteTimeout: TimeInterval = 13
+
   /// The edge sends a held INVITE once the phone has registered. It waits up to
   /// 1 s for the push's id, and the gateway 2 s, so none in this time means that
   /// the caller has gone. If they were only slow, the INVITE still rings, as a
@@ -50,6 +57,13 @@ import Foundation
   /// How long a call that is over is remembered by its push's id, so that a push
   /// for it that comes late doesn't ring.
   public static let endedPushLifetime: TimeInterval = 60
+
+  /// CallKit ends a call that nobody answers by itself, 60.06 s after it was reported
+  /// (measured on an iPhone, iOS 26.5), and its End says nothing of why. Only the time
+  /// tells it from a tap on Decline. Half a second early for a timer that isn't ours.
+  /// Five late, for a main queue that was busy: no tap can come by then. No longer, in
+  /// case another iOS lets it ring on, and people can tap.
+  static let ringsOutAfter: Range<TimeInterval> = 59.5..<65
 
   /// Off, for the same reasons Android leaves self-managed calls out of the
   /// phone's call log:
@@ -97,9 +111,13 @@ import Foundation
     /// iOS refused it and it isn't declined: it rings out, and CallKit doesn't
     /// have it.
     var silent = false
+    /// When CallKit was told of it, for a push before its INVITE.
+    var reportedAt: TimeInterval?
     /// CallKit's answer, not completed until the INVITE is here.
     var heldAnswer: ((Bool) -> Void)?
     var cancelTimeout: (() -> Void)?
+    /// When the wait for its INVITE began: at its push, or the last one taken for it.
+    var waitsSince: TimeInterval = 0
     var cancelEarlyEnd: (() -> Void)?
     /// The INVITE came less than `inviteTimeout` ago.
     var inviteIsRecent = false
@@ -210,6 +228,7 @@ import Foundation
   private var tellingMute = false
   private var audioActive = false
   private var cancelAwake: (() -> Void)?
+  private var awakeUntil: TimeInterval = 0
   private var systemCall: SystemCall?
 
   /// `emergencyNumber` is `EmergencyNumbers.emergencyNumber(in:)`. It has no
@@ -270,7 +289,7 @@ import Foundation
     // a push that shows nothing: it may be another call, whose INVITE then
     // reports itself.
     if isNews { forgetDeclined() }
-    stayAwake()
+    stayAwake(for: Self.inviteTimeout)
     control?.wakeForPush(pushId: pushId)
   }
 
@@ -434,16 +453,27 @@ import Foundation
     for call in calls where call.waitingOnScreen {
       call.cancelEarlyEnd?()
       call.cancelEarlyEnd = scheduler.after(Self.inviteAfterRegistering) { [weak self, weak call] in
-        if let call { self?.stopWaiting(call, .remoteEnded) }
+        // Not when somebody has answered it, and waits: `answeredInviteTimeout`.
+        if let call, call.intent != .answer { self?.stopWaiting(call, .remoteEnded) }
       }
     }
   }
 
   private func startTimeout(_ call: Entry) {
     cancelTimers(call)
-    call.cancelTimeout = scheduler.after(Self.inviteTimeout) { [weak self, weak call] in
+    call.waitsSince = clock.uptime()
+    waitForInvite(call)
+  }
+
+  /// For what is left of its time, which an answer makes longer.
+  private func waitForInvite(_ call: Entry) {
+    let isAnswered = call.intent == .answer
+    let left = (isAnswered ? Self.answeredInviteTimeout : Self.inviteTimeout) - (clock.uptime() - call.waitsSince)
+    call.cancelTimeout?()
+    call.cancelTimeout = scheduler.after(max(0, left)) { [weak self, weak call] in
       if let call { self?.stopWaiting(call) }
     }
+    if isAnswered { stayAwake(for: left) }
   }
 
   private func cancelTimers(_ call: Entry) {
@@ -462,9 +492,12 @@ import Foundation
     finish(call, reason ?? (call.intent == .answer ? .failed : .unanswered))
   }
 
-  private func stayAwake() {
+  /// Never for less than was asked before.
+  private func stayAwake(for seconds: TimeInterval) {
+    let now = clock.uptime()
     if let cancelAwake { cancelAwake() } else { kit.keepAwake(true) }
-    cancelAwake = scheduler.after(Self.inviteTimeout) { [weak self] in
+    awakeUntil = max(awakeUntil, now + seconds)
+    cancelAwake = scheduler.after(awakeUntil - now) { [weak self] in
       self?.cancelAwake = nil
       self?.kit.keepAwake(false)
     }
@@ -476,6 +509,7 @@ import Foundation
   /// to be.
   private func report(_ call: Entry, then: @escaping () -> Void = {}) {
     let shown = call.display
+    call.reportedAt = clock.uptime()
     kit.reportIncoming(call.uuid, shown) { [weak self] refusal in
       self?.reportAnswered(call, refusal, shown)
       then()
@@ -759,7 +793,7 @@ import Foundation
       call.heldAnswer?(false)
       call.intent = .answer
       call.heldAnswer = done
-      return
+      return waitForInvite(call)
     }
     answerInEngine(call, done)
   }
@@ -776,6 +810,10 @@ import Foundation
   public func performEnd(_ uuid: UUID, _ done: @escaping (Bool) -> Void) {
     // Already over: ending it is what was asked.
     guard let call = find(uuid) else { return done(true) }
+    if hasRungOut(call) {
+      ringOut(call)
+      return done(true)
+    }
     failHeldAnswer(call)
     if call.callId == nil {
       declineLater(call)
@@ -785,6 +823,25 @@ import Foundation
       remove(call, endInEngine: true)
     }
     done(true)
+  }
+
+  /// Whether this End is CallKit's own, for a call nobody has answered. One answered in
+  /// any way, or being answered, is ended as ever.
+  private func hasRungOut(_ call: Entry) -> Bool {
+    let unanswered = call.ringing || (call.callId == nil && call.intent == .none)
+    guard call.reported, unanswered, let at = call.reportedAt else { return false }
+    return Self.ringsOutAfter.contains(clock.uptime() - at)
+  }
+
+  /// Over on this phone, our own screen included, and no answer is sent.
+  private func ringOut(_ call: Entry) {
+    // Pushes came one after the other, and no INVITE yet. Nobody has said no, so one
+    // that still comes has a caller there, and rings.
+    if call.callId == nil { lapse(call) }
+    remove(call)
+    guard let callId = call.callId else { return }
+    // Answered in our own screen, and waiting for the sound: ended as ever.
+    if !tell({ try $0.rangOut(callId: callId) }) { endInEngine(call) }
   }
 
   /// As with the mute below: with a request of ours under way, a user's own tap

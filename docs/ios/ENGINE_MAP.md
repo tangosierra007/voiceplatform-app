@@ -98,16 +98,17 @@ All are in `packages/vp_linphone/android/src/main/kotlin/au/com/voiceplatform/vp
    - **Which call** is what the INVITE's `X-VP-Push-Id` header says: the `pushId` of the push sent for it (IOS-34). An id that no waiting call has makes a new call.
    - **No header means unknown,** not "no push". The INVITE then joins the oldest call still waiting.
 3. An answer before the INVITE is held until it comes. After a decline before the INVITE, that push's INVITE is declined when it comes. One with no header is declined only if no other push has come since.
-4. No INVITE within 4 s of registering ends the call as ended by the caller (IOS-46). With no registration it ends 10 s after the push: unanswered, or failed if the user had answered. The connection stays open for 25 s from the push, so a later INVITE rings as a new call.
+4. No INVITE within 4 s of registering ends the call as ended by the caller, unless the user has answered it (IOS-46). With no registration it ends 10 s after the push, as unanswered. An answered one ends 13 s after the push, as failed. The connection stays open for 25 s from the push, so a later INVITE rings as a new call.
 5. Some pushes have no call of their own to show. iOS still wants each one reported (IOS-37).
    - **A repeat** is reported with the UUID of the call it repeats. CallKit refuses that, so the user sees nothing.
-   - **A second push while a call waits for its INVITE** counts as the same call, and the 10 s starts again. If it was another call, its INVITE rings as a new one.
+   - **A second push while a call waits for its INVITE** counts as the same call, and its time starts again. If it was another call, its INVITE rings as a new one.
    - **A cancel push** is reported with the UUID of its call, which then ends (IOS-47). A push for a call that is over doesn't ring for 60 s.
    - **Older than 60 s, after sign-out, or not a call:** with a call on the screen, the same as a repeat. With none, it's reported as a separate call and ended at once. For an old one the engine still registers, so a call that is there after all rings from its INVITE (IOS-35).
 6. iOS may refuse the call (IOS-26).
    - **Before the INVITE** nothing is declined. The push had no number, so iOS is asked again when the INVITE brings it. A caller the Focus allows then rings.
    - **Refused again because of a Focus,** or for any reason but a block: this phone stays silent and the call rings out. The user's other devices keep ringing, and voicemail takes it as usual.
    - **A caller the user has blocked** is declined on this phone only (486). iOS can only say so when it's given the number. If it has already taken the nameless call from the push, the INVITE only fills in the caller, so a blocked caller still rings (IOS-48).
+7. Nobody answers, and CallKit ends the call by itself 60 s after the report (IOS-73). `CallCoordinator` knows that End by its time, and drops the call. `EngineCalls.ringOut` tells the app that it was missed, and sends nothing: liblinphone's call rings on unseen and without a beep until the CANCEL, or gets 480 after 20 s.
 
 The rest of `android/src/main`:
 

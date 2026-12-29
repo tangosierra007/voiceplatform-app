@@ -1,6 +1,6 @@
 # iOS decisions
 
-Decisions for the iPhone app. Each one stands until a later entry here replaces it by number. All were made from 22 to 24 December 2026.
+Decisions for the iPhone app. Each one stands until a later entry here replaces it by number. All were made from 22 to 30 December 2026.
 
 ## IOS-1. Minimum iOS 17.0
 
@@ -357,6 +357,10 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **Decision:** the call shown for a push ends when no INVITE has come 4 seconds after the phone registered. It ends as ended by the caller. The limit of 10 seconds after the push stays, for a phone that can't register.
 - **Reason:** the edge waits up to 1 second for the push's id, and the gateway up to 2, before they give up. Two seconds could have ended a call that was still on its way.
 - **If they were slower still,** the INVITE rings as a new call.
+- **Not for a call somebody has answered** (changed 30 Dec 2026). They hold the phone to their ear and wait, so it has 13 seconds from the push (`answeredInviteTimeout`), whether they answered before the phone registered or after. The edge's 8 seconds, its 1 for the push's id and the gateway's 2 can come to more than 10. An INVITE in that time is answered at once. With none the call ends as failed. A cancel push still ends it at once, and nothing changes for a call that nobody has answered.
+- **What was wrong:** an INVITE 5 seconds after registering found the call gone, and rang as a new one. The person had answered, and nobody was there.
+- **The voicemail player and the greeting recorder** keep off the audio session for 13 seconds after a push, or until the call has been (IOS-67). They aren't told of an answer, so it's 13 for every call. On the iPhone only.
+- **CallKit waits longer than that for an answer:** about 60 seconds, by [an Apple engineer on the forum](https://developer.apple.com/forums/thread/761019). We haven't measured it. If it does give up first, the call ends as failed and the action isn't completed any more.
 - **Replaces:** IOS-36.
 - **Date:** 22 Dec 2026
 
@@ -581,9 +585,9 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **What changed:** since `record_darwin` 2.0.0 (with `v1.0.9`) a recording to a file runs on AVAudioEngine. While it records, the plugin starts that engine again by itself when the audio session's route or format changes. The older one never did.
 - **Once stopped it can't,** by its source: stopping drops the recording first, takes its observers away and closes the engine, and every later event finds no recording. A recording that an interruption has paused stays paused too, because we use its `pause` mode.
 - **What could go wrong:** the app stopped the recording when the engine told it of the call. After a push the user can answer before the INVITE comes. The INVITE, the answer and the call's audio set-up then come in one go, and the recorder could start again on the call's session before the app had heard.
-- **Decision:** the app is told as soon as a push puts a call on the screen (`onCallComing` on `voiceplatform/push`). The recording stops then, and none starts until that call has been, or 10 seconds have passed without it.
+- **Decision:** the app is told as soon as a push puts a call on the screen (`onCallComing` on `voiceplatform/push`). The recording stops then, and none starts until that call has been, or 13 seconds have passed without it (10 until 30 Dec 2026, IOS-46).
 - **If the call never comes,** the sheet says that a call stopped the recording, and offers to record again.
-- **The voicemail player follows the same rule.** It pauses then, and doesn't play until that call has been, or for 10 seconds. It would set the audio session for itself, under a call that has been answered already.
+- **The voicemail player follows the same rule.** It pauses then, and doesn't play until that call has been, or for 13 seconds. It would set the audio session for itself, under a call that has been answered already.
 - **Still to do on an iPhone:** record a greeting, call it with the app woken by a push, answer at once, and check the sound both ways.
 - **Date:** 23 Dec 2026
 
@@ -653,3 +657,16 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **The three window dots at the top left** covered the back arrow of a conversation and of the pages under Me, and the start of titles. So the top inset is 36 points taller there, and at least 48. The dots' lower end was measured at 66 in the tall window and 44 in the smallest. Full screen may have no dots: then there is only some room too much.
 - **Tests:** `test/ios/ipad_corner_test.dart`, with the buttons where they were measured on an iPad Pro 11 inch (iOS 27.3), and every screen of the layout tests under the dots. To be tapped once in the iPad simulator: the tests can't see iPadOS's buttons.
 - **Date:** 24 Dec 2026
+
+## IOS-73. A call nobody answers is missed after a minute, and never declined
+
+- **Measured on an iPhone (iOS 26.5):** CallKit ends an incoming call that nobody answers by itself, 60.06 seconds after it was reported. It sends the same `CXEndCallAction` as a tap on Decline, with no reason. The app took it for one and sent 486, so the caller was treated as if the phone was busy.
+- **Decision:** an End from 59.5 to 65 seconds after the report, for a call nobody has answered, sends nothing. On this phone the call is over at once, on iOS's screen and in the app, as a missed call: the app hears what it hears when a caller hangs up.
+- **The window:** the time counts from the report, which for a push comes before the INVITE. Half a second early allows for a timer that isn't ours, and five late for a busy main queue. It ends there in case another iOS lets a call ring longer. A person's tap on Decline inside it rings out too, which does no harm.
+- **liblinphone's call rings on unseen** until the CANCEL, or for 20 seconds. The app no longer counts it: it can't be answered, held, merged or hung up, and calls in and out, sign-out and the connection go on as if it wasn't there. Another INVITE of the same call gets no answer either, and a repeat of its push doesn't ring.
+- **480 after those 20 seconds,** for a CANCEL that was lost with the connection. The edge waits 60 seconds from the INVITE, and that comes at most 13 seconds after the push, so by then nobody waits for this phone. A 480 ends one branch only: other phones ring on, and the caller hears of it only when every branch has failed. It also gets 480 at once when the engine has to stop, at a sign-out for example: liblinphone would end it with 603, which stops the user's other phones.
+- **No beep for it in another call.** During a call liblinphone beeps for whatever else rings, and looks for that again each time some call stops ringing. It would find this one as the next call is answered. So the tone is turned off in this call's own params (`toneIndicationsEnabled`), which liblinphone reads each time. By reading its source, and not yet heard on a phone.
+- **Not left on our own screen** to be answered there, as a call that a Focus keeps quiet is (IOS-38). iOS may suspend the app before the CANCEL comes, and then a call that is long over would stay on the screen.
+- **Answered in the app just before, and still waiting for another call's sound** (10 seconds at most): declined, as before. CallKit has no call left to give it sound with.
+- **No INVITE yet:** this takes one push after another. The waiting call is forgotten and nobody is declined, so an INVITE that still comes rings.
+- **Date:** 30 Dec 2026

@@ -61,6 +61,7 @@ import XCTest
     func answer(callId: String) throws {}
     func decline(callId: String) throws {}
     func hangUp(callId: String) throws {}
+    func rangOut(callId: String) {}
     func setHeld(callId: String, held: Bool) throws {}
     func setMuted(_ muted: Bool) {}
     func sendDtmf(callId: String, digits: String) throws {}

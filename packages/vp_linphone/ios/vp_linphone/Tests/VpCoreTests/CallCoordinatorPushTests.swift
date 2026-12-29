@@ -299,7 +299,7 @@ import XCTest
     h.push()
     h.answer(1)
     h.log.clear()
-    h.clock.advance(timeout)
+    h.clock.advance(CallCoordinator.answeredInviteTimeout)
     XCTAssertEqual(h.log.lines, ["answer1 failed", "ended 1 failed", "awake false"])
   }
 
