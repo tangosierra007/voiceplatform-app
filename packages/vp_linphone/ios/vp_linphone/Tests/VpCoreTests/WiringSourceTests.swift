@@ -42,6 +42,13 @@ final class WiringSourceTests: XCTestCase {
     XCTAssertTrue(try plugin("PushChannel.swift").contains("VpLinphonePlugin.signedOut()"))
   }
 
+  /// Nothing goes to the caller, and liblinphone's beep in another call stops.
+  func testACallThatRangOutGetsNoAnswer() throws {
+    let s = try body(of: "rangOut", in: try plugin("LinphoneEngine.swift"))
+    XCTAssertTrue(s.contains("core?.stopDtmf()"))
+    XCTAssertFalse(s.contains("calls."))
+  }
+
   private func body(of function: String, in s: String) throws -> String {
     let start = try XCTUnwrap(s.range(of: "func \(function)("), function)
     let end = try XCTUnwrap(s.range(of: "\n  }\n", range: start.upperBound..<s.endIndex))

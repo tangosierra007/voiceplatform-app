@@ -161,6 +161,9 @@ private struct Random: RandomNumberGenerator {
     end(callId, .declined)
   }
   func hangUp(callId: String) throws { end(callId, .local) }
+  func rangOut(callId: String) {
+    if calls[callId] != .ringing { faults.append("\(callId) rang out when not ringing") }
+  }
   func setHeld(callId: String, held: Bool) throws { reporter?.held(callId: callId, held: held) }
   func setMuted(_ muted: Bool) { reporter?.muteChanged(muted) }
   func sendDtmf(callId: String, digits: String) throws {}

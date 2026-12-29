@@ -28,8 +28,12 @@ import XCTest
   /// Every other seed has the push's id in the INVITE.
   func testScreenAndEngineAgreeInAnyOrderAtAll() {
     var faults: [String: (Int, UInt64)] = [:]
+    var minutes = 0
+    defer { if seeds.count >= 3000 { XCTAssertGreaterThan(minutes, 50, "iOS hardly ever ended a call") } }
     for seed in seeds {
-      for fault in World(seed: UInt64(seed), header: seed % 2 == 0).run() {
+      let world = World(seed: UInt64(seed), header: seed % 2 == 0)
+      defer { minutes += world.minutes }
+      for fault in world.run() {
         let old = faults[fault] ?? (0, UInt64(seed))
         faults[fault] = (old.0 + 1, old.1)
       }
@@ -73,6 +77,8 @@ private struct Dice: RandomNumberGenerator {
     var sentOld = false
     /// iOS refused it for a Focus, so it rings and nobody sees it.
     var silent = false
+    /// iOS has ended it, because nobody answered in time.
+    var ringsOut = false
     /// The user said no to it, or iOS says they have blocked it.
     var mayDecline = false
     /// Its INVITE replaces this call: answering it ends that one.
@@ -93,6 +99,8 @@ private struct Dice: RandomNumberGenerator {
     var answering = false
     var muted = false
     var held = false
+    /// When iOS was told of it.
+    var since: TimeInterval?
     init(_ id: UUID, outgoing: Bool) {
       self.id = id
       self.outgoing = outgoing
@@ -129,6 +137,8 @@ private struct Dice: RandomNumberGenerator {
   /// The user ended a call before anyone knew whose it was.
   private var endedNameless = false
   private var step = 0
+  /// How often iOS ended a call that nobody answered.
+  private(set) var minutes = 0
 
   init(seed: UInt64, header: Bool) {
     dice = Dice(state: seed &* 0x9e37_79b9_7f4a_7c15 | 1)
@@ -354,10 +364,30 @@ private struct Dice: RandomNumberGenerator {
     note("user ends \(s.id.uuidString.prefix(4))")
     let its = platform.first { names[s.id] == "Caller \($0.id)" } ?? platform.first { $0.madeScreen && $0.pushScreen == s.id }
     its?.mayDecline = true
+    // In the seconds in which iOS does it: it may be taken for that.
+    if let at = s.since, clock.now - at > 59, clock.now - at < 65 { its?.ringsOut = true }
     if names[s.id] == nil { endedNameless = true }
     screens.removeAll { $0 === s }
     complete { self.coordinator.performEnd(s.id, $0) } then: { ok in
       if !ok { self.fault("an End refused") }
+    }
+  }
+
+  /// iOS ends what nobody answers. Not one that it took long to show: no iPhone does.
+  private func ringsForAMinute(_ s: Screen, since at: TimeInterval) {
+    s.since = at
+    let took = clock.now - at
+    if took > 4 { return }
+    _ = clock.after(60.06 - took) { [weak self, weak s] in
+      guard let self, let s, self.screens.contains(where: { $0 === s }), !s.answered, !s.answering else { return }
+      self.note("iOS ends \(s.id.uuidString.prefix(4))")
+      let its = self.platform.first { self.names[s.id] == "Caller \($0.id)" }
+      // Answered in our own screen, and CallKit hasn't caught up: ended as ever.
+      if its?.state == .up { its?.mayDecline = true } else { its?.ringsOut = true }
+      self.screens.removeAll { $0 === s }
+      self.minutes += 1
+      self.complete { self.coordinator.performEnd(s.id, $0) } then: { if !$0 { self.fault("an End refused") } }
+      if let its, its.ringsOut, its.state == .ringing, !its.silent { self.fault("a call that rang out is still iOS's") }
     }
   }
 
@@ -468,12 +498,17 @@ private struct Dice: RandomNumberGenerator {
     note("report \(id.uuidString.prefix(4)) \(display.name ?? "-")")
     names[id] = display.name
     let refusal = refusing
+    let at = clock.now
     // Inside a push only a repeat has a name, and what iOS says to that decides
     // nothing about the call.
     let its = inPush ? nil : platform.first { display.name == "Caller \($0.id)" }
     let answer = {
       if self.screen(id) != nil { return done(.alreadyExists) }
-      if refusal == nil { self.screens.append(Screen(id, outgoing: false)) }
+      if refusal == nil {
+        let s = Screen(id, outgoing: false)
+        self.screens.append(s)
+        self.ringsForAMinute(s, since: at)
+      }
       its?.silent = refusal == .focus
       if refusal == .blocked { its?.mayDecline = true }
       done(refusal)
@@ -531,6 +566,13 @@ private struct Dice: RandomNumberGenerator {
   }
 
   func hangUp(callId: String) throws { if let c = call(callId) { ends(c, .local) } }
+
+  func rangOut(callId: String) {
+    guard let c = call(callId), c.state == .ringing else { return fault("let a call ring out that isn't ringing") }
+    // Off iOS's screen from here on, and only for the one iOS has just ended.
+    if !c.ringsOut { fault("a call rings out that iOS didn't end") }
+    c.silent = true
+  }
 
   func setHeld(callId: String, held: Bool) throws {
     guard let c = call(callId), c.state == .up else { throw VpEngineError.invalidState("not up") }

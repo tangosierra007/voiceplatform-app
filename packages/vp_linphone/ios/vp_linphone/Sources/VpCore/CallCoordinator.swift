@@ -22,6 +22,8 @@ import Foundation
 ///   when the INVITE has brought the number. If it still says no, the call rings
 ///   out unseen here and the other devices go on ringing. Only a caller the user
 ///   has blocked is declined.
+/// - **A call nobody answers** is ended by CallKit itself after a minute. That is no
+///   Decline: it rings out, off iOS's screen, until the caller or voicemail ends it.
 /// - **The engine is the truth.** What it reports is passed on to CallKit as a
 ///   request where CallKit has to perform it (answer, hold, mute). CallKit then
 ///   calls back, and that echo is recognised and never sent to the engine.
@@ -50,6 +52,13 @@ import Foundation
   /// How long a call that is over is remembered by its push's id, so that a push
   /// for it that comes late doesn't ring.
   public static let endedPushLifetime: TimeInterval = 60
+
+  /// CallKit ends a call that nobody answers by itself, 60.06 s after it was reported
+  /// (measured on an iPhone, iOS 26.5), and its End says nothing of why. Only the time
+  /// tells it from a tap on Decline. Half a second early for a timer that isn't ours.
+  /// Five late, for a main queue that was busy: no tap can come by then. No longer, in
+  /// case another iOS lets it ring on, and people can tap.
+  static let ringsOutAfter: Range<TimeInterval> = 59.5..<65
 
   /// Off, for the same reasons Android leaves self-managed calls out of the
   /// phone's call log:
@@ -94,9 +103,11 @@ import Foundation
     var invitePushId: String?
     /// The push's age when it came, by the phone's clock.
     var pushAge: TimeInterval?
-    /// iOS refused it and it isn't declined: it rings out, and CallKit doesn't
-    /// have it.
+    /// iOS refused it and it isn't declined, or iOS let it ring for its minute: it
+    /// rings out, and CallKit doesn't have it.
     var silent = false
+    /// When CallKit was told of it, for a push before its INVITE.
+    var reportedAt: TimeInterval?
     /// CallKit's answer, not completed until the INVITE is here.
     var heldAnswer: ((Bool) -> Void)?
     var cancelTimeout: (() -> Void)?
@@ -476,6 +487,7 @@ import Foundation
   /// to be.
   private func report(_ call: Entry, then: @escaping () -> Void = {}) {
     let shown = call.display
+    call.reportedAt = clock.uptime()
     kit.reportIncoming(call.uuid, shown) { [weak self] refusal in
       self?.reportAnswered(call, refusal, shown)
       then()
@@ -776,6 +788,10 @@ import Foundation
   public func performEnd(_ uuid: UUID, _ done: @escaping (Bool) -> Void) {
     // Already over: ending it is what was asked.
     guard let call = find(uuid) else { return done(true) }
+    if hasRungOut(call) {
+      ringOut(call)
+      return done(true)
+    }
     failHeldAnswer(call)
     if call.callId == nil {
       declineLater(call)
@@ -785,6 +801,33 @@ import Foundation
       remove(call, endInEngine: true)
     }
     done(true)
+  }
+
+  /// Whether this End is CallKit's own, for a call nobody has answered. One answered in
+  /// any way, or being answered, is ended as ever.
+  private func hasRungOut(_ call: Entry) -> Bool {
+    let unanswered = call.ringing || (call.callId == nil && call.intent == .none)
+    guard call.reported, unanswered, let at = call.reportedAt else { return false }
+    return Self.ringsOutAfter.contains(clock.uptime() - at)
+  }
+
+  /// No answer is sent, so the caller goes on hearing it ring and it counts as missed.
+  /// From here it is as one that a Focus kept off iOS's screen: our own can still
+  /// answer it.
+  private func ringOut(_ call: Entry) {
+    guard let callId = call.callId else {
+      // Pushes came one after the other, and no INVITE yet. Nobody has said no, so
+      // one that still comes has a caller there, and rings.
+      lapse(call)
+      return remove(call)
+    }
+    call.silent = true
+    call.reported = false
+    // CallKit is done with the old one.
+    call.uuid = newId()
+    // The CANCEL may be close, and iOS suspends an app with no call.
+    stayAwake()
+    control?.rangOut(callId: callId)
   }
 
   /// As with the mute below: with a request of ours under way, a user's own tap

@@ -233,6 +233,7 @@ import XCTest
     try act("hangUp \(callId)")
     onEnd?(callId)
   }
+  func rangOut(callId: String) { log.add("engine quiet \(callId)") }
   func setHeld(callId: String, held: Bool) throws { try act("hold \(callId) \(held)") }
   func setMuted(_ muted: Bool) { log.add("engine mute \(muted)") }
   func sendDtmf(callId: String, digits: String) throws { try act("dtmf \(callId) \(digits)") }
