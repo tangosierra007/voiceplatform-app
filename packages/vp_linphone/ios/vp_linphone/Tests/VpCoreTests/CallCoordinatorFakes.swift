@@ -190,6 +190,7 @@ import XCTest
   let log: Log
   weak var reporter: CallCoordinator?
   var failing: VpEngineError?
+  var wontRingOut = false
   var onWake: (() -> Void)?
   var onAnswer: ((String) -> Void)?
   var onStart: ((String) -> Void)?
@@ -233,7 +234,12 @@ import XCTest
     try act("hangUp \(callId)")
     onEnd?(callId)
   }
-  func rangOut(callId: String) { log.add("engine quiet \(callId)") }
+  /// As the real one: the end is reported before this returns.
+  func rangOut(callId: String) throws {
+    if wontRingOut { throw VpEngineError.invalidState("being answered") }
+    try act("rang out \(callId)")
+    reporter?.ended(callId: callId, reason: .remote)
+  }
   func setHeld(callId: String, held: Bool) throws { try act("hold \(callId) \(held)") }
   func setMuted(_ muted: Bool) { log.add("engine mute \(muted)") }
   func sendDtmf(callId: String, digits: String) throws { try act("dtmf \(callId) \(digits)") }

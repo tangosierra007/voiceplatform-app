@@ -387,7 +387,7 @@ private struct Dice: RandomNumberGenerator {
       self.screens.removeAll { $0 === s }
       self.minutes += 1
       self.complete { self.coordinator.performEnd(s.id, $0) } then: { if !$0 { self.fault("an End refused") } }
-      if let its, its.ringsOut, its.state == .ringing, !its.silent { self.fault("a call that rang out is still iOS's") }
+      if let its, its.ringsOut, its.state != .over { self.fault("a call that rang out is still there") }
     }
   }
 
@@ -569,9 +569,9 @@ private struct Dice: RandomNumberGenerator {
 
   func rangOut(callId: String) {
     guard let c = call(callId), c.state == .ringing else { return fault("let a call ring out that isn't ringing") }
-    // Off iOS's screen from here on, and only for the one iOS has just ended.
+    // Only for the one iOS has just ended.
     if !c.ringsOut { fault("a call rings out that iOS didn't end") }
-    c.silent = true
+    ends(c, .remote)
   }
 
   func setHeld(callId: String, held: Bool) throws {

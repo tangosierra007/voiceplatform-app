@@ -1000,8 +1000,8 @@ extension LinphoneEngine: VpCallControlling {
 
   func decline(callId: String) throws { try calls.decline(callId) }
   func hangUp(callId: String) throws { try calls.hangUp(callId) }
-  func rangOut(callId: String) {
-    log("call \(callId) rang for its minute on iOS's screen: no answer is sent")
+  func rangOut(callId: String) throws {
+    try calls.ringOut(callId)
     // During another call liblinphone beeps for it, until it ends. This stops that
     // (ToneManager::stopTone does the same), and nothing where there is no beep.
     core?.stopDtmf()

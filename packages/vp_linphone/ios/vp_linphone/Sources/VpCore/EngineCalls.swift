@@ -194,6 +194,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   private let newId: () -> String
   private let dialOnly: EngineDialOnly
   private var calls: [Tracked] = []
+  /// Over for everybody but liblinphone: they ring until the caller goes (`ringOut`).
+  private var quiet: [Tracked] = []
   private var callbackDepth = 0
   private var steps: [Step] = []
   private var settling = false
@@ -285,7 +287,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
 
   /// Whether each 480 of `refuseRinging` has reached the edge, as its ACK ends the
   /// transaction. Read from liblinphone: the engine may be past its delegate.
-  public var refusalsAreOut: Bool { calls.allSatisfy { !$0.leaves480 || $0.leg.state == .released } }
+  public var refusalsAreOut: Bool { (calls + quiet).allSatisfy { !$0.leaves480 || $0.leg.state == .released } }
 
   /// liblinphone still has something to send or to wait for.
   public var hasLegs: Bool { !calls.isEmpty }
@@ -682,6 +684,31 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     try perform("Decline failed", on: t) { try t.leg.declineBusy() }
   }
 
+  /// Nobody has answered in the time iOS rings for. The app and CallKit's side hear
+  /// what they hear of a caller who hangs up, once and now. liblinphone's call gets no
+  /// answer: a 486 would be "busy" to the caller. It is out of `calls`, so nothing
+  /// here counts it, answers it or ends it.
+  public func ringOut(_ callId: String) throws {
+    let t = try ringing(callId)
+    guard isUnanswered(t), !t.answering else { throw VpEngineError.invalidState("Call is being answered") }
+    log("call \(t.id) rang for iOS's minute: missed here, and no answer is sent")
+    calls.removeAll { $0 === t }
+    quiet.append(t)
+    t.state = .ended
+    t.endReason = .remote
+    ended(t)
+    publish(t)
+    unmuteWhenIdle()
+  }
+
+  /// The caller has gone, or liblinphone's own time for a ringing call is up.
+  private func quietChanged(_ t: Tracked, _ state: LpCallState) {
+    log("call \(t.id) \(state), after it rang out here")
+    guard state == .released else { return }
+    quiet.removeAll { $0 === t }
+    remember(t.leg.sipCallId)
+  }
+
   /// 302 to the extension's voicemail; the platform takes it as "voicemail now" (A5).
   public func toVoicemail(_ callId: String, voicemailUser: String) throws {
     let t = try ringing(callId)
@@ -714,7 +741,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   /// this phone only, so the others keep ringing.
   public func endAll() {
     endWaiting(.local)
-    refuseRinging()
+    refuseRinging(calls)
     for t in calls where t.state != .ended && !isUnanswered(t) {
       t.intent = .hangUp
       try? leave(t)
@@ -724,10 +751,14 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   /// Before the engine stops, for whatever reason: 480 to each call that nobody has
   /// answered: the phone is going away, and 486 is the user's own no. The platform
   /// treats both as busy today, so nothing depends on which it is. True when one was
-  /// sent.
+  /// sent. Also to those that ring out unseen, or they would get liblinphone's 603.
   @discardableResult public func refuseRinging() -> Bool {
+    refuseRinging(calls.filter { $0.state != .ended } + quiet)
+  }
+
+  @discardableResult private func refuseRinging(_ ringing: [Tracked]) -> Bool {
     var sent = false
-    for t in calls where t.state != .ended && isUnanswered(t) && !t.leaves480 {
+    for t in ringing where isUnanswered(t) && !t.leaves480 {
       answerIsSettled(t)
       t.intent = t.intent ?? .hangUp
       do {
@@ -1364,6 +1395,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   public func legChanged(_ leg: any EngineCallLeg, _ state: LpCallState) {
     callbackDepth += 1
     defer { callbackDepth -= 1 }
+    if let t = quiet.first(where: { $0.leg === leg }) { return quietChanged(t, state) }
     let t = track(leg)
     log("call \(t.id) \(state)")
     if state == .pausing { t.pausingAt = clock() }
@@ -1379,6 +1411,11 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       watchForRedirect(t, state)
     }
     if t.incoming, state == .incomingReceived || state == .incomingEarlyMedia {
+      if !t.announced, let id = t.leg.sipCallId, quiet.contains(where: { $0.leg.sipCallId == id }) {
+        // Another INVITE of one that rings out: no answer to that either.
+        calls.removeAll { $0 === t }
+        return quiet.append(t)
+      }
       if !t.announced, isSecondInvite(t) { return endCopy(t, state) }
       if refusesNewCalls && !t.announced { return refuse(t, state) }
       arrived(t)
@@ -1707,6 +1744,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     steps.forEach { $0.cancelTimeout?() }
     steps.removeAll()
     calls.removeAll()
+    quiet.removeAll()
   }
 
   // MARK: -

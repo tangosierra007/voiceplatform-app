@@ -1,6 +1,6 @@
 # iOS decisions
 
-Decisions for the iPhone app. Each one stands until a later entry here replaces it by number. All were made from 22 to 24 December 2026.
+Decisions for the iPhone app. Each one stands until a later entry here replaces it by number. All were made from 22 to 30 December 2026.
 
 ## IOS-1. Minimum iOS 17.0
 
@@ -653,3 +653,15 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **The three window dots at the top left** covered the back arrow of a conversation and of the pages under Me, and the start of titles. So the top inset is 36 points taller there, and at least 48. The dots' lower end was measured at 66 in the tall window and 44 in the smallest. Full screen may have no dots: then there is only some room too much.
 - **Tests:** `test/ios/ipad_corner_test.dart`, with the buttons where they were measured on an iPad Pro 11 inch (iOS 27.3), and every screen of the layout tests under the dots. To be tapped once in the iPad simulator: the tests can't see iPadOS's buttons.
 - **Date:** 24 Dec 2026
+
+## IOS-73. A call nobody answers is missed after a minute, and never declined
+
+- **Measured on an iPhone (iOS 26.5):** CallKit ends an incoming call that nobody answers by itself, 60.06 seconds after it was reported. It sends the same `CXEndCallAction` as a tap on Decline, with no reason. The app took it for one and sent 486, so the caller was treated as if the phone was busy.
+- **Decision:** an End from 59.5 to 65 seconds after the report, for a call nobody has answered, sends nothing. On this phone the call is over at once, on iOS's screen and in the app, as a missed call: the app hears what it hears when a caller hangs up.
+- **The window:** the time counts from the report, which for a push comes before the INVITE. Half a second early allows for a timer that isn't ours, and five late for a busy main queue. It ends there in case another iOS lets a call ring longer. A person's tap on Decline inside it rings out too, which does no harm.
+- **liblinphone's call rings on unseen** until the caller's CANCEL, or its own limit of 600 seconds. The app no longer counts it: it can't be answered, held, merged or hung up, and calls in and out, sign-out and the connection go on as if it wasn't there. Another INVITE of the same call gets no answer either, and a repeat of its push doesn't ring.
+- **It gets 480 only when the engine has to stop,** at a sign-out for example. liblinphone would end it with 603, which stops the user's other phones.
+- **Not left on our own screen** to be answered there, as a call that a Focus keeps quiet is (IOS-38). iOS may suspend the app before the CANCEL comes, and then a call that is long over would stay on the screen.
+- **Answered in the app just before, and still waiting for another call's sound** (10 seconds at most): declined, as before. CallKit has no call left to give it sound with.
+- **No INVITE yet:** this takes one push after another. The waiting call is forgotten and nobody is declined, so an INVITE that still comes rings.
+- **Date:** 30 Dec 2026

@@ -173,6 +173,8 @@ import XCTest
     var staysHeld = false
     var muted = false
     var group: Int?
+    /// When iOS was told of it.
+    var since = Date.distantPast
     init(_ id: UUID, outgoing: Bool, number: String) {
       self.id = id
       self.outgoing = outgoing
@@ -538,6 +540,13 @@ import XCTest
     newCore(restarting: false)
   }
 
+  /// Nobody answers it, and after a minute iOS ends it.
+  func minuteIsUp(_ s: Screen) {
+    clock.advance(max(0, 60.06 - clock.now.timeIntervalSince(s.since)))
+    turn()
+    if !s.active, screens.contains(where: { $0 === s }) { endsInCallKit(s) }
+  }
+
   func endsInCallKit(_ s: Screen) {
     gone(s.id)
     coordinator.performEnd(s.id) { _ in }
@@ -662,7 +671,7 @@ extension CallsTogether: VpCallControlling, VpCallMerging {
   func answer(callId: String) throws { try calls.answer(callId, fromSystem: true) }
   func decline(callId: String) throws { try calls.decline(callId) }
   func hangUp(callId: String) throws { try calls.hangUp(callId) }
-  func rangOut(callId: String) { story.append("quiet") }
+  func rangOut(callId: String) throws { try calls.ringOut(callId) }
   func setHeld(callId: String, held: Bool) throws { try calls.setHeld(callId, held) }
   func setMuted(_ muted: Bool) { try? calls.setMuted(muted) }
   func sendDtmf(callId: String, digits: String) throws {}
@@ -688,6 +697,7 @@ extension CallsTogether: CallKitPresenting {
     if screens.contains(where: { $0.id == call }) { return done(.alreadyExists) }
     if screens.count >= CallCoordinator.maximumCalls { return done(.unknown) }
     screens.append(Screen(call, outgoing: false, number: Self.named(display.name) ?? display.handle.value))
+    screens.last?.since = clock.now
     done(nil)
   }
   func update(_ call: UUID, _ display: CallKitDisplay) {

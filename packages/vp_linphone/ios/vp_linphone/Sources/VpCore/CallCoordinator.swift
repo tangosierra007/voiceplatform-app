@@ -23,7 +23,7 @@ import Foundation
 ///   out unseen here and the other devices go on ringing. Only a caller the user
 ///   has blocked is declined.
 /// - **A call nobody answers** is ended by CallKit itself after a minute. That is no
-///   Decline: it rings out, off iOS's screen, until the caller or voicemail ends it.
+///   Decline: it is a missed call here, and goes on ringing for the caller.
 /// - **The engine is the truth.** What it reports is passed on to CallKit as a
 ///   request where CallKit has to perform it (answer, hold, mute). CallKit then
 ///   calls back, and that echo is recognised and never sent to the engine.
@@ -103,8 +103,8 @@ import Foundation
     var invitePushId: String?
     /// The push's age when it came, by the phone's clock.
     var pushAge: TimeInterval?
-    /// iOS refused it and it isn't declined, or iOS let it ring for its minute: it
-    /// rings out, and CallKit doesn't have it.
+    /// iOS refused it and it isn't declined: it rings out, and CallKit doesn't
+    /// have it.
     var silent = false
     /// When CallKit was told of it, for a push before its INVITE.
     var reportedAt: TimeInterval?
@@ -811,23 +811,15 @@ import Foundation
     return Self.ringsOutAfter.contains(clock.uptime() - at)
   }
 
-  /// No answer is sent, so the caller goes on hearing it ring and it counts as missed.
-  /// From here it is as one that a Focus kept off iOS's screen: our own can still
-  /// answer it.
+  /// Over on this phone, our own screen included, and no answer is sent.
   private func ringOut(_ call: Entry) {
-    guard let callId = call.callId else {
-      // Pushes came one after the other, and no INVITE yet. Nobody has said no, so
-      // one that still comes has a caller there, and rings.
-      lapse(call)
-      return remove(call)
-    }
-    call.silent = true
-    call.reported = false
-    // CallKit is done with the old one.
-    call.uuid = newId()
-    // The CANCEL may be close, and iOS suspends an app with no call.
-    stayAwake()
-    control?.rangOut(callId: callId)
+    // Pushes came one after the other, and no INVITE yet. Nobody has said no, so one
+    // that still comes has a caller there, and rings.
+    if call.callId == nil { lapse(call) }
+    remove(call)
+    guard let callId = call.callId else { return }
+    // Answered in our own screen, and waiting for the sound: ended as ever.
+    if !tell({ try $0.rangOut(callId: callId) }) { endInEngine(call) }
   }
 
   /// As with the mute below: with a request of ours under way, a user's own tap

@@ -108,6 +108,7 @@ All are in `packages/vp_linphone/android/src/main/kotlin/au/com/voiceplatform/vp
    - **Before the INVITE** nothing is declined. The push had no number, so iOS is asked again when the INVITE brings it. A caller the Focus allows then rings.
    - **Refused again because of a Focus,** or for any reason but a block: this phone stays silent and the call rings out. The user's other devices keep ringing, and voicemail takes it as usual.
    - **A caller the user has blocked** is declined on this phone only (486). iOS can only say so when it's given the number. If it has already taken the nameless call from the push, the INVITE only fills in the caller, so a blocked caller still rings (IOS-48).
+7. Nobody answers, and CallKit ends the call by itself 60 s after the report (IOS-73). `CallCoordinator` knows that End by its time, and drops the call. `EngineCalls.ringOut` tells the app that it was missed, and sends nothing: liblinphone's call rings on unseen until the CANCEL.
 
 The rest of `android/src/main`:
 

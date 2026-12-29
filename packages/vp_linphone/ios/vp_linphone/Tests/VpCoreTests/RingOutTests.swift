@@ -3,7 +3,8 @@ import XCTest
 @testable import VpCore
 
 /// CallKit ends a call nobody answers 60.06 s after it was reported, with the same End
-/// as a tap on Decline. That one rings out: no 486, or the caller hears busy.
+/// as a tap on Decline. That one is a missed call here, and rings on for the caller: no
+/// 486, or they hear busy.
 @MainActor final class RingOutTests: XCTestCase {
   private let minute = 60.06
 
@@ -35,8 +36,10 @@ import XCTest
     h.clock.advance(minute - 1)
     h.log.clear()
     h.end(1)
-    XCTAssertEqual(h.log.lines, ["awake true", "engine quiet a", "end1 fulfilled"])
-    XCTAssertTrue(h.coordinator.hasCalls, "it still rings, and our own screen shows it")
+    XCTAssertEqual(h.log.lines, ["engine rang out a", "end1 fulfilled"])
+    XCTAssertFalse(h.coordinator.hasCalls)
+    h.clock.advance(100)
+    XCTAssertEqual(h.clock.pending, 0)
   }
 
   func testATapOnDeclineIsStillDeclined() {
@@ -45,7 +48,8 @@ import XCTest
       h.clock.advance(at - 1)
       h.end(1)
       XCTAssertEqual(sent(h), declines ? ["engine decline a"] : [], "at \(at) s")
-      XCTAssertEqual(h.coordinator.hasCalls, !declines, "at \(at) s")
+      XCTAssertEqual(h.log.count("engine rang out a"), declines ? 0 : 1, "at \(at) s")
+      XCTAssertFalse(h.coordinator.hasCalls)
     }
   }
 
@@ -203,31 +207,17 @@ import XCTest
 
   // ---- what comes after
 
-  func testTheCallersCancelLeavesNothing() {
-    for reason in [VpEndReason.remote, .answeredElsewhere, .noAnswer] {
-      let h = rangOut()
-      h.coordinator.ended(callId: "a", reason: reason)
-      XCTAssertEqual(h.log.lines, [], "CallKit has let it go")
-      XCTAssertFalse(h.coordinator.hasCalls)
-      h.clock.advance(100)
-      XCTAssertEqual(h.clock.pending, 0)
-    }
-  }
-
-  func testNothingRingsASecondTime() {
+  func testARepeatOfItsPushDoesntRing() {
     let h = rangOut()
-    h.invite("a", name: "Mia", push: "p1")
-    XCTAssertEqual(h.log.lines, [], "the same INVITE")
     // iOS wants a report for every push. It is ended at once, under an id of its own.
     h.push("p1")
-    XCTAssertEqual(h.log.lines.filter { $0.hasPrefix("ended") }, ["ended 3 answeredElsewhere"])
+    XCTAssertEqual(h.log.lines.filter { $0.hasPrefix("ended") }, ["ended 2 answeredElsewhere"])
     h.log.clear()
     h.cancel("p1")
-    XCTAssertEqual(h.log.lines.filter { $0.hasPrefix("ended") }, ["ended 4 remoteEnded"])
-    XCTAssertFalse(h.coordinator.hasCalls)
+    XCTAssertEqual(h.log.lines.filter { $0.hasPrefix("ended") }, ["ended 3 remoteEnded"])
     h.log.clear()
     h.push("p1")
-    XCTAssertEqual(h.log.lines.filter { $0.hasPrefix("ended") }, ["ended 5 answeredElsewhere"])
+    XCTAssertEqual(h.log.lines.filter { $0.hasPrefix("ended") }, ["ended 4 answeredElsewhere"])
     XCTAssertFalse(h.coordinator.hasCalls)
   }
 
@@ -237,125 +227,232 @@ import XCTest
     h.end(1)
     h.answer(1)
     h.hold(1, true)
+    h.coordinator.ended(callId: "a", reason: .remote)
     XCTAssertEqual(h.log.lines, ["end1 fulfilled", "answer1 failed", "hold1 failed"])
-    XCTAssertTrue(h.coordinator.hasCalls)
-    h.coordinator.providerReset()
-    XCTAssertTrue(h.coordinator.hasCalls)
   }
 
   func testAnotherCallStillRings() {
     let h = rangOut()
     h.push("p2")
-    XCTAssertEqual(h.log.lines.first, "report 3 Incoming call")
+    XCTAssertEqual(h.log.lines.first, "report 2 Incoming call")
     h.invite("b", push: "p2")
     h.log.clear()
-    h.answer(3)
+    h.answer(2)
     XCTAssertEqual(sent(h), ["engine answer b"])
   }
 
-  /// Our own screen still has it. Its Answer gets CallKit back, as after a Focus.
-  func testOurOwnScreenCanStillAnswerIt() {
-    let h = rangOut()
-    h.coordinator.connected(callId: "a")
-    XCTAssertEqual(h.log.lines, ["request start3 +61255501234"])
-    h.kit.performRequests()
-    h.log.clear()
-    h.end(3)
-    XCTAssertEqual(sent(h), ["engine hangUp a"])
-    XCTAssertFalse(h.coordinator.hasCalls)
-  }
-
-  func testDeclinedInOurOwnScreen() {
-    let h = rangOut()
-    h.coordinator.ended(callId: "a", reason: .declined)
-    XCTAssertEqual(h.log.lines, [])
-    XCTAssertFalse(h.coordinator.hasCalls)
-  }
-
-  func testTheEngineStopping() {
-    for restarting in [true, false] {
-      let h = rangOut()
-      h.coordinator.engineStopped(restarting: restarting)
-      XCTAssertEqual(h.log.lines, [])
-      XCTAssertFalse(h.coordinator.hasCalls)
-    }
-  }
-
-  // ---- the microphone
-
-  func testTheMicrophoneIsOnAgainOnlyWhenItIsOver() {
+  /// The engine says that it is being answered.
+  func testAnEngineThatWontLetItRingOutEndsItAsEver() {
     let h = ringing()
-    h.coordinator.muteChanged(true)
+    h.engine.wontRingOut = true
     h.clock.advance(minute - 1)
     h.end(1)
-    XCTAssertEqual(h.log.count("engine mute false"), 0)
-    h.coordinator.ended(callId: "a", reason: .remote)
-    XCTAssertEqual(h.log.count("engine mute false"), 1)
+    XCTAssertEqual(sent(h), ["engine decline a"])
+    XCTAssertFalse(h.coordinator.hasCalls)
   }
 
-  // ---- beside a live call, with the real engine
+  // ---- with the real engine: over for the app at once, and still ringing outside
 
-  private func beside(muted: Bool = false) throws -> (CallsTogether, CallsTogether.Leg, CallsTogether.Leg) {
+  /// One call, which has rung out.
+  private func alone(push: String? = nil) throws -> (CallsTogether, CallsTogether.Leg, String) {
     let phone = CallsTogether()
-    let live = phone.up("201")
-    phone.settle()
-    if muted { phone.perform(.mute(try XCTUnwrap(phone.screen(live)).id, true)) }
-    phone.clock.advance(100)
-    let second = phone.invited("202")
-    phone.clock.advance(minute)
-    phone.endsInCallKit(try XCTUnwrap(phone.screen(second)))
-    phone.settle()
-    return (phone, live, second)
+    let leg = phone.invited("202", push: push)
+    leg.sipCallId = "one"
+    let id = try XCTUnwrap(phone.id(leg))
+    phone.minuteIsUp(try XCTUnwrap(phone.screen(leg)))
+    XCTAssertEqual(leg.state, .incomingReceived)
+    return (phone, leg, id)
   }
+
+  /// The same as for a caller who hangs up: that is what makes it a missed call.
+  func testTheAppHearsOfItOnceAsOfACancel() throws {
+    let cancelled = CallsTogether()
+    let other = cancelled.invited("202")
+    cancelled.over(other)
+    let asEver = try XCTUnwrap(cancelled.shown.values.first)
+
+    let (phone, leg, id) = try alone()
+    func isMissed(_ when: String) {
+      XCTAssertEqual(phone.shown[id]?.state, .ended, when)
+      XCTAssertEqual(phone.shown[id]?.endReason, asEver.endReason, when)
+      XCTAssertNil(phone.shown[id]?.connectedAt, when)
+      XCTAssertEqual(phone.ends, [id: 1], when)
+      XCTAssertEqual(leg.did, [], when)
+      XCTAssertFalse(phone.coordinator.hasCalls, when)
+      XCTAssertEqual(phone.faults, [], when)
+    }
+    isMissed("at once")
+    phone.clock.advance(20)
+    phone.over(leg)
+    phone.turn()
+    isMissed("after the CANCEL")
+    phone.clock.advance(60)
+    XCTAssertEqual(phone.clock.pending, 0)
+  }
+
+  func testItCountsForNothing() throws {
+    let (phone, _, _) = try alone()
+    XCTAssertFalse(phone.calls.hasLiveCall)
+    XCTAssertFalse(phone.calls.hasDialledCall)
+    XCTAssertFalse(phone.calls.hasLegs)
+    XCTAssertFalse(phone.calls.onlyRings)
+    XCTAssertTrue(phone.calls.liveStates.isEmpty)
+    XCTAssertFalse(phone.isAudioActive)
+    // The app comes to the front, and is told again of every call there is.
+    phone.calls.sync()
+    XCTAssertEqual(phone.ends.values.reduce(0, +), 1)
+  }
+
+  func testNothingCanBeDoneToIt() throws {
+    let (phone, leg, id) = try alone()
+    XCTAssertThrowsError(try phone.calls.answer(id))
+    XCTAssertThrowsError(try phone.calls.decline(id))
+    XCTAssertThrowsError(try phone.calls.toVoicemail(id, voicemailUser: "300"))
+    XCTAssertThrowsError(try phone.calls.hangUp(id))
+    XCTAssertThrowsError(try phone.calls.hold(id))
+    XCTAssertThrowsError(try phone.calls.ringOut(id))
+    phone.settle()
+    XCTAssertEqual(leg.did, [])
+  }
+
+  func testNewCallsInAndOutAsIfItWasntThere() throws {
+    let (phone, leg, _) = try alone()
+    let new = phone.up("203")
+    phone.settle()
+    XCTAssertTrue(new.hearsUs)
+    _ = try phone.place("204", waits: false)
+    phone.settle()
+    let dialled = try XCTUnwrap(phone.legs.last)
+    while !dialled.canBeHeld { phone.answers(dialled) }
+    phone.settle()
+    XCTAssertEqual(phone.shown.values.filter { $0.state != .ended }.count, 2)
+    let ids = try [new, dialled].map { try XCTUnwrap(phone.id($0)) }
+    try phone.calls.merge(ids[0], ids[1])
+    phone.settle()
+    XCTAssertEqual(new.merged, .joined)
+    XCTAssertNil(leg.conference)
+    try phone.calls.hangUp(ids[0])
+    try phone.calls.hangUp(ids[1])
+    phone.settle()
+    XCTAssertEqual(leg.did, [])
+    XCTAssertTrue(phone.screens.isEmpty)
+    XCTAssertEqual(phone.faults, [])
+  }
+
+  func testAnotherInviteOfItGetsNoAnswerEither() throws {
+    let (phone, leg, _) = try alone()
+    let again = CallsTogether.Leg(phone, incoming: true, number: "202")
+    again.sipCallId = "one"
+    again.go(.incomingReceived)
+    phone.turn()
+    XCTAssertEqual(again.did, [])
+    XCTAssertTrue(phone.screens.isEmpty)
+    XCTAssertFalse(phone.calls.hasLiveCall)
+    phone.over(leg)
+    phone.over(again)
+    again.go(.released)
+    phone.turn()
+    // Now that it is over: 486 for that one, as for any call that has been settled.
+    let late = CallsTogether.Leg(phone, incoming: true, number: "202")
+    late.sipCallId = "one"
+    late.go(.incomingReceived)
+    phone.turn()
+    XCTAssertEqual(late.did, ["486"])
+    XCTAssertTrue(phone.screens.isEmpty)
+    XCTAssertEqual(phone.shown.count, 1)
+  }
+
+  func testARepeatOfItsPushWithTheRealEngine() throws {
+    let (phone, _, _) = try alone(push: "p1")
+    phone.coordinator.pushArrived(.incomingCall(pushId: "p1", sentAt: nil)) {}
+    phone.settle()
+    XCTAssertTrue(phone.screens.isEmpty)
+    XCTAssertFalse(phone.coordinator.hasCalls)
+  }
+
+  /// liblinphone ends what rings with a 603 as it stops, and that would stop the
+  /// user's other phones.
+  func testAnEngineThatStopsSends480First() throws {
+    let (phone, leg, _) = try alone()
+    XCTAssertTrue(phone.calls.refuseRinging())
+    XCTAssertEqual(leg.did, ["480"])
+    XCTAssertFalse(phone.calls.refusalsAreOut)
+    XCTAssertFalse(phone.calls.refuseRinging(), "once")
+    phone.turn()
+    XCTAssertTrue(phone.calls.refusalsAreOut)
+    XCTAssertEqual(phone.ends.values.reduce(0, +), 1)
+  }
+
+  func testAnAppThatIsEndingLeavesItRinging() throws {
+    let (phone, leg, _) = try alone()
+    phone.calls.endAll()
+    XCTAssertEqual(leg.did, [])
+  }
+
+  func testANewCoreHasNothingOfIt() throws {
+    let (phone, leg, _) = try alone()
+    phone.newCore(restarting: true)
+    XCTAssertFalse(phone.calls.refuseRinging())
+    XCTAssertEqual(leg.did, [])
+    XCTAssertEqual(phone.ends.values.reduce(0, +), 1)
+  }
+
+  func testTheNextCallStartsWithTheMicrophoneOn() throws {
+    let phone = CallsTogether()
+    let leg = phone.invited("202")
+    try phone.calls.setMuted(true)
+    phone.minuteIsUp(try XCTUnwrap(phone.screen(leg)))
+    XCTAssertFalse(phone.isMuted)
+  }
+
+  // ---- beside a live call
 
   func testALiveCallBesideItIsUntouched() throws {
     for muted in [true, false] {
-      let (phone, live, second) = try beside(muted: muted)
-      XCTAssertEqual(second.did, [], "no answer of any kind")
-      XCTAssertEqual(phone.story.filter { $0 == "quiet" }.count, 1)
-      XCTAssertNil(phone.screen(second))
-      XCTAssertEqual(phone.state(second), .incoming)
+      let phone = CallsTogether()
+      let live = phone.up("201")
+      phone.settle()
+      if muted { phone.perform(.mute(try XCTUnwrap(phone.screen(live)).id, true)) }
+      let second = phone.invited("202")
+      phone.minuteIsUp(try XCTUnwrap(phone.screen(second)))
+      phone.settle()
       func isUntouched(_ when: String) {
+        XCTAssertEqual(phone.state(second), .ended, when)
+        XCTAssertEqual(second.did, [], when)
         XCTAssertEqual(phone.state(live), .connected, when)
+        XCTAssertEqual(phone.screens.count, 1, when)
         XCTAssertEqual(phone.screen(live)?.held, false, when)
         XCTAssertEqual(phone.screen(live)?.muted, muted, when)
         XCTAssertEqual(live.hearsUs, !muted, when)
         XCTAssertTrue(phone.isAudioActive, when)
+        XCTAssertEqual(phone.faults, [], when)
       }
       isUntouched("while it rings out")
       phone.over(second)
       phone.settle()
-      XCTAssertEqual(phone.state(second), .ended)
       isUntouched("once it is over")
-      XCTAssertEqual(phone.screens.count, 1)
-      XCTAssertEqual(phone.faults, [])
     }
   }
 
-  func testAnsweredInTheAppBesideALiveCall() throws {
-    let (phone, live, second) = try beside()
-    try phone.calls.answer(try XCTUnwrap(phone.id(second)))
-    phone.settle()
-    XCTAssertEqual(second.did, ["accept"])
-    XCTAssertEqual([phone.state(live), phone.state(second)], [.heldByMe, .connected])
-    XCTAssertEqual([phone.screen(live)?.held, phone.screen(second)?.held], [true, false])
-    XCTAssertTrue(second.hearsUs)
-    XCTAssertFalse(live.hearsUs)
-    XCTAssertTrue(phone.isAudioActive)
-    XCTAssertEqual(phone.faults, [])
-  }
-
-  func testAnsweredInTheAppAlone() throws {
+  /// Tapped in the app just before the minute was up, while another call still had the
+  /// sound: declined, as before this rule. iOS has no call left to give it sound with.
+  func testAnAnswerThatStillWaitsForTheSoundIsDeclined() throws {
     let phone = CallsTogether()
-    let leg = phone.invited("201")
-    phone.clock.advance(minute)
-    phone.endsInCallKit(try XCTUnwrap(phone.screen(leg)))
-    XCTAssertEqual(leg.did, [])
-    try phone.calls.answer(try XCTUnwrap(phone.id(leg)))
+    let live = phone.up("201")
     phone.settle()
-    XCTAssertTrue(leg.hearsUs)
-    XCTAssertTrue(phone.isAudioActive, "CallKit has opened the session for it")
-    XCTAssertEqual(phone.screens.count, 1)
+    let second = phone.invited("202")
+    phone.clock.advance(59)
+    let id = try XCTUnwrap(phone.id(live))
+    try phone.calls.hold(id)
+    phone.settle()
+    try phone.calls.resume(id)
+    try phone.calls.answer(try XCTUnwrap(phone.id(second)))
+    XCTAssertEqual(second.did, [], "it waits")
+    phone.minuteIsUp(try XCTUnwrap(phone.screen(second)))
+    XCTAssertEqual(second.did, ["486"])
+    XCTAssertEqual(phone.shown.values.first { $0.number == "202" }?.endReason, .declined)
+    phone.settle()
+    XCTAssertEqual(phone.state(live), .heldByMe, "for the answer, and the person can resume it")
     XCTAssertEqual(phone.faults, [])
   }
 }
