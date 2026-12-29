@@ -524,6 +524,9 @@ private struct Dice: RandomNumberGenerator {
   func reportEnded(_ id: UUID, _ reason: CallKitEndReason) {
     note("ended \(id.uuidString.prefix(4)) \(reason)")
     if screen(id) == nil, !failed.contains(id) { fault("an end for no call") }
+    if screen(id)?.answering == true, names[id] == nil, reason == .remoteEnded, !platform.contains(where: { $0.cancelledAt != nil }) {
+      fault("hung up on somebody who had answered")
+    }
     screens.removeAll { $0.id == id }
   }
   func reportOutgoingConnecting(_ id: UUID) {}

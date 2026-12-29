@@ -445,7 +445,8 @@ import Foundation
     for call in calls where call.waitingOnScreen {
       call.cancelEarlyEnd?()
       call.cancelEarlyEnd = scheduler.after(Self.inviteAfterRegistering) { [weak self, weak call] in
-        if let call { self?.stopWaiting(call, .remoteEnded) }
+        // Not when somebody has answered it, and waits: that has the time from the push.
+        if let call, call.intent != .answer { self?.stopWaiting(call, .remoteEnded) }
       }
     }
   }

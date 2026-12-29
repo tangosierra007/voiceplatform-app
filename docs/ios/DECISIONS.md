@@ -357,6 +357,9 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **Decision:** the call shown for a push ends when no INVITE has come 4 seconds after the phone registered. It ends as ended by the caller. The limit of 10 seconds after the push stays, for a phone that can't register.
 - **Reason:** the edge waits up to 1 second for the push's id, and the gateway up to 2, before they give up. Two seconds could have ended a call that was still on its way.
 - **If they were slower still,** the INVITE rings as a new call.
+- **Not for a call somebody has answered** (changed 30 Dec 2026). They hold the phone to their ear and wait, so it has the whole 10 seconds from the push, whether they answered before the phone registered or after. An INVITE in that time is answered at once. With none the call ends as failed. A cancel push still ends it at once, and nothing changes for a call that nobody has answered.
+- **What was wrong:** an INVITE 5 seconds after registering found the call gone, and rang as a new one. The person had answered, and nobody was there.
+- **CallKit waits longer than that for an answer:** about 60 seconds, by [an Apple engineer on the forum](https://developer.apple.com/forums/thread/761019). We haven't measured it. If it does give up first, the call ends as failed and the action isn't completed any more.
 - **Replaces:** IOS-36.
 - **Date:** 22 Dec 2026
 

@@ -98,7 +98,7 @@ All are in `packages/vp_linphone/android/src/main/kotlin/au/com/voiceplatform/vp
    - **Which call** is what the INVITE's `X-VP-Push-Id` header says: the `pushId` of the push sent for it (IOS-34). An id that no waiting call has makes a new call.
    - **No header means unknown,** not "no push". The INVITE then joins the oldest call still waiting.
 3. An answer before the INVITE is held until it comes. After a decline before the INVITE, that push's INVITE is declined when it comes. One with no header is declined only if no other push has come since.
-4. No INVITE within 4 s of registering ends the call as ended by the caller (IOS-46). With no registration it ends 10 s after the push: unanswered, or failed if the user had answered. The connection stays open for 25 s from the push, so a later INVITE rings as a new call.
+4. No INVITE within 4 s of registering ends the call as ended by the caller, unless the user has answered it (IOS-46). An answered one, or one with no registration, ends 10 s after the push: failed if the user had answered, otherwise unanswered. The connection stays open for 25 s from the push, so a later INVITE rings as a new call.
 5. Some pushes have no call of their own to show. iOS still wants each one reported (IOS-37).
    - **A repeat** is reported with the UUID of the call it repeats. CallKit refuses that, so the user sees nothing.
    - **A second push while a call waits for its INVITE** counts as the same call, and the 10 s starts again. If it was another call, its INVITE rings as a new one.
