@@ -357,8 +357,9 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **Decision:** the call shown for a push ends when no INVITE has come 4 seconds after the phone registered. It ends as ended by the caller. The limit of 10 seconds after the push stays, for a phone that can't register.
 - **Reason:** the edge waits up to 1 second for the push's id, and the gateway up to 2, before they give up. Two seconds could have ended a call that was still on its way.
 - **If they were slower still,** the INVITE rings as a new call.
-- **Not for a call somebody has answered** (changed 30 Dec 2026). They hold the phone to their ear and wait, so it has the whole 10 seconds from the push, whether they answered before the phone registered or after. An INVITE in that time is answered at once. With none the call ends as failed. A cancel push still ends it at once, and nothing changes for a call that nobody has answered.
+- **Not for a call somebody has answered** (changed 30 Dec 2026). They hold the phone to their ear and wait, so it has 13 seconds from the push (`answeredInviteTimeout`), whether they answered before the phone registered or after. The edge's 8 seconds, its 1 for the push's id and the gateway's 2 can come to more than 10. An INVITE in that time is answered at once. With none the call ends as failed. A cancel push still ends it at once, and nothing changes for a call that nobody has answered.
 - **What was wrong:** an INVITE 5 seconds after registering found the call gone, and rang as a new one. The person had answered, and nobody was there.
+- **The voicemail player and the greeting recorder** keep off the audio session for 13 seconds after a push, or until the call has been (IOS-67). They aren't told of an answer, so it's 13 for every call. On the iPhone only.
 - **CallKit waits longer than that for an answer:** about 60 seconds, by [an Apple engineer on the forum](https://developer.apple.com/forums/thread/761019). We haven't measured it. If it does give up first, the call ends as failed and the action isn't completed any more.
 - **Replaces:** IOS-36.
 - **Date:** 22 Dec 2026
@@ -584,9 +585,9 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **What changed:** since `record_darwin` 2.0.0 (with `v1.0.9`) a recording to a file runs on AVAudioEngine. While it records, the plugin starts that engine again by itself when the audio session's route or format changes. The older one never did.
 - **Once stopped it can't,** by its source: stopping drops the recording first, takes its observers away and closes the engine, and every later event finds no recording. A recording that an interruption has paused stays paused too, because we use its `pause` mode.
 - **What could go wrong:** the app stopped the recording when the engine told it of the call. After a push the user can answer before the INVITE comes. The INVITE, the answer and the call's audio set-up then come in one go, and the recorder could start again on the call's session before the app had heard.
-- **Decision:** the app is told as soon as a push puts a call on the screen (`onCallComing` on `voiceplatform/push`). The recording stops then, and none starts until that call has been, or 10 seconds have passed without it.
+- **Decision:** the app is told as soon as a push puts a call on the screen (`onCallComing` on `voiceplatform/push`). The recording stops then, and none starts until that call has been, or 13 seconds have passed without it (10 until 30 Dec 2026, IOS-46).
 - **If the call never comes,** the sheet says that a call stopped the recording, and offers to record again.
-- **The voicemail player follows the same rule.** It pauses then, and doesn't play until that call has been, or for 10 seconds. It would set the audio session for itself, under a call that has been answered already.
+- **The voicemail player follows the same rule.** It pauses then, and doesn't play until that call has been, or for 13 seconds. It would set the audio session for itself, under a call that has been answered already.
 - **Still to do on an iPhone:** record a greeting, call it with the app woken by a push, answer at once, and check the sound both ways.
 - **Date:** 23 Dec 2026
 

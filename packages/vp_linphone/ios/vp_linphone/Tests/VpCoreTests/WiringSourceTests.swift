@@ -1,5 +1,7 @@
 import XCTest
 
+@testable import VpCore
+
 /// The app target and the plugin can't be compiled on Linux, so what their
 /// wiring must keep is checked in the source.
 final class WiringSourceTests: XCTestCase {
@@ -49,6 +51,14 @@ final class WiringSourceTests: XCTestCase {
     // The tone is off for that call before the beep there is stops.
     let hush = try body(of: "hush", in: try plugin("LinphoneEngine.swift"))
     try inOrder(["createCallParams(call: call)", "toneIndicationsEnabled = false", "call.params = params", "core.stopDtmf()"], in: hush)
+  }
+
+  /// Dart keeps its players and its recorder off the audio session for as long as an
+  /// announced call may still come, answered already perhaps.
+  @MainActor func testDartWaitsAsLongForACallAsWeDo() throws {
+    let wait = Int(max(CallCoordinator.inviteTimeout, CallCoordinator.answeredInviteTimeout))
+    XCTAssertTrue(
+      try file("lib/features/recents/call_safe_audio.dart").contains("_comesWithin = Duration(seconds: \(wait));"))
   }
 
   private func body(of function: String, in s: String) throws -> String {

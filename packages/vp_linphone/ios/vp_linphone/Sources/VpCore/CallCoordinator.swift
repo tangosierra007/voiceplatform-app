@@ -43,6 +43,11 @@ import Foundation
   /// time decides whether a push and an INVITE can belong together.
   public static let inviteTimeout: TimeInterval = 10
 
+  /// The same for a call that somebody has answered. They wait with the phone at their
+  /// ear, and the edge's 8 s, its 1 s for the push's id and the gateway's 2 s can come
+  /// to more than 10.
+  public static let answeredInviteTimeout: TimeInterval = 13
+
   /// The edge sends a held INVITE once the phone has registered. It waits up to
   /// 1 s for the push's id, and the gateway 2 s, so none in this time means that
   /// the caller has gone. If they were only slow, the INVITE still rings, as a
@@ -111,6 +116,8 @@ import Foundation
     /// CallKit's answer, not completed until the INVITE is here.
     var heldAnswer: ((Bool) -> Void)?
     var cancelTimeout: (() -> Void)?
+    /// When the wait for its INVITE began: at its push, or the last one taken for it.
+    var waitsSince: TimeInterval = 0
     var cancelEarlyEnd: (() -> Void)?
     /// The INVITE came less than `inviteTimeout` ago.
     var inviteIsRecent = false
@@ -221,6 +228,7 @@ import Foundation
   private var tellingMute = false
   private var audioActive = false
   private var cancelAwake: (() -> Void)?
+  private var awakeUntil: TimeInterval = 0
   private var systemCall: SystemCall?
 
   /// `emergencyNumber` is `EmergencyNumbers.emergencyNumber(in:)`. It has no
@@ -281,7 +289,7 @@ import Foundation
     // a push that shows nothing: it may be another call, whose INVITE then
     // reports itself.
     if isNews { forgetDeclined() }
-    stayAwake()
+    stayAwake(for: Self.inviteTimeout)
     control?.wakeForPush(pushId: pushId)
   }
 
@@ -445,7 +453,7 @@ import Foundation
     for call in calls where call.waitingOnScreen {
       call.cancelEarlyEnd?()
       call.cancelEarlyEnd = scheduler.after(Self.inviteAfterRegistering) { [weak self, weak call] in
-        // Not when somebody has answered it, and waits: that has the time from the push.
+        // Not when somebody has answered it, and waits: `answeredInviteTimeout`.
         if let call, call.intent != .answer { self?.stopWaiting(call, .remoteEnded) }
       }
     }
@@ -453,9 +461,19 @@ import Foundation
 
   private func startTimeout(_ call: Entry) {
     cancelTimers(call)
-    call.cancelTimeout = scheduler.after(Self.inviteTimeout) { [weak self, weak call] in
+    call.waitsSince = clock.uptime()
+    waitForInvite(call)
+  }
+
+  /// For what is left of its time, which an answer makes longer.
+  private func waitForInvite(_ call: Entry) {
+    let isAnswered = call.intent == .answer
+    let left = (isAnswered ? Self.answeredInviteTimeout : Self.inviteTimeout) - (clock.uptime() - call.waitsSince)
+    call.cancelTimeout?()
+    call.cancelTimeout = scheduler.after(max(0, left)) { [weak self, weak call] in
       if let call { self?.stopWaiting(call) }
     }
+    if isAnswered { stayAwake(for: left) }
   }
 
   private func cancelTimers(_ call: Entry) {
@@ -474,9 +492,12 @@ import Foundation
     finish(call, reason ?? (call.intent == .answer ? .failed : .unanswered))
   }
 
-  private func stayAwake() {
+  /// Never for less than was asked before.
+  private func stayAwake(for seconds: TimeInterval) {
+    let now = clock.uptime()
     if let cancelAwake { cancelAwake() } else { kit.keepAwake(true) }
-    cancelAwake = scheduler.after(Self.inviteTimeout) { [weak self] in
+    awakeUntil = max(awakeUntil, now + seconds)
+    cancelAwake = scheduler.after(awakeUntil - now) { [weak self] in
       self?.cancelAwake = nil
       self?.kit.keepAwake(false)
     }
@@ -772,7 +793,7 @@ import Foundation
       call.heldAnswer?(false)
       call.intent = .answer
       call.heldAnswer = done
-      return
+      return waitForInvite(call)
     }
     answerInEngine(call, done)
   }

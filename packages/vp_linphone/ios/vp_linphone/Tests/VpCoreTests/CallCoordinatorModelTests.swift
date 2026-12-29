@@ -281,11 +281,12 @@ private struct Dice: RandomNumberGenerator {
     if pendingReports.isEmpty, let own, screen(own) != nil { fault("a cancelled call still on screen") }
   }
 
-  /// No INVITE: 10 s at most. Another call's push may have found it there, and
+  /// No INVITE: 10 s at most, or 13 once the user has answered. Another call's push may have found it there, and
   /// starts that again.
   private func checkRinging() {
     for s in screens where names[s.id] == nil && !s.answered {
-      if let at = newsAt[s.id], clock.now - at > CallCoordinator.inviteTimeout { fault("rang too long with no INVITE") }
+      let limit = s.answering ? CallCoordinator.answeredInviteTimeout : CallCoordinator.inviteTimeout
+      if let at = newsAt[s.id], clock.now - at > limit { fault("rang too long with no INVITE") }
       if pendingReports.isEmpty, mustNotStay.contains(s.id) { fault("a cancelled call rang again") }
     }
   }

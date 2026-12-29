@@ -3,10 +3,10 @@ import XCTest
 @testable import VpCore
 
 /// The person answers a push's call before its INVITE is here. Registering ends a call
-/// with no INVITE 4 s later, but not one that somebody waits on: that one has the whole
-/// time from the push.
+/// with no INVITE 4 s later, but not one that somebody waits on: that one has 13 s from
+/// the push, and one nobody answers 10 s at most.
 @MainActor final class AnsweredBeforeInviteTests: XCTestCase {
-  private let whole = CallCoordinator.inviteTimeout
+  private let whole = CallCoordinator.answeredInviteTimeout
   private let early = CallCoordinator.inviteAfterRegistering
 
   /// Each way to it: answered and registered, at these times after the push.
@@ -16,6 +16,7 @@ import XCTest
     ("answered as the 4 s end", 4.9, [1]),
     ("registered again and again", 2, [1, 2.5, 3, 5, 8]),
     ("never registered", 1, []),
+    ("answered as the 10 s end", 9.9, []),
   ]
   /// `until` is counted from the push.
   private func waiting(_ order: (name: String, answered: Double, registered: [Double]), until: Double) -> Harness {
@@ -32,7 +33,7 @@ import XCTest
 
   func testAnInviteWithinTheWholeTimeIsAnsweredAtOnce() {
     for order in orders {
-      for at in [5.1, 8, 9.9] {
+      for at in [5.1, 8, 9.95, 11, 12.9] where at > order.answered {
         for push in ["p1", nil] {
           let h = waiting(order, until: at)
           h.log.clear()
@@ -76,6 +77,33 @@ import XCTest
       h.push("p2")
       XCTAssertEqual(h.log.lines.first, "report 3 Incoming call")
     }
+  }
+
+  func testTheLongerTimeIsOnlyForAnAnsweredCall() {
+    XCTAssertEqual(CallCoordinator.inviteTimeout, 10)
+    XCTAssertEqual(CallCoordinator.answeredInviteTimeout, 13)
+    let h = Harness()
+    h.push("p1")
+    h.clock.advance(9.9)
+    h.log.clear()
+    h.clock.advance(0.1)
+    XCTAssertEqual(h.log.lines, ["ended 1 unanswered", "awake false"])
+  }
+
+  /// A push that comes in the last seconds doesn't cut the background time short.
+  func testAwakeForTheWholeWaitWhateverElseComes() {
+    let h = waiting(orders[1], until: 2.5)
+    h.push("p1")
+    XCTAssertEqual(h.log.count("awake true"), 1)
+    h.clock.advance(whole - 2.5 - 0.1)
+    XCTAssertEqual(h.log.count("awake false"), 0)
+    h.clock.advance(0.1)
+    XCTAssertEqual(h.log.lines.suffix(3), ["answer1 failed", "ended 1 failed", "awake false"])
+    // And the next push starts afresh.
+    h.push("p2")
+    h.log.clear()
+    h.clock.advance(CallCoordinator.inviteTimeout)
+    XCTAssertEqual(h.log.lines, ["ended 2 unanswered", "awake false"])
   }
 
   func testOneThatNobodyAnswersStillEndsAfterFourSeconds() {

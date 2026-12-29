@@ -2,7 +2,7 @@ import XCTest
 
 @testable import VpCore
 
-/// From a review of a call that rings out.
+/// From a review of a call that rings out, and of one answered before its INVITE.
 @MainActor final class RingOutReviewTests: XCTestCase {
   private func rangOut(_ phone: CallsTogether, _ number: String, _ id: String) throws -> CallsTogether.Leg {
     let leg = phone.invited(number)
@@ -10,6 +10,8 @@ import XCTest
     phone.minuteIsUp(try XCTUnwrap(phone.screen(leg)))
     return leg
   }
+
+  // ---- A
 
   /// The CANCEL is lost with the connection. The edge gives up on the phone 60 s after
   /// its INVITE, so nobody waits for an answer long before liblinphone's 600 s.
@@ -53,5 +55,47 @@ import XCTest
     copy.go(.released)
     phone.turn()
     XCTAssertTrue(phone.calls.refusalsAreOut)
+  }
+
+  // ---- B
+
+  /// 8 s at the edge, and 1 to 3 s more: the person has answered, and the INVITE comes.
+  func testAnAnsweredCallTakesAnInviteAfterElevenSeconds() {
+    for answered in [2.0, 9.5] {
+      let h = Harness()
+      h.push("p1")
+      h.clock.advance(1)
+      if answered < 9 { h.coordinator.registered() }
+      h.clock.advance(answered - 1)
+      h.answer(1)
+      h.clock.advance(11 - answered)
+      h.log.clear()
+      h.invite("a", push: "p1")
+      XCTAssertEqual(
+        h.log.lines, ["update 1 +61255501234", "engine answer a", "answer1 fulfilled"], "answered at \(answered)")
+    }
+  }
+
+  func testARefusedAccountEndsAnAnsweredCallAtOnce() {
+    let h = Harness()
+    h.push("p1")
+    h.answer(1)
+    h.log.clear()
+    h.coordinator.pushCannotConnect()
+    XCTAssertEqual(h.log.lines, ["answer1 failed", "ended 1 failed"])
+  }
+
+  /// Two callers, one nameless screen, answered. The second's INVITE comes first.
+  func testTheOtherCallersInviteFirst() {
+    let h = Harness()
+    h.push("p1")
+    h.answer(1)
+    h.clock.advance(3)
+    h.push("p2")
+    h.log.clear()
+    h.invite("b", push: "p2")
+    h.invite("a", push: "p1")
+    XCTAssertEqual(h.log.lines.filter { $0.hasPrefix("engine answer") }, ["engine answer b"])
+    XCTAssertEqual(h.log.lines.last, "report 2 +61255501234", "the first caller still rings")
   }
 }

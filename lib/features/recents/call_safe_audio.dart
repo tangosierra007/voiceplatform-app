@@ -22,9 +22,10 @@ class _ComingCall {
   final DateTime Function() _now;
   DateTime? _since;
 
-  /// As long as the iPhone waits for a call its push announced
-  /// (`CallCoordinator.inviteTimeout`).
-  static const _comesWithin = Duration(seconds: 10);
+  /// As long as the iPhone may wait for a call its push announced: 10 seconds, or
+  /// 13 once the user has answered it (`CallCoordinator.answeredInviteTimeout`).
+  /// Nobody tells us of that answer, so it's always the longer one.
+  static const _comesWithin = Duration(seconds: 13);
 
   void shown() => _since = _now();
   void over() => _since = null;
