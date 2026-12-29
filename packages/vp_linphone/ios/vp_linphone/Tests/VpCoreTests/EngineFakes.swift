@@ -75,6 +75,8 @@ struct EngineRefused: Error {}
   func accept() throws { try act("accept") }
   func declineBusy() throws { try act("486") }
   func declineUnavailable() throws { try act("480") }
+  private(set) var isHushed = false
+  func hush() { isHushed = true }
   func redirect(to uri: String) throws { try act("302 \(uri)") }
   func terminate() throws { try act("terminate") }
   var conference: EngineFakeConference?

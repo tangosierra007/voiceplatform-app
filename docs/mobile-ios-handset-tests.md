@@ -368,24 +368,25 @@ Before, how to switch, and what to write down: as C17. Steps 4 and 5 need push.
   - Steps 4 and 5: it rings within 8 seconds, as in item 4, and answers with sound both ways.
 - **If "Not connected" stays:** note the time and send the call logs. The phone won't ring until it goes.
 
-### C19. Nobody answers for more than a minute (P, L: RING)
-The iPhone has to ring for longer than 60 seconds, so set the ring time on the platform to 90 seconds first, and put it back after. Have a desk phone ring as well. Touch nothing while it rings.
+### C19. Nobody answers for a whole minute (P, L: RING)
+iOS stops ringing 60 seconds after the push. The edge gives up on the phone 60 seconds after its INVITE, so a moment later the caller goes to voicemail or wherever the call goes next. Set the ring time on the platform to 60 seconds or more first, and put it back after. Touch nothing while it rings.
 
 - **Do:**
-  1. The iPhone locked. RING, and let it ring until the caller gets voicemail. Then open the app.
+  1. The iPhone locked. RING, and let it ring until it stops by itself. Then open the app.
   2. The same with the app open and its incoming screen in front.
-  3. In a call on the iPhone, RING it from a third phone, and let that ring.
-  4. As step 1. When the iPhone has gone quiet, and the caller still hears ringing, RING it from another phone and answer.
+  3. As step 1. As soon as the iPhone has gone quiet, RING it again and answer. Talk for half a minute.
+  4. In a call on the iPhone, RING it from a third phone and let that ring until it stops. Then, still in the call, RING once more and take that one with Hold & Accept. Listen for half a minute.
   5. As step 1, and when it has gone quiet call out from the app.
   6. RING, and tap Decline after about 5 seconds, then again after about 50.
 - **Pass:**
-  - Steps 1 to 5: the iPhone goes quiet after 60 seconds. The caller **goes on hearing ringing**, the desk phone rings on, and voicemail takes the call at its usual time. The caller never gets the busy treatment.
-  - At 60 seconds the call goes from iOS's screen and from the app's, and it doesn't come back or ring again. Recents has it once, as missed.
-  - Step 3: the live call keeps its sound, its route and its mute. The beep for the second call stops at 60 seconds.
-  - Steps 4 and 5: the new call has sound both ways, and nothing is left on the screen after it.
-  - Step 6: this iPhone stops at once, both times.
-- **Evidence:** the call log says "rang for iOS's minute", and nothing about a decline. The platform's trace has no final answer from the iPhone before the CANCEL.
-- **Write down** whether anything flashes on the screen when the caller gives up, and how long after the report iOS ended the call. On another iOS version it may not be 60 seconds.
+  - The platform's trace has **no 486 from the iPhone** in steps 1 to 5. It has none at all, or one 480 about 20 seconds after the ringing stopped.
+  - When iOS stops ringing the call goes from iOS's screen and from the app's. It doesn't ring again. Recents has it once, as missed.
+  - No sound is left: no ringing, and **no beep** in the call that is up or in the next one, steps 3 and 4 above all.
+  - The next call rings, is answered at once and has sound both ways (steps 3 and 4). The call out does too (step 5). Nothing is left on the screen after them.
+  - Step 4: the first call keeps its sound, its route and its mute until Hold & Accept.
+  - Step 6: this iPhone stops at once, both times, and the trace has its 486.
+- **Evidence:** the call log says "rang for iOS's minute" once for each call that rang out.
+- **Write down** how long after the push iOS stopped ringing, and the iOS version: on another one it may not be 60 seconds. Also whether anything flashes on the screen when the caller gives up.
 
 ## N. Ordinary notifications
 

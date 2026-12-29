@@ -29,6 +29,9 @@ import Foundation
   func declineBusy() throws
   /// 480 Temporarily Unavailable: this phone is going away.
   func declineUnavailable() throws
+  /// No beep for this ringing call in another one, from now on. liblinphone starts it
+  /// again by itself when some other call stops ringing.
+  func hush()
   /// 302 to `uri`.
   func redirect(to uri: String) throws
   /// BYE. liblinphone makes 603 of it for an incoming call without a 200, and
@@ -251,6 +254,9 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   /// How long the far end has to answer a hold or a resume, and a transfer or
   /// merge has to wait for it. SIP itself allows 32 seconds.
   public static let answerWait: TimeInterval = 10
+  /// How long a call that rang out may go on unseen. The edge gives a phone 60 s from
+  /// the INVITE, and that comes at most 13 s after the push CallKit counts from.
+  static let hiddenFor: TimeInterval = 20
   /// As long as CallKit's side waits for a push's INVITE.
   static let pushMatch: TimeInterval = CallCoordinator.inviteTimeout
 
@@ -692,8 +698,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     let t = try ringing(callId)
     guard isUnanswered(t), !t.answering else { throw VpEngineError.invalidState("Call is being answered") }
     log("call \(t.id) rang for iOS's minute: missed here, and no answer is sent")
-    calls.removeAll { $0 === t }
-    quiet.append(t)
+    hide(t)
     t.state = .ended
     t.endReason = .remote
     ended(t)
@@ -701,7 +706,19 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     unmuteWhenIdle()
   }
 
-  /// The caller has gone, or liblinphone's own time for a ringing call is up.
+  /// It ends with the CANCEL. When that is lost with the connection, or never sent, a
+  /// 480 ends it: one branch's answer, after the edge has stopped waiting for it.
+  private func hide(_ t: Tracked) {
+    calls.removeAll { $0 === t }
+    quiet.append(t)
+    t.leg.hush()
+    _ = scheduler.after(Self.hiddenFor) { [weak self, weak t] in
+      guard let self, let t, self.quiet.contains(where: { $0 === t }) else { return }
+      self.refuseRinging([t])
+    }
+  }
+
+  /// The caller has gone, or it got its 480.
   private func quietChanged(_ t: Tracked, _ state: LpCallState) {
     log("call \(t.id) \(state), after it rang out here")
     guard state == .released else { return }
@@ -1413,8 +1430,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     if t.incoming, state == .incomingReceived || state == .incomingEarlyMedia {
       if !t.announced, let id = t.leg.sipCallId, quiet.contains(where: { $0.leg.sipCallId == id }) {
         // Another INVITE of one that rings out: no answer to that either.
-        calls.removeAll { $0 === t }
-        return quiet.append(t)
+        return hide(t)
       }
       if !t.announced, isSecondInvite(t) { return endCopy(t, state) }
       if refusesNewCalls && !t.announced { return refuse(t, state) }

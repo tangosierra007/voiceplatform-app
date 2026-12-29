@@ -509,6 +509,9 @@ private struct StoryDice: RandomNumberGenerator {
         if state == .heldByMe || state == .ended { fault("heard while the app shows \(state)") }
       }
     }
+    if phone.isBeeping, !phone.legs.contains(where: { $0.isRinging && phone.state($0) != .ended }) {
+      fault("a beep for a call that nobody can see")
+    }
     if let muted, !phone.isMuted {
       if muted.contains(where: { (phone.shown[$0]?.state ?? .ended) != .ended }) { fault("unmuted by itself") }
       self.muted = nil

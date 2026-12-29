@@ -44,8 +44,11 @@ final class WiringSourceTests: XCTestCase {
 
   /// Nothing goes to the caller, and liblinphone's beep in another call stops.
   func testACallThatRangOutGetsNoAnswer() throws {
-    let s = try body(of: "rangOut", in: try plugin("LinphoneEngine.swift"))
-    try inOrder(["try calls.ringOut(callId)", "core?.stopDtmf()"], in: s)
+    let s = try plugin("LinphoneEngine.swift")
+    XCTAssertTrue(s.contains("func rangOut(callId: String) throws { try calls.ringOut(callId) }"))
+    // The tone is off for that call before the beep there is stops.
+    let hush = try body(of: "hush", in: try plugin("LinphoneEngine.swift"))
+    try inOrder(["createCallParams(call: call)", "toneIndicationsEnabled = false", "call.params = params", "core.stopDtmf()"], in: hush)
   }
 
   private func body(of function: String, in s: String) throws -> String {

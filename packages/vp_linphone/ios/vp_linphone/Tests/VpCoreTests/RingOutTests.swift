@@ -282,12 +282,81 @@ import XCTest
       XCTAssertEqual(phone.faults, [], when)
     }
     isMissed("at once")
-    phone.clock.advance(20)
+    phone.clock.advance(19)
     phone.over(leg)
     phone.turn()
     isMissed("after the CANCEL")
     phone.clock.advance(60)
     XCTAssertEqual(phone.clock.pending, 0)
+  }
+
+  /// The edge has given up on the phone by then. The CANCEL was lost, or isn't coming.
+  func testAfterTwentySecondsItGets480Once() throws {
+    let (phone, leg, _) = try alone()
+    phone.clock.advance(19.9)
+    XCTAssertEqual(leg.did, [])
+    phone.clock.advance(0.1)
+    XCTAssertEqual(leg.did, ["480"])
+    phone.turn()
+    phone.clock.advance(700)
+    XCTAssertEqual(leg.did, ["480"])
+    XCTAssertTrue(phone.legs.isEmpty)
+    XCTAssertEqual(phone.ends.values.reduce(0, +), 1)
+    XCTAssertEqual(phone.clock.pending, 0)
+    XCTAssertEqual(phone.faults, [])
+  }
+
+  func testNo480ForOneThatTheCallerOrTheEngineHasEnded() throws {
+    let (phone, leg, _) = try alone()
+    phone.over(leg)
+    phone.clock.advance(30)
+    XCTAssertEqual(leg.did, [])
+    let (stopping, refused, _) = try alone()
+    stopping.calls.refuseRinging()
+    stopping.clock.advance(30)
+    XCTAssertEqual(refused.did, ["480"])
+    let (new, old, _) = try alone()
+    new.newCore(restarting: true)
+    new.clock.advance(30)
+    XCTAssertEqual(old.did, [])
+  }
+
+  /// liblinphone looks for another call that rings whenever one stops ringing, and
+  /// beeps for that during a call. It would find the hidden one.
+  func testItNeverBeepsInTheCallsThatFollow() throws {
+    for how in ["answered", "gone", "declined"] {
+      let (phone, leg, _) = try alone()
+      _ = phone.up("203")
+      phone.settle()
+      let next = phone.invited("204")
+      XCTAssertTrue(phone.isBeeping, "for one that rings on the screen")
+      switch how {
+      case "answered": phone.perform(.answer(try XCTUnwrap(phone.screen(next)).id))
+      case "gone": phone.over(next)
+      default: phone.endsInCallKit(try XCTUnwrap(phone.screen(next)))
+      }
+      phone.settle()
+      XCTAssertFalse(phone.isBeeping, how)
+      XCTAssertTrue(leg.isRinging)
+      XCTAssertEqual(phone.faults, [])
+    }
+  }
+
+  func testTheBeepStopsWhenItRingsOutBesideACall() throws {
+    let phone = CallsTogether()
+    _ = phone.up("201")
+    phone.settle()
+    let leg = phone.invited("202")
+    leg.sipCallId = "one"
+    XCTAssertTrue(phone.isBeeping)
+    phone.minuteIsUp(try XCTUnwrap(phone.screen(leg)))
+    XCTAssertFalse(phone.isBeeping)
+    // Nor for another INVITE of it.
+    let again = CallsTogether.Leg(phone, incoming: true, number: "202")
+    again.sipCallId = "one"
+    again.go(.incomingReceived)
+    XCTAssertFalse(again.hasTone)
+    XCTAssertFalse(phone.isBeeping)
   }
 
   func testItCountsForNothing() throws {

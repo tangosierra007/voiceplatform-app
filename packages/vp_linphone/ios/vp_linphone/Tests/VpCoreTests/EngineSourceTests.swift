@@ -26,9 +26,9 @@ final class EngineSourceTests: XCTestCase {
     // what was last written to it.
     XCTAssertEqual(count("mandatory: core.isMediaEncryptionMandatory)", s), 1)
     XCTAssertEqual(count("mediaEncryptionMandatory", s), 1)
-    // Every call's params are made in three places, and all are secured.
-    XCTAssertEqual(count("createCallParams(", s), 3)
-    XCTAssertEqual(count("ecure(params)", s), 3)
+    // Every call's params are made in four places, and all are secured.
+    XCTAssertEqual(count("createCallParams(", s), 4)
+    XCTAssertEqual(count("ecure(params)", s), 4)
     XCTAssertEqual(count("mediaEncryptionMandatory = false", s), 0)
     XCTAssertEqual(count("NegotiationsEnabled = true", s) + count("NegociationEnabled = true", s), 0)
     XCTAssertEqual(count("call.accept()", s), 0, "that takes liblinphone's own params")

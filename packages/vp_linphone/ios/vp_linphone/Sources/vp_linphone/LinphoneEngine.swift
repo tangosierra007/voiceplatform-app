@@ -1000,12 +1000,7 @@ extension LinphoneEngine: VpCallControlling {
 
   func decline(callId: String) throws { try calls.decline(callId) }
   func hangUp(callId: String) throws { try calls.hangUp(callId) }
-  func rangOut(callId: String) throws {
-    try calls.ringOut(callId)
-    // During another call liblinphone beeps for it, until it ends. This stops that
-    // (ToneManager::stopTone does the same), and nothing where there is no beep.
-    core?.stopDtmf()
-  }
+  func rangOut(callId: String) throws { try calls.ringOut(callId) }
   func setHeld(callId: String, held: Bool) throws { try calls.setHeld(callId, held) }
   func setMuted(_ muted: Bool) { try? calls.setMuted(muted) }
   func sendDtmf(callId: String, digits: String) throws { try calls.sendDtmf(callId, digits) }
@@ -1466,6 +1461,17 @@ private final class LinphoneAccountParams: AccountPlanParams {
 
   func declineBusy() throws { try call.decline(reason: .Busy) }
   func declineUnavailable() throws { try call.decline(reason: .TemporarilyUnavailable) }
+  func hush() {
+    guard let core = call.core else { return }
+    // ToneManager::notifyIncomingCall asks the call's own params each time.
+    if let params = try? core.createCallParams(call: call) {
+      LinphoneEngine.secure(params)
+      params.toneIndicationsEnabled = false
+      call.params = params
+    }
+    // The beep there is now: ToneManager::stopTone does the same.
+    core.stopDtmf()
+  }
   func redirect(to uri: String) throws {
     try call.redirectTo(redirectAddress: Factory.Instance.createAddress(addr: uri))
   }

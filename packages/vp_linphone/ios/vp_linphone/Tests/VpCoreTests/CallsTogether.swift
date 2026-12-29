@@ -81,7 +81,15 @@ import XCTest
     /// liblinphone's canSoundResourcesBeFreed.
     var canBeHeld: Bool { state == .streamsRunning || state == .pausedByRemote }
 
+    /// The params' tone indications.
+    var hasTone = true
+    func hush() {
+      hasTone = false
+      phone.isBeeping = false
+    }
+
     func go(_ next: LpCallState) {
+      phone.toneManager(self, next)
       state = next
       phone.calls.legChanged(self, next)
     }
@@ -203,6 +211,28 @@ import XCTest
   /// Something happens while liblinphone merges.
   var insideMerge: (() -> Void)?
   private(set) var speakerAgains = 0
+  /// The call-waiting tone, in the call that is up. ToneManager goes by liblinphone's
+  /// calls, whatever the app has been told of them.
+  fileprivate(set) var isBeeping = false
+  private var ringingLeg: Leg?
+  /// updateRingingSessions, and IncomingReceived in notifyState.
+  fileprivate func toneManager(_ leg: Leg, _ next: LpCallState) {
+    if ringingLeg === leg, next != .incomingReceived {
+      (ringingLeg, isBeeping) = (nil, false)
+      _ = clock.after(0) { [unowned self] in
+        if let other = legs.first(where: \.isRinging) { rings(other) }
+      }
+    }
+    if next == .incomingReceived { rings(leg) }
+  }
+  /// notifyIncomingCall. With no call up CallKit rings, and it remembers nothing.
+  private func rings(_ leg: Leg) {
+    if let ringingLeg, ringingLeg !== leg { return }
+    let inCall: Set<LpCallState> = [.connected, .streamsRunning, .pausedByRemote, .resuming, .updating, .updatedByRemote]
+    guard legs.contains(where: { $0 !== leg && inCall.contains($0.state) }) else { return }
+    ringingLeg = leg
+    if leg.hasTone { isBeeping = true }
+  }
   var registrationMayCome = true
 
   // What the app has been told, by call id.
@@ -382,6 +412,7 @@ import XCTest
     earlyClose.forget()
     (isAudioActive, liblinphoneHasSession) = (false, false)
     legs = []
+    (ringingLeg, isBeeping) = (nil, false)
     isRunning = false
     calls.engineStopped(restarting: restarting)
     coordinator.engineStopped(restarting: restarting)
