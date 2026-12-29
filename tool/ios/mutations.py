@@ -364,9 +364,9 @@ f("push-late-end-lost", "a call that ended before the report stays on screen",
 f("push-late-end-not-kept", "an end before the report is accepted is lost",
   "    } else {\n      call.endReason = reason\n    }\n", "    }\n")
 f("push-decline-forgotten", "a call declined before its INVITE rings",
-  "    if waiting.intent == .decline { return remove(waiting, endInEngine: true) }\n", "")
+  "      return remove(waiting, endInEngine: true)\n    }\n", "    }\n")
 f("push-decline-not-sent", "a call declined before its INVITE keeps ringing for the caller",
-  "return remove(waiting, endInEngine: true) }", "return remove(waiting) }")
+  "return remove(waiting, endInEngine: true)\n", "return remove(waiting)\n")
 f("push-answer-forgotten", "an answer before the INVITE is lost",
   "      answerInEngine(waiting, answer)\n", "      _ = answer\n")
 
@@ -395,7 +395,7 @@ f("call-answer-fails-open", "a refused answer leaves the call on screen",
 f("call-answer-claims", "a refused answer is reported as answered",
   "      call.answered = false\n      done(false)\n", "      call.answered = false\n      done(true)\n")
 f("call-answer-gone", "an answer to a call that ended meanwhile is reported as good",
-  "    guard has(call) else { return done(false) }\n", "")
+  "ended meanwhile\")\n      return done(false)\n", "ended meanwhile\")\n      return done(true)\n")
 f("call-end-not-sent", "ending in CallKit leaves the call up",
   "      call.awaitsStart = false\n      remove(call, endInEngine: true)\n",
   "      call.awaitsStart = false\n      remove(call)\n")

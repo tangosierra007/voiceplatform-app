@@ -87,6 +87,13 @@ final class WiringSourceTests: XCTestCase {
       try plugin("LinphoneEngine.swift").contains("inFront: UIApplication.shared.applicationState != .background)"))
   }
 
+  /// What becomes of an answer is in the call log the user can send.
+  func testTheCoordinatorHasTheCallLog() throws {
+    let provider = try plugin("CallKitProvider.swift")
+    // Before the first push can come.
+    try inOrder(["coordinator.log = { LinphoneEngine.shared.log($0) }", "pushes = PushKitReceiver("], in: provider)
+  }
+
   /// Nothing without the session, or while a mobile call has the sound; and it comes
   /// back the way a tap on Speaker does.
   func testAMergeKeepsTheSpeakerAsATapWould() throws {

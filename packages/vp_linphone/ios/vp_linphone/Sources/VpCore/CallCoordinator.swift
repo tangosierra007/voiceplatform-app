@@ -34,7 +34,8 @@ import Foundation
 ///   didActivate, however early the call connects.
 /// - **Emergency numbers** never reach CallKit (APP6).
 ///
-/// Nothing here logs: a number, a push id or a token must never reach a log.
+/// `log` gets words and the engine's own call ids. A number, a name, a push id or a
+/// token must never reach it.
 @MainActor public final class CallCoordinator: VpCallReporting {
   /// How long a call reported for a push waits for its INVITE. The edge holds
   /// the INVITE for 8 s while the phone registers (PushHandler's
@@ -254,6 +255,10 @@ import Foundation
   /// user can answer first, and then the INVITE, the answer and the call's audio
   /// come in one go (IOS-67).
   public var onCallComing: (@MainActor () -> Void)?
+
+  /// The call log. An answer on iOS's screen can be lost in many ways, and each of them
+  /// says so here.
+  public var log: (@MainActor (String) -> Void)?
 
   /// Whether CallKit may offer "merge calls".
   public var canMerge: Bool { control is VpCallMerging }
@@ -573,6 +578,7 @@ import Foundation
     }
     let pushId = PushCallPayload.text(pushId)
     if let pushId, declinedPushes.contains(pushId) {
+      log?("INVITE of call \(callId): declined here before it came")
       calls.first { $0.callId == nil && $0.pushId == pushId }.map { remove($0) }
       return endInEngine(callId, ringing: true)
     }
@@ -585,6 +591,7 @@ import Foundation
     guard let waiting = match else {
       let call = Entry(uuid: newId(), outgoing: false, callId: callId, display: display)
       call.invitePushId = pushId
+      sayNotJoined(callId, pushId)
       calls.append(call)
       markRecent(call)
       if !takeLapsed(pushId) { expectPush(callId, pushId) }
@@ -594,14 +601,37 @@ import Foundation
     cancelTimers(waiting)
     waiting.callId = callId
     waiting.invitePushId = pushId
-    if waiting.intent == .decline { return remove(waiting, endInEngine: true) }
+    if waiting.intent == .decline {
+      log?("INVITE of call \(callId): declined here before it came")
+      return remove(waiting, endInEngine: true)
+    }
     clock.callCame(age: waiting.pushAge)
     markRecent(waiting)
     show(waiting, display)
     if let answer = waiting.heldAnswer {
       waiting.heldAnswer = nil
+      log?("held answer: its INVITE is here, call \(callId), \(sincePush(waiting))")
       answerInEngine(waiting, answer)
     }
+  }
+
+  /// Why this INVITE is a new call. With a call on the screen that waits for one, that
+  /// call's answer waits on for nothing.
+  private func sayNotJoined(_ callId: String, _ pushId: String?) {
+    let waiting = calls.filter { $0.callId == nil }
+    if waiting.isEmpty {
+      let push = pushId.map { seenPushes.contains($0) ? "came before" : "not here yet" } ?? "not named"
+      log?("INVITE of call \(callId): no push call waits for it, its push: \(push)")
+    }
+    for call in waiting {
+      let ids = call.pushId == nil ? "the push had none" : pushId.map(call.has) == true ? "the same" : "they differ"
+      let how = call.intent == .answer ? "answered" : call.intent == .decline ? "declined" : "ringing"
+      log?("INVITE of call \(callId) not joined to a push call that waits (\(how)), push ids: \(ids)")
+    }
+  }
+
+  private func sincePush(_ call: Entry) -> String {
+    "\(Int(((clock.uptime() - call.waitsSince) * 1000).rounded())) ms after its push"
   }
 
   private func expectPush(_ callId: String, _ pushId: String?) {
@@ -788,8 +818,14 @@ import Foundation
   /// Before the INVITE, `done` is kept: CallKit shows the call as connecting
   /// until it is completed.
   public func performAnswer(_ uuid: UUID, _ done: @escaping (Bool) -> Void) {
-    guard let call = find(uuid), !call.outgoing, call.intent != .decline else { return done(false) }
+    log?("iOS hands over an answer, \(calls.count) calls here")
+    guard let call = find(uuid), !call.outgoing, call.intent != .decline else {
+      let why = find(uuid).map { $0.outgoing ? "an outgoing call" : "declined before its INVITE" } ?? "no such call here"
+      log?("answer refused: \(why)")
+      return done(false)
+    }
     guard call.callId != nil else {
+      log?("answer held for the INVITE, \(sincePush(call))\(call.heldAnswer == nil ? "" : ", once more")")
       call.heldAnswer?(false)
       call.intent = .answer
       call.heldAnswer = done
@@ -802,6 +838,7 @@ import Foundation
   /// must not be completed any more, and may already have ended the call.
   public func answerTimedOut(_ uuid: UUID) {
     guard let call = find(uuid) else { return }
+    log?("iOS gave up on an answer\(call.heldAnswer == nil ? "" : " held for the INVITE")")
     call.heldAnswer = nil
     if call.callId == nil { lapse(call) }
     finish(call, .failed, endInEngine: true)
@@ -1037,15 +1074,21 @@ import Foundation
     guard let callId = call.callId else { return done(false) }
     // Answered here already, or in our own screen and CallKit is catching up.
     let answering = !call.answered && !call.connected
+    if !answering { log?("answer: call \(callId) \(call.answered ? "was answered already" : "was answered in the app")") }
     call.answered = true
     if answering, !tell({ try $0.answer(callId: callId) }) {
+      log?("answer: the engine refused call \(callId), and it ends")
       call.answered = false
       done(false)
       finish(call, .failed, endInEngine: true)
       return
     }
     // The engine may have ended it while answering.
-    guard has(call) else { return done(false) }
+    guard has(call) else {
+      log?("answer: call \(callId) ended meanwhile")
+      return done(false)
+    }
+    if answering { log?("answer: call \(callId) answered") }
     // Fulfilled now, not at `connected`: CallKit activates the audio session
     // only after this, and the engine may be waiting for it.
     done(true)
@@ -1158,9 +1201,10 @@ import Foundation
   }
 
   private func failHeldAnswer(_ call: Entry) {
-    let answer = call.heldAnswer
+    guard let answer = call.heldAnswer else { return }
+    log?("held answer dropped: its call is over, \(sincePush(call)), and no INVITE came")
     call.heldAnswer = nil
-    answer?(false)
+    answer(false)
   }
 
   /// The call is over: tells CallKit, now or as soon as it has the report.
