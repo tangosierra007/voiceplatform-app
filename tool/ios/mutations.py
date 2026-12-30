@@ -309,16 +309,16 @@ f("push-wake-first", "the engine is woken before the report",
   "    let age = clock.age(sentAt: sentAt)\n",
   "    control?.wakeForPush(pushId: pushId)\n    let age = clock.age(sentAt: sentAt)\n")
 f("push-no-wake", "the engine isn't woken",
-  "    stayAwake()\n    control?.wakeForPush(pushId: pushId)\n", "    stayAwake()\n")
+  "    stayAwake(for: Self.inviteTimeout)\n    control?.wakeForPush(pushId: pushId)\n", "    stayAwake(for: Self.inviteTimeout)\n")
 f("push-no-timeout", "a push with no INVITE rings for ever",
   "      calls.append(call)\n      startTimeout(call)\n", "      calls.append(call)\n")
 f("push-long-timeout", "a caller who has gone rings for 30 s",
   "inviteTimeout: TimeInterval = 10", "inviteTimeout: TimeInterval = 30")
 f("push-timeout-not-restarted", "a second push doesn't restart the wait",
   "      startTimeout(waiting)\n", "      _ = waiting\n")
-f("push-old-timeout-runs", "the first wait still ends the call",
-  "    cancelTimers(call)\n    call.cancelTimeout = scheduler",
-  "    call.cancelTimeout = scheduler")
+f("push-old-timeout-runs", "the first wait still ends a call that has been answered",
+  "    call.cancelTimeout?()\n    call.cancelTimeout = scheduler.after(max",
+  "    call.cancelTimeout = scheduler.after(max")
 f("push-invite-timeout-runs", "a ringing call ends when the push's wait is over",
   "    cancelTimers(waiting)\n    waiting.callId = callId\n",
   "    waiting.callId = callId\n")
@@ -1188,13 +1188,13 @@ f("push-age-lost", "a push's age is never known", "sentAt: text(payload[\"sentAt
 f = file("CallCoordinator.swift")
 f("push-register-early", "a call rings on for the whole wait though the caller has gone", "inviteAfterRegistering: TimeInterval = 4", "inviteAfterRegistering: TimeInterval = 9")
 f("push-register-soon", "a call is given up before the edge can send it", "inviteAfterRegistering: TimeInterval = 4", "inviteAfterRegistering: TimeInterval = 1")
-f("push-register-not", "registering changes nothing", "        if let call { self?.stopWaiting(call, .remoteEnded) }\n", "        _ = call\n")
+f("push-register-not", "registering changes nothing", "        if let call, call.intent != .answer { self?.stopWaiting(call, .remoteEnded) }\n", "        _ = call\n")
 f("push-register-again", "the first registration's wait still ends the call", "      call.cancelEarlyEnd?()\n      call.cancelEarlyEnd = scheduler", "      call.cancelEarlyEnd = scheduler")
 f("push-ended-lifetime", "a late push for a call that is over rings", "endedPushLifetime: TimeInterval = 60", "endedPushLifetime: TimeInterval = 6")
 f("push-ended-for-ever", "a push id is taken for an ended call's for an hour", "endedPushLifetime: TimeInterval = 60", "endedPushLifetime: TimeInterval = 3600")
 f("push-not-news-forgets", "a repeated push forgets a decline", "    if isNews { forgetDeclined() }\n", "    _ = isNews\n    forgetDeclined()\n")
 f("push-decline-taken", "an old decline takes another caller's INVITE", "    if isNews { forgetDeclined() }\n", "    _ = isNews\n")
-f("push-asleep", "iOS suspends the app before the INVITE is here", "    stayAwake()\n    control?.wakeForPush(pushId: pushId)\n", "    control?.wakeForPush(pushId: pushId)\n")
+f("push-asleep", "iOS suspends the app before the INVITE is here", "    stayAwake(for: Self.inviteTimeout)\n    control?.wakeForPush(pushId: pushId)\n", "    control?.wakeForPush(pushId: pushId)\n")
 f("push-cancel-wrong-call", "a cancel ends a call matched by order only",
   "return call.ringing && call.invitePushId == pushId", "return call.ringing")
 f("push-cancel-answered", "a cancel ends a call that was answered", "return call.ringing && call.invitePushId == pushId", "return call.invitePushId == pushId",
@@ -1352,7 +1352,7 @@ f("engine-voicemail-reason", "a call sent to voicemail looks missed", "    t.int
 f("engine-hang-up-refused", "hanging up a refused call stops the user's other phones", "if t.state == .ended || t.refused { return }", "if t.state == .ended { return }")
 f("engine-hang-up-reason", "a hang up looks like the far end's", "    t.intent = .hangUp\n    t.referred = false\n", "    t.referred = false\n")
 f("engine-hang-up-waiting", "a call that waits can't be hung up", "    if waiting?.id == callId { return endWaiting(.local) }\n    let t", "    let t")
-f("engine-end-all-ringing", "ending the app stops the user's other phones", "    endWaiting(.local)\n    refuseRinging()\n", "    endWaiting(.local)\n")
+f("engine-end-all-ringing", "ending the app stops the user's other phones", "    endWaiting(.local)\n    refuseRinging(calls)\n", "    endWaiting(.local)\n")
 f("engine-end-all-waiting", "ending the app leaves a call that waits", "  public func endAll() {\n    endWaiting(.local)\n", "  public func endAll() {\n")
 f("engine-refuse-ringing-busy", "a phone that goes away says that the user is busy", "        try t.leg.declineUnavailable()\n", "        try t.leg.declineBusy()\n")
 f("engine-leave-603", "a hang up before the 200 stops the user's other phones", "    if isUnanswered(t) { try t.leg.declineBusy() } else { try t.leg.terminate() }\n", "    try t.leg.terminate()\n")
