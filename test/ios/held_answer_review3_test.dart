@@ -224,4 +224,29 @@ void main() {
       '/in-call/$id',
     ]);
   });
+
+  _test('M no empty frame of a call that is answered at once', (t) async {
+    final a = await _App.open(t);
+    final first = await a.firstCall();
+    await a.engine.hold(first);
+    await a.settle();
+    await a.say('h1', 'waiting');
+    await a.swift.say('h1', 'came', callId: 'fake-2');
+    await a.engine.answer(a.ring());
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      for (final s in find.byType(InCallScreen).evaluate()) {
+        expect(
+          find.descendant(
+            of: find.byWidget(s.widget),
+            matching: a.control('Hang up'),
+          ),
+          findsWidgets,
+          reason: 'frame $i of ${(s.widget as InCallScreen).callId}',
+        );
+      }
+      if (i == 6) await t.runAsync(() => Future<void>.delayed(Duration.zero));
+    }
+    expect(a.here, '/in-call/fake-2');
+  });
 }

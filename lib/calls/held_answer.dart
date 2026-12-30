@@ -74,6 +74,7 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
 
   /// Every one there has been, and their calls.
   final _known = <String>{};
+  bool hasWaited(String id) => _known.contains(id);
 
   /// Whether [location] is the screen of one that is over: nothing on it could ever
   /// lead away from there.

@@ -85,12 +85,13 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     final call = waits
         ? answered!.snapshot
         : ref.watch(callSnapshotProvider(widget.callId)).value ??
-              // Its first frame: the stream has nothing yet.
-              (answered == null
-                  ? null
-                  : _engine.activeCalls
+              // Its first frame: the stream has nothing yet. Only for one that waited,
+              // whose Hang up is on the screen already.
+              (ref.read(heldAnswerProvider.notifier).hasWaited(widget.callId)
+                  ? _engine.activeCalls
                         .where((c) => c.id == widget.callId)
-                        .firstOrNull);
+                        .firstOrNull
+                  : null);
     if (call == null) return const CallScaffold(child: SizedBox.expand());
     final calls = ref.watch(activeCallsProvider).value ?? const [];
     final others = [
