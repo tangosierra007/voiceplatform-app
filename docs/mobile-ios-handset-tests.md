@@ -399,13 +399,17 @@ L holds the INVITE back at the lab's edge for as long as each step says.
   5. The iPhone unlocked on the Home Screen with the app closed. Answer, then open the app. The INVITE comes after 8 seconds.
   6. In a call: a second one rings, tap Hold & Accept. The INVITE never comes.
   7. An ordinary call, with nothing held back.
+  8. As step 2 with the iPhone locked. Unlock it a minute later and open the app.
 - **Pass:**
   - The app shows its call screen at once, with "Incoming call" and "Connecting". Only Hang up can be tapped. There is no timer until the call is connected.
   - Steps 1 and 5: the same screen goes on when the call comes, and there is sound both ways.
-  - Step 2: "The call didn't connect" shows for about 3 seconds, about 13 seconds after the push. Then Recents is back.
+  - Step 2: "The call didn't connect" shows for about 3 seconds, about 13 seconds after the push. Then Recents is back, with a note over it. Open Recents fetches the list again and shows every call. The call is there once the caller has hung up.
   - Step 3: "Call ended", then Recents. This needs the platform's cancel push. Without it, it is as step 2.
   - Step 4: iOS's green mark goes as well, and the call doesn't ring again.
   - Step 6: the first call is back on the screen, on hold, and Resume works.
+  - Steps 3 and 4: no note.
+  - Step 6: the note comes once the first call is over.
+  - Step 8: iOS says that the call failed, and the note is there when the app opens. Once.
   - Step 7: the keypad doesn't show between the answer and the call, and "Connecting" goes as soon as the call is there.
   - VoiceOver says "Connecting", and each later change, once.
 - **Write down** what iOS itself shows on the unlocked phone in step 2.

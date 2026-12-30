@@ -11,10 +11,12 @@ import 'package:voiceplatform_app/auth/auth.dart';
 import 'package:voiceplatform_app/calls/held_answer.dart';
 import 'package:voiceplatform_app/emergency/emergency.dart';
 import 'package:voiceplatform_app/engine/fake_call_engine.dart';
+import 'package:voiceplatform_app/features/recents/recents_data.dart';
 import 'package:voiceplatform_app/nav/routes.dart';
 import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/screens/calls/call_widgets.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
+import 'package:voiceplatform_app/screens/calls/not_connected_sheet.dart';
 import 'package:voiceplatform_app/screens/keypad/keypad_screen.dart';
 import 'package:voiceplatform_app/screens/signin/update_screen.dart';
 
@@ -369,6 +371,7 @@ void main() {
       final a = await _App.open(t, before: [('h1', 'failed')]);
       expect(a.here, '/keypad');
       expect(find.byType(InCallScreen), findsNothing);
+      await t.pump(const Duration(seconds: 1));
     });
   });
 
@@ -511,6 +514,238 @@ void main() {
     expect(t.takeException(), isNull);
     expect(find.text(_failed), findsOneWidget);
     await t.pump(const Duration(seconds: 4));
+  });
+
+  group('the note', () {
+    final sheet = find.byType(NotConnectedSheet);
+    Future<void> slide(_App a) async {
+      await a.settle();
+      await a.t.pump(const Duration(milliseconds: 600));
+    }
+
+    Future<void> away(_App a, Future<void> Function() meanwhile) async {
+      for (final s in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        a.t.binding.handleAppLifecycleStateChanged(s);
+      }
+      await meanwhile();
+      await a.settle();
+      expect(sheet, findsNothing, reason: 'not behind the lock screen');
+      for (final s in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        a.t.binding.handleAppLifecycleStateChanged(s);
+      }
+      await slide(a);
+    }
+
+    _test('after the three seconds, over where the person was', (t) async {
+      final a = await _App.open(t);
+      a.c.read(routerProvider).go(Routes.contacts);
+      await a.settle();
+      await a.say('h1', 'waiting');
+      await a.say('h1', 'failed');
+      expect(sheet, findsNothing);
+      await t.pump(const Duration(seconds: 3));
+      await slide(a);
+      expect(a.here, '/contacts');
+      expect(sheet, findsOneWidget);
+      expect(find.text(_failed), findsOneWidget);
+      expect(find.text(NotConnectedSheet.text), findsOneWidget);
+      await t.tap(find.text('Close'));
+      await slide(a);
+      expect(sheet, findsNothing);
+      expect(a.here, '/contacts');
+      // Once.
+      a.c.read(routerProvider).go(Routes.keypad);
+      await slide(a);
+      expect(sheet, findsNothing);
+    });
+
+    _test('Open Recents: every call, fetched again', (t) async {
+      final a = await _App.open(t);
+      a.c.read(routerProvider).go(Routes.recents);
+      await a.settle();
+      a.c.read(recentsFilterProvider.notifier).set(RecentsFilter.missed);
+      a.c.read(routerProvider).go(Routes.keypad);
+      await a.settle();
+      var fetched = 0;
+      a.c.listen(historyProvider(RecentsFilter.all), (_, now) {
+        if (now.hasValue && !now.isLoading) fetched++;
+      });
+      await a.settle();
+      final before = fetched;
+      await a.say('h1', 'waiting');
+      await a.say('h1', 'failed');
+      await t.pump(const Duration(seconds: 3));
+      await slide(a);
+      await t.tap(find.text('Open Recents'));
+      await slide(a);
+      expect(sheet, findsNothing);
+      expect(a.here, '/recents');
+      expect(a.c.read(recentsFilterProvider), RecentsFilter.all);
+      expect(fetched, greaterThan(before));
+    });
+
+    for (final how in ['cancelled', 'ended']) {
+      _test('none when the call was $how', (t) async {
+        final a = await _App.open(t);
+        await a.say('h1', 'waiting');
+        await a.say('h1', how);
+        await t.pump(const Duration(seconds: 4));
+        await slide(a);
+        expect(a.here, '/keypad');
+        expect(sheet, findsNothing);
+      });
+    }
+
+    _test('at the next opening, when the app was away', (t) async {
+      final a = await _App.open(t);
+      await a.say('h1', 'waiting');
+      await away(a, () => a.swift.say('h1', 'failed'));
+      expect(a.here, '/keypad');
+      expect(sheet, findsOneWidget);
+    });
+
+    _test('it failed before the app was there', (t) async {
+      final a = await _App.open(t, before: [('h1', 'failed')]);
+      await slide(a);
+      expect(a.here, '/keypad');
+      expect(sheet, findsOneWidget);
+    });
+
+    _test('the sign-in is still being read: once it has been', (t) async {
+      final auth = ScriptedAuth(const AuthStarting());
+      final a = await _App.open(
+        t,
+        before: [('h1', 'failed')],
+        authController: auth,
+      );
+      expect(sheet, findsNothing);
+      auth.setState(const SignedIn('d1'));
+      await slide(a);
+      expect(sheet, findsOneWidget);
+    });
+
+    _test('not for somebody who has signed out', (t) async {
+      final auth = ScriptedAuth(const SignedIn('d1'));
+      final a = await _App.open(t, authController: auth);
+      await a.say('h1', 'waiting');
+      await away(a, () async {
+        await a.swift.say('h1', 'failed');
+        auth.setState(const NotSignedIn());
+      });
+      auth.setState(const SignedIn('d2'));
+      await slide(a);
+      expect(a.here, '/keypad');
+      expect(sheet, findsNothing);
+    });
+
+    _test('not on the page that says to update', (t) async {
+      final a = await _App.open(t, update: configWithMinimum('9.0.0'));
+      await a.say('h1', 'waiting');
+      await a.say('h1', 'failed');
+      await t.pump(const Duration(seconds: 3));
+      await slide(a);
+      expect(find.byType(UpdateScreen), findsOneWidget);
+      expect(sheet, findsNothing);
+    });
+
+    _test('it comes late and rings: the note goes for good', (t) async {
+      final a = await _App.open(t);
+      await a.say('h1', 'waiting');
+      await a.say('h1', 'failed');
+      await t.pump(const Duration(seconds: 3));
+      await slide(a);
+      expect(sheet, findsOneWidget);
+      final id = a.ring();
+      await slide(a);
+      expect(a.here, '/incoming/$id');
+      expect(sheet, findsNothing);
+      a.engine.remoteHangup(id);
+      await slide(a);
+      expect(a.here, '/keypad');
+      expect(sheet, findsNothing);
+    });
+
+    _test('it rings before the note could show', (t) async {
+      final a = await _App.open(t);
+      await a.say('h1', 'waiting');
+      await a.say('h1', 'failed');
+      final id = a.ring();
+      await slide(a);
+      a.engine.remoteHangup(id);
+      await t.pump(const Duration(seconds: 4));
+      await slide(a);
+      expect(sheet, findsNothing);
+    });
+
+    _test('during another call: when that is over', (t) async {
+      final a = await _App.open(t);
+      final first = await a.firstCall();
+      await a.say('h1', 'waiting');
+      await a.say('h1', 'failed');
+      await t.pump(const Duration(seconds: 3));
+      await slide(a);
+      expect(a.here, '/in-call/$first');
+      expect(sheet, findsNothing);
+      a.engine.remoteHangup(first);
+      await slide(a);
+      expect(sheet, findsOneWidget);
+    });
+
+    _test('two of them: after the one that came', (t) async {
+      final a = await _App.open(t);
+      await a.say('h1', 'waiting');
+      await a.say('h2', 'waiting');
+      await a.say('h1', 'failed');
+      final id = await a.comes('h2');
+      await a.engine.answer(id);
+      await slide(a);
+      expect(sheet, findsNothing);
+      a.engine.remoteHangup(id);
+      await slide(a);
+      expect(sheet, findsOneWidget);
+    });
+
+    _test('the emergency sheet is open: after it', (t) async {
+      final a = await _App.open(t);
+      unawaited(
+        showEmergencySheet(t.element(find.byType(KeypadScreen)), '000'),
+      );
+      await slide(a);
+      await a.say('h1', 'waiting');
+      await a.say('h1', 'failed');
+      await slide(a);
+      expect(find.byType(EmergencySheet), findsOneWidget);
+      expect(sheet, findsNothing);
+      Navigator.of(t.element(find.byType(EmergencySheet))).pop();
+      await slide(a);
+      await slide(a);
+      expect(a.here, '/keypad');
+      expect(sheet, findsOneWidget);
+    });
+
+    _test('the largest text on a small phone, light and dark', (t) async {
+      final a = await _App.open(t, before: [('h1', 'failed')]);
+      t.view.physicalSize = const Size(320, 568) * 2;
+      t.platformDispatcher.textScaleFactorTestValue = 3.1;
+      addTearDown(t.platformDispatcher.clearAllTestValues);
+      await slide(a);
+      for (final b in Brightness.values) {
+        t.platformDispatcher.platformBrightnessTestValue = b;
+        await slide(a);
+        expect(t.takeException(), isNull);
+        await t.ensureVisible(find.text('Close'));
+        await slide(a);
+        expect(find.text('Close').hitTestable(), findsOneWidget);
+      }
+    });
   });
 
   testWidgets('Android has none of it', (t) async {

@@ -2,11 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../calls/held_answer.dart';
 import '../emergency/emergency.dart' show emergencyOpenProvider;
 import '../engine/alerts.dart';
 import '../engine/engine_provider.dart';
+import '../features/recents/recents_data.dart';
+import '../nav/routes.dart';
 import '../screens/calls/microphone_sheet.dart';
+import '../screens/calls/not_connected_sheet.dart';
 import 'alerts_sheet.dart';
 import 'vp_tab_bar.dart';
 
@@ -33,14 +38,14 @@ class _PhonePromptsHostState extends ConsumerState<PhonePromptsHost> {
     final needed = ref.read(alertsProvider)?.microphoneNeeded;
     if (needed != null) {
       _subs.add(
-        needed.listen((_) {
-          // Behind the lock screen it waits in Swift until the app opens: iOS
-          // may end the app first, and a request is handed out only once.
-          final state = WidgetsBinding.instance.lifecycleState;
-          if (state == null || state == AppLifecycleState.resumed) _look();
-        }),
+        // Behind the lock screen it waits in Swift until the app opens: iOS
+        // may end the app first, and a request is handed out only once.
+        needed.listen((_) => _lookInFront()),
       );
     }
+    ref.listenManual(heldAnswerLostProvider, (_, lost) {
+      if (lost) _lookInFront();
+    });
     ref.listenManual(emergencyOpenProvider, (_, open) {
       if (!open && _owed) unawaited(_look());
     });
@@ -61,6 +66,30 @@ class _PhonePromptsHostState extends ConsumerState<PhonePromptsHost> {
     super.dispose();
   }
 
+  void _lookInFront() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state == null || state == AppLifecycleState.resumed) _look();
+  }
+
+  /// A call that the user answered never came. Not said during another.
+  bool get _lostIsDue =>
+      ref.read(heldAnswerLostProvider) &&
+      ref.read(heldAnswerProvider) == null &&
+      !callUp(ref.read(callEngineProvider));
+
+  Future<void> _sayNotConnected() async {
+    // Not while the page is being built.
+    await Future<void>.value();
+    if (!mounted || !_lostIsDue || ref.read(emergencyOpenProvider)) return;
+    ref.read(heldAnswerLostProvider.notifier).set(false);
+    if (await showNotConnectedSheet(context) != true || !mounted) return;
+    // All of them: one that went on to voicemail isn't among the missed.
+    ref.read(recentsFilterProvider.notifier).set(RecentsFilter.all);
+    ref.read(pickedRecentProvider.notifier).pick(null);
+    ref.invalidate(historyProvider);
+    context.go(Routes.recents);
+  }
+
   /// The emergency sheet was open: nothing goes over it.
   bool _owed = false;
 
@@ -73,6 +102,7 @@ class _PhonePromptsHostState extends ConsumerState<PhonePromptsHost> {
     _owed = false;
     _busy = true;
     try {
+      if (_lostIsDue) return await _sayNotConnected();
       PhonePrompt? prompt;
       AppTab tab;
       do {
@@ -91,6 +121,8 @@ class _PhonePromptsHostState extends ConsumerState<PhonePromptsHost> {
       }
     } finally {
       _busy = false;
+      // It became due while Swift was asked.
+      if (mounted && _lostIsDue) _lookInFront();
     }
   }
 

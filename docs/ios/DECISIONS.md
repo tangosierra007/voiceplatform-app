@@ -692,6 +692,8 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **Decision:** the app's call screen opens at once. It says "Incoming call" and "Connecting", and only Hang up works. When the call comes the same screen goes on with its name and number. Approved by the owner.
 - **No name before that:** a push never says who calls (APP5).
 - **If it never comes,** the screen says "The call didn't connect" for 3 seconds. If the caller gives up it says "Call ended" for 1.5 seconds. Then the app is back where it was, or at the call that was up before.
+- **A note follows when it never came:** "You answered a call, but it never reached this phone. Recents may show who it was.", with Open Recents and Close. Open Recents shows every call, fetched again: one that went on to voicemail isn't among the missed. "May", because the platform writes a call down only once it is over, and a caller can hide their number. No Call back: nobody knows the number.
+- **When the note waits:** the app isn't in front, another call is up, or the emergency sheet is open. It shows once, over the tabs. A call that rings takes it away, as that may be the very call, late. It is kept in memory only, and goes with a sign-out or when iOS ends the app.
 - **It is no call of the engine's.** `CallCoordinator` tells the app of it beside the engine's events (`HeldAnswer`, over `voiceplatform/push`), and it never gets into `CallState` or `activeCalls`. So nobody can hold, merge or transfer a call that isn't there.
 - **What comes first:** the emergency sheet, then a call that rings, then this, then calls that were up. When the emergency sheet closes, the screen shows what is true by then.
 - **App not up yet:** Swift keeps the news until Dart asks for it.

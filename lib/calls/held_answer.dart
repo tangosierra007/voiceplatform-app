@@ -52,6 +52,17 @@ final heldAnswerProvider = NotifierProvider<HeldAnswers, HeldAnswer?>(
   HeldAnswers.new,
 );
 
+/// One of them never came, and the tabs haven't said so yet (`PhonePromptsHost`).
+final heldAnswerLostProvider = NotifierProvider<HeldAnswerLost, bool>(
+  HeldAnswerLost.new,
+);
+
+class HeldAnswerLost extends Notifier<bool> {
+  @override
+  bool build() => false;
+  void set(bool lost) => state = lost;
+}
+
 class HeldAnswers extends Notifier<HeldAnswer?> {
   static const failedFor = Duration(seconds: 3);
   static const endedFor = Duration(milliseconds: 1500);
@@ -74,12 +85,16 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
     ref.listen(authProvider, (_, s) {
       if (s is SignedIn || s is AuthStarting) return;
       _forgetAll();
+      _lost(false);
       state = null;
     });
     // From before the app was there.
     unawaited(
       channel.take().then((all) {
-        if (ref.mounted) all.forEach(_heard);
+        if (!ref.mounted) return;
+        // Swift leaves out what is over, but for one that never came.
+        if (all.any((n) => n.news == VpHeldAnswerNews.failed)) _lost(true);
+        all.where((n) => n.news != VpHeldAnswerNews.failed).forEach(_heard);
       }),
     );
     return null;
@@ -93,6 +108,8 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
     _all.clear();
   }
 
+  void _lost(bool lost) => ref.read(heldAnswerLostProvider.notifier).set(lost);
+
   /// The one with this [id], or whose call is [id] now.
   HeldAnswer? of(String id) =>
       _all.where((h) => h.id == id || h.callId == id).firstOrNull;
@@ -105,14 +122,18 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
   void _heard(VpHeldAnswer n) {
     final held = of(n.id);
     if (held?.over != null) return;
+    if (held == null) {
+      // Hung up here, or the engine has it by now.
+      if (n.news != VpHeldAnswerNews.waiting) return;
+      _all.add(HeldAnswer(n.id));
+    }
     switch (n.news) {
       case VpHeldAnswerNews.waiting:
-        if (held == null) _all.add(HeldAnswer(n.id));
         state = _all.last;
       case VpHeldAnswerNews.came:
         _put(HeldAnswer(n.id, callId: n.callId));
       case VpHeldAnswerNews.failed:
-        _over(n.id, HeldAnswer.didntConnect, failedFor);
+        _over(n.id, HeldAnswer.didntConnect, failedFor, lost: true);
       case VpHeldAnswerNews.cancelled:
         _over(n.id, HeldAnswer.callEnded, endedFor);
       case VpHeldAnswerNews.ended:
@@ -121,17 +142,26 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
   }
 
   /// Said on its screen for a moment, if the user is looking at that.
-  void _over(String id, String words, Duration time) {
+  void _over(String id, String words, Duration time, {bool lost = false}) {
+    void done() {
+      if (lost) _lost(true);
+      _drop(id);
+    }
+
     final app = WidgetsBinding.instance.lifecycleState;
     final inFront =
         app == null ||
         app == AppLifecycleState.resumed ||
         app == AppLifecycleState.inactive;
     if (state?.id != id || !inFront || ref.read(emergencyOpenProvider)) {
-      return _drop(id);
+      return done();
     }
     _put(HeldAnswer(id, over: words));
-    _timers.add(Timer(time, () => _drop(id)));
+    _timers.add(
+      Timer(time, () {
+        if (of(id) != null) done();
+      }),
+    );
   }
 
   void _onCall(CallSnapshot c) {
@@ -141,15 +171,14 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
       if (c.state != CallState.incoming) _drop(held.id);
     } else if (c.state == CallState.incoming) {
       // Perhaps the very call, late. What rings comes before what is over.
+      _lost(false);
       _all.removeWhere((h) => h.over != null);
       state = _all.lastOrNull;
     }
   }
 
   void _put(HeldAnswer h) {
-    final at = _all.indexWhere((o) => o.id == h.id);
-    if (at < 0) return;
-    _all[at] = h;
+    _all[_all.indexWhere((o) => o.id == h.id)] = h;
     state = _all.last;
   }
 

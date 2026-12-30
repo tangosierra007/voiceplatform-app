@@ -19,6 +19,7 @@ import 'package:voiceplatform_app/net/api.dart';
 import 'package:voiceplatform_app/screens/calls/in_call_screen.dart';
 import 'package:voiceplatform_app/screens/calls/incoming_screen.dart';
 import 'package:voiceplatform_app/screens/calls/microphone_sheet.dart';
+import 'package:voiceplatform_app/screens/calls/not_connected_sheet.dart';
 import 'package:voiceplatform_app/screens/contacts/contacts_screen.dart';
 import 'package:voiceplatform_app/screens/keypad/keypad_screen.dart';
 import 'package:voiceplatform_app/screens/signin/update_screen.dart';
@@ -536,6 +537,13 @@ final iosScreens = <IosScreen>[
   IosScreen('Microphone, an answer lost', iosOnly: true, (s) async {
     await _signedIn(s);
     unawaited(showLostAnswerSheet(s.tester.element(find.byType(KeypadScreen))));
+    await s.settle();
+  }),
+  IosScreen("The call didn't connect", iosOnly: true, (s) async {
+    await _signedIn(s);
+    unawaited(
+      showNotConnectedSheet(s.tester.element(find.byType(KeypadScreen))),
+    );
     await s.settle();
   }),
   IosScreen('Microphone', (s) async {

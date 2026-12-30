@@ -55,7 +55,7 @@ At 200% on an iPhone SE some call controls still need a scroll. Hang up doesn't.
 | Unlock | None | Overflow, tap targets |
 | Transfer | None | Overflow, labels |
 | In call, its keypad, two calls | None | Overflow, order for VoiceOver, blocked from swipe back |
-| In call, answered and not here yet (IOS-75) | None | Everything drawn |
+| In call, answered and not here yet, and the note when it never came (IOS-75) | None | Everything drawn |
 | Keypad | S15 | Labels, status bar, dark theme |
 | Incoming | None | Overflow, tap targets, order for VoiceOver |
 | Do not disturb, Office hours, Record greeting sheets | None | Labels |
