@@ -682,5 +682,6 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **A merge that fails there** goes on showing on iOS's screen, as undoing it is a request too. The next Resume undoes it, and so does merging the two again.
 - **iOS refuses a Resume:** the app shows the call on hold again, and the next tap asks once more. That is so for every call, with or without another one on the phone.
 - **Not covered:** both calls are on hold, somebody taps Merge, and a far end refuses its hold only then. For up to 10 seconds, until the merge goes through or is given up, that call can show as connected. There is no sound either way, and iOS isn't asked for anything.
+- **A call that begins within 30 minutes of the app opening the dialler** counts as one that was there then, as nothing tells the app when the dialler is done. Answering, calling, Hold and Resume are as ever, also for somebody who cancelled the dialler. What it costs them is one tap on Resume in the cases above.
 - **Before this,** such a call could show as connected and be silent both ways.
 - **Date:** 30 Dec 2026

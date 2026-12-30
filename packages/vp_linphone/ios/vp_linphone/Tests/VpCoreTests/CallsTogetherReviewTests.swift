@@ -276,7 +276,7 @@ import XCTest
     XCTAssertEqual(phone.faults, [])
   }
 
-  /// It's for the rest of that call, and only that one: two new calls are as always.
+  /// It's for calls that begin within half an hour: later ones are as always.
   func testAMergeOfNewCallsAfterAnEmergencyCallIsAsAlways() throws {
     try dialler("both leave") { a, b in
       phone.answers(a)
@@ -286,6 +286,7 @@ import XCTest
       phone.turn()
     }
     phone.emergency = false
+    phone.clock.advance(CallCoordinator.diallerLasts)
     // Not the numbers of before: the tests find a call by its number.
     let c = phone.up("203")
     let d = phone.invited("204")

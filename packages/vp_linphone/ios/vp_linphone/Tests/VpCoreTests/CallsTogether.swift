@@ -271,9 +271,12 @@ import XCTest
   var emergency = false
   /// An ordinary mobile call is up, on hold or not.
   var mobileCall = false { didSet { marksLeft() } }
+  /// The rules must not depend on it: see `CallCoordinator.diallerLasts`.
+  var listsDialler = true
+  private var diallerOpened: Date?
   /// iOS is asked to take it off hold only as somebody resumes it.
   func waitsForTap(_ s: Screen) -> Bool {
-    s.keepsQuiet || mobileCall
+    s.keepsQuiet || mobileCall || diallerOpened.map { s.since < $0 + CallCoordinator.diallerLasts } ?? false
   }
   private func marksLeft() { for s in screens where s.group != nil && waitsForTap(s) { s.wasLeft = true } }
 
@@ -333,7 +336,7 @@ import XCTest
         uptime: { [clock] in MainActor.assumeIsolated { clock.now.timeIntervalSince(start) } }))
     signedIn = { [unowned self] in isSignedIn }
     coordinator.control = self
-    coordinator.hasOtherCall = { [unowned self] in emergency || mobileCall }
+    coordinator.hasOtherCall = { [unowned self] in (emergency && listsDialler) || mobileCall }
     calls.reporting = coordinator
   }
 
@@ -452,6 +455,7 @@ import XCTest
       s.keepsQuiet = true
     }
     screens.forEach { $0.isTapped = false }
+    diallerOpened = clock.now
     marksLeft()
     // Nothing goes out as it opens either.
     emergency = true

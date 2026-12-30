@@ -311,7 +311,7 @@ f("push-wake-first", "the engine is woken before the report",
 f("push-no-wake", "the engine isn't woken",
   "    stayAwake(for: Self.inviteTimeout)\n    control?.wakeForPush(pushId: pushId)\n", "    stayAwake(for: Self.inviteTimeout)\n")
 f("push-no-timeout", "a push with no INVITE rings for ever",
-  "      calls.append(call)\n      startTimeout(call)\n", "      calls.append(call)\n")
+  "      begin(call)\n      startTimeout(call)\n", "      begin(call)\n")
 f("push-long-timeout", "a caller who has gone rings for 30 s",
   "inviteTimeout: TimeInterval = 10", "inviteTimeout: TimeInterval = 30")
 f("push-timeout-not-restarted", "a second push doesn't restart the wait",
@@ -1726,9 +1726,9 @@ f("call-dialler-moment", "a merge that iOS has on hold looks live until iOS perf
 f("call-dialler-joining", "a merge that iOS has yet to perform looks live as the dialler opens",
   "    calls.filter(\\.joining).forEach(bringUpToDate)\n    dropSystemCall()", "    dropSystemCall()")
 f("call-other-lift", "iOS is asked to resume by itself over a mobile call",
-  "!(call.keepsQuiet || hasOtherCall?() == true)", "!call.keepsQuiet")
+  "isNearDialler || hasOtherCall?() == true)", "isNearDialler)")
 f("call-other-tap", "Resume does nothing during a mobile call",
-  "    call.isResumed || !(call.keepsQuiet", "    !(call.keepsQuiet")
+  "    return call.isResumed || !(call.keepsQuiet", "    return !(call.keepsQuiet")
 f("call-other-answer", "a call answered in the app during a mobile call has no sound",
   "      if !call.keepsQuiet || call.isResumed { requestAnswer(call) }", "      if mayLift(call) { requestAnswer(call) }")
 f("call-again-app", "iOS is asked to split two calls that have been merged again",
@@ -1751,3 +1751,7 @@ f("call-refused-lift", "iOS refuses Resume, and the call looks live and is silen
   "      if !held { self?.notLifted(call) }\n", "")
 f("call-refused-last", "the same for the last one of a merge",
   "      call.holdEchoes.remove(at: echo)\n      self?.notLifted(call)\n", "      call.holdEchoes.remove(at: echo)\n")
+f("call-near-dialler", "a call that begins after the dialler was opened isn't covered",
+  "call.keepsQuiet || isNearDialler || has", "call.keepsQuiet || has")
+f("call-near-ends", "it is for ever", "call.began < $0 + Self.diallerLasts", "call.began < .infinity || $0 < 0")
+f("call-near-begins", "every call counts as one from the start", "    call.began = clock.uptime()\n", "")

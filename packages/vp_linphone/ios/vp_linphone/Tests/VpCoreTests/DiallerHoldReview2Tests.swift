@@ -269,4 +269,67 @@ import XCTest
       isOnHold(phone, b)
     }
   }
+
+  /// One of ours that rang as the dialler opened, or began soon after, waits for a tap as
+  /// well, whatever iOS lists. Half an hour later none does.
+  func testACallThatBeginsAfterTheDialler() throws {
+    for (when, asked) in [("rang", 0), ("soon", 0), ("29 minutes", 0), ("30 minutes", 1)] {
+      let phone = CallsTogether()
+      phone.listsDialler = false
+      var a = phone.invited("201")
+      phone.opensDiallerForEmergency()
+      if when != "rang" { phone.over(a) }
+      phone.turn()
+      if when.hasSuffix("minutes") { phone.clock.advance(when == "29 minutes" ? 29 * 60 : 30 * 60) }
+      if when != "rang" { a = phone.invited("202") }
+      phone.emergency = false
+      phone.perform(.answer(try XCTUnwrap(phone.screen(a)).id))
+      phone.settle()
+      isLive(phone, a)
+      try iOSHolds(phone, a)
+      for _ in 0..<2 { phone.answers(a, false) }
+      phone.settle()
+      XCTAssertEqual(phone.resumesAsked, asked, when)
+      if asked == 0 { isOnHold(phone, a) } else { isLive(phone, a) }
+      if asked == 0 { try phone.calls.resume(try id(phone, a)) }
+      phone.settle()
+      isLive(phone, a)
+    }
+  }
+
+  /// The dialler was opened and cancelled. A new call is answered in the app, or placed,
+  /// held and resumed as ever, and two of them are merged.
+  func testNewCallsAfterACancelledDialler() throws {
+    let phone = CallsTogether()
+    phone.listsDialler = false
+    phone.opensDiallerForEmergency()
+    phone.emergency = false
+    let a = phone.invited("201")
+    try phone.calls.answer(try id(phone, a))
+    phone.settle()
+    isLive(phone, a)
+    for on in [true, false] {
+      try iOSHolds(phone, a, on)
+      phone.settle()
+    }
+    isLive(phone, a)
+    _ = try phone.place("202", waits: false)
+    phone.performRequests()
+    let b = try XCTUnwrap(phone.legs.last)
+    for _ in 0..<3 { phone.answers(b) }
+    phone.settle()
+    isLive(phone, b)
+    isOnHold(phone, a)
+    try phone.calls.merge(try id(phone, a), try id(phone, b))
+    phone.settle()
+    XCTAssertTrue(a.hearsUs && b.hearsUs && phone.isAudioActive)
+    XCTAssertEqual([phone.state(a), phone.state(b)], [.connected, .connected])
+    // The price: one tap for the last one.
+    phone.over(b)
+    phone.settle()
+    isOnHold(phone, a)
+    try phone.calls.resume(try id(phone, a))
+    phone.settle()
+    isLive(phone, a)
+  }
 }

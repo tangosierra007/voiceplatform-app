@@ -108,6 +108,7 @@ private struct StoryDice: RandomNumberGenerator {
     phone.keepsSession = seed % 4 == 0
     hasMobileCall = seed % 3 == 0
     refusesResumes = seed % 5 == 0
+    phone.listsDialler = seed % 2 == 0
     phone.onFailure = { [unowned self] id, command in
       self.note("failed: \(id) \(command)")
       if command == .hold { self.held.remove(id) }

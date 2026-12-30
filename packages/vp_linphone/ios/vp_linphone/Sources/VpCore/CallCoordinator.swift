@@ -85,6 +85,7 @@ import Foundation
   static let systemCallRetry: TimeInterval = 0.5
   /// A merge resumes the held call within this, or it failed.
   static let joinTimeout: TimeInterval = 5
+  static let diallerLasts: TimeInterval = 30 * 60
   private static let rememberedPushes = 64
 
   /// One call in CallKit.
@@ -146,6 +147,8 @@ import Foundation
     /// it or to take it off hold only as somebody resumes it, and once for each time.
     var keepsQuiet = false
     var isResumed = false
+    /// By the same clock as `diallerOpened`.
+    var began: TimeInterval = 0
     /// On hold and being merged. CallKit learns of that resume from the merge.
     var joining = false
     var cancelJoining: (() -> Void)?
@@ -271,8 +274,12 @@ import Foundation
   /// Whether CallKit may be asked to take a call off hold. While the phone has a call
   /// that isn't ours, only as somebody resumes it: nothing of ours competes with that one.
   private func mayLift(_ call: Entry) -> Bool {
-    call.isResumed || !(call.keepsQuiet || hasOtherCall?() == true)
+    let isNearDialler = diallerOpened.map { call.began < $0 + Self.diallerLasts } ?? false
+    return call.isResumed || !(call.keepsQuiet || isNearDialler || hasOtherCall?() == true)
   }
+  /// When the phone's dialler was last opened for an emergency number. Nothing says when
+  /// it is done, so a call that begins soon after counts as one that was there then.
+  private var diallerOpened: TimeInterval?
 
   /// Whether CallKit may offer "merge calls".
   public var canMerge: Bool { control is VpCallMerging }
@@ -299,7 +306,7 @@ import Foundation
       let call = Entry(uuid: newId(), outgoing: false, callId: nil, display: .waiting)
       call.pushId = pushId
       call.pushAge = age
-      calls.append(call)
+      begin(call)
       startTimeout(call)
       report(call, then: done)
       onCallComing?()
@@ -606,7 +613,7 @@ import Foundation
       let call = Entry(uuid: newId(), outgoing: false, callId: callId, display: display)
       call.invitePushId = pushId
       sayNotJoined(callId, pushId)
-      calls.append(call)
+      begin(call)
       markRecent(call)
       if !takeLapsed(pushId) { expectPush(callId, pushId) }
       report(call)
@@ -667,8 +674,13 @@ import Foundation
     let call = Entry(
       uuid: newId(), outgoing: true, callId: callId, display: display(VpCallerDisplay(number: number, name: nil)))
     call.awaitsStart = true
-    calls.append(call)
+    begin(call)
     requestStart(call)
+  }
+
+  private func begin(_ call: Entry) {
+    call.began = clock.uptime()
+    calls.append(call)
   }
 
   private func requestStart(_ call: Entry) {
@@ -1355,6 +1367,7 @@ import Foundation
   /// dropped. So is one answered before its INVITE: it could connect up to ten
   /// seconds later. The engine does the same for an answer that waits there.
   public func cancelWaitingCall() {
+    diallerOpened = clock.uptime()
     // A resume from before it no longer counts.
     for call in calls where call.up || call.connected { (call.keepsQuiet, call.isResumed) = (true, false) }
     // On its way back for a merge that CallKit has yet to perform.
