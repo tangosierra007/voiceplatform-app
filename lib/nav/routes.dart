@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import '../auth/auth.dart';
 import '../auth/version.dart';
 import '../calls/held_answer.dart';
+import '../emergency/emergency.dart' show emergencyOpenProvider;
 import '../engine/engine_provider.dart';
 import '../screens/calls/call_widgets.dart' show callNoticeProvider;
 import '../screens/calls/in_call_screen.dart';
@@ -242,7 +243,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       // A tap in the moment that it ended.
       if (held.isEmptyScreen(here)) return live ?? Routes.keypad;
       // Alone, one that waits always has the screen: the tabs don't show it.
-      final alone = calls.isEmpty && held.last != null && !isCallRoute(here);
+      final alone =
+          calls.isEmpty &&
+          held.last != null &&
+          !isCallRoute(here) &&
+          !ref.read(emergencyOpenProvider);
       return alone ? live : null;
     },
     routes: [

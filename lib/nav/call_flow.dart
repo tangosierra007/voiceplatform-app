@@ -126,7 +126,9 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     final calls = ref.read(callEngineProvider).activeCalls;
     final waited =
         calls.any((c) => _waiting.contains(c.id)) ||
-        _waiting.contains(ref.read(heldAnswerProvider)?.id);
+        _waiting.contains(ref.read(heldAnswerProvider)?.id) ||
+        // The other call ended behind the sheet, and this one waits on.
+        (calls.isEmpty && ref.read(heldAnswerProvider) != null);
     _waiting.clear();
     final over =
         isCallRoute(here) && !calls.any((c) => c.id == here.split('/')[2]);

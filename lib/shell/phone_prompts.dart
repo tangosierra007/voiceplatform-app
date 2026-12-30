@@ -46,6 +46,10 @@ class _PhonePromptsHostState extends ConsumerState<PhonePromptsHost> {
     ref.listenManual(heldAnswerLostProvider, (_, lost) {
       if (lost) _lookInFront();
     });
+    // The other call ended while the user was on the tabs (Add call).
+    ref.listenManual(activeCallsProvider, (_, _) {
+      if (_lostIsDue) _lookInFront();
+    });
     ref.listenManual(emergencyOpenProvider, (_, open) {
       if (!open && _owed) unawaited(_look());
     });
