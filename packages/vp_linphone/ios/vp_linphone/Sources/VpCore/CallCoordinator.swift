@@ -158,8 +158,9 @@ import Foundation
     var muteInDoubt = false
     /// With which call; nil to be on its own again.
     var groupEchoes: [UUID?] = []
-    /// Merged on iOS's screen only, and CallKit hasn't been asked to undo that yet.
-    var staysGrouped = false
+    /// Merged with this one on iOS's screen only, and CallKit hasn't been asked to undo
+    /// that yet.
+    var staysGrouped: UUID?
 
     init(uuid: UUID, outgoing: Bool, callId: String?, display: CallKitDisplay) {
       self.uuid = uuid
@@ -709,8 +710,8 @@ import Foundation
     guard let call = find(callId) else { return }
     call.isResumed = true
     if mergedCalls.contains(callId) { calls.forEach { $0.isResumed = true } }
-    for grouped in calls where grouped.staysGrouped {
-      grouped.staysGrouped = false
+    for grouped in calls where grouped.staysGrouped != nil {
+      grouped.staysGrouped = nil
       group(grouped, with: nil)
     }
     if call.silent, call.connected { startInstead(call) }
@@ -754,6 +755,7 @@ import Foundation
     // Also for a merge from CallKit, which knows of it already.
     for call in both.compactMap({ find($0) }) where call.kitHeld || call.engineHeld { join(call) }
     guard mergedCalls != both, let a = find(callIdA), let b = find(callIdB) else { return }
+    calls.forEach { $0.staysGrouped = nil }
     mergedCalls = both
     mergeIsShown = false
     group(b, with: a.uuid)
@@ -791,9 +793,9 @@ import Foundation
     both.forEach(notJoining)
     if mergedCalls == [callIdA, callIdB] {
       mergedCalls = []
-      if let last = both.last, both.count == 2 {
+      if let first = both.first, let last = both.last, both.count == 2 {
         // Not while the phone's dialler has the line: as somebody resumes one of them.
-        if both.contains(where: { !mayLift($0) }) { last.staysGrouped = true } else { group(last, with: nil) }
+        if both.contains(where: { !mayLift($0) }) { last.staysGrouped = first.uuid } else { group(last, with: nil) }
       }
     }
     both.forEach(bringUpToDate)
@@ -1000,6 +1002,7 @@ import Foundation
     do {
       try merger.merge(callIdA: a, callIdB: b)
       done(true)
+      calls.forEach { $0.staysGrouped = nil }
       // It may wait its turn in the engine.
       for call in [a, b].compactMap({ find($0) }) where call.engineHeld && !call.joining { join(call) }
       mergeIsShown = true
@@ -1035,12 +1038,18 @@ import Foundation
     guard call.leftHeld, !call.engineHeld, call.holdEchoes.isEmpty else { return }
     if call.keepsQuiet || !mayLift(call) { return leaveOnHold(call) }
     if call.askedToLift { return }
-    call.askedToLift = true
+    (call.askedToLift, call.isResumed) = (true, false)
     call.holdEchoes.append(false)
-    kit.request(.hold(call.uuid, false)) { accepted in
+    kit.request(.hold(call.uuid, false)) { [weak self] accepted in
       guard !accepted, let echo = call.holdEchoes.firstIndex(of: false) else { return }
       call.holdEchoes.remove(at: echo)
+      self?.notLifted(call)
     }
+  }
+
+  /// CallKit won't take it off hold. So it is on hold here as well, and Resume asks again.
+  private func notLifted(_ call: Entry) {
+    if has(call), call.holdEchoes.isEmpty, !call.engineHeld { leaveOnHold(call) }
   }
 
   /// On hold in CallKit and live in the engine, while the phone has a call of its own.
@@ -1179,6 +1188,8 @@ import Foundation
     let held = call.engineHeld
     if held == call.kitHeld {
       if !held { notJoining(call) }
+      // Live on both sides: that tap has done its work.
+      if !held, !call.leftHeld, call.holdEchoes.isEmpty { call.isResumed = false }
       return
     }
     if !held, !mayLift(call) { return leaveOnHold(call) }
@@ -1190,10 +1201,11 @@ import Foundation
     call.isResumed = false
     call.kitHeld = held
     call.holdEchoes.append(held)
-    kit.request(.hold(call.uuid, held)) { accepted in
+    kit.request(.hold(call.uuid, held)) { [weak self] accepted in
       guard !accepted, let echo = call.holdEchoes.firstIndex(of: held) else { return }
       call.holdEchoes.remove(at: echo)
       call.kitHeld = !held
+      if !held { self?.notLifted(call) }
     }
   }
 
@@ -1274,6 +1286,8 @@ import Foundation
   private func remove(_ call: Entry, endInEngine end: Bool = false) {
     cancelTimers(call)
     calls.removeAll { $0 === call }
+    // One call is no group.
+    for other in calls where other.staysGrouped == call.uuid { other.staysGrouped = nil }
     if let callId = call.callId, mergedCalls.contains(callId) {
       mergeIsOver()
     }
@@ -1347,7 +1361,7 @@ import Foundation
     calls.filter(\.joining).forEach(bringUpToDate)
     dropSystemCall()
     for call in calls where call.callId == nil && call.intent == .answer {
-      failHeldAnswer(call, "the phone's dialler has the line")
+      failHeldAnswer(call, "dropped on this phone")
       declineLater(call)
       // For a report still on its way as well.
       if call.reported { kit.reportEnded(call.uuid, .failed) } else { call.endReason = .failed }

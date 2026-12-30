@@ -532,7 +532,10 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     endWaiting(.local)
     for t in calls where t.answering { refuseAnswered(t) }
     drop { _ in true }
-    for t in calls where t.hold.wanted == false && t.leg.state != .resuming { holdAgain(t) }
+    for t in calls where t.hold.wanted == false {
+      // One that is out counts as the user's: refused, it isn't asked for again.
+      if t.leg.state == .resuming { t.hold.ask(false) } else { holdAgain(t) }
+    }
   }
 
   /// Steps that no longer count. The user has done something else since, so

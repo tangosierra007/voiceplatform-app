@@ -86,7 +86,7 @@ import XCTest
     h.answer(1)
     said = []
     h.coordinator.cancelWaitingCall()
-    XCTAssertEqual(said, ["held answer dropped: the phone's dialler has the line, 0 ms after its push, and no INVITE came"])
+    XCTAssertEqual(said, ["held answer dropped: dropped on this phone, 0 ms after its push, and no INVITE came"])
   }
 
   /// The person has answered, and the INVITE rings as a call of its own.

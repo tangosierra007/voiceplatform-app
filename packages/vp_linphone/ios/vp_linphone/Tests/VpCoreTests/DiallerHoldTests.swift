@@ -330,10 +330,26 @@ import XCTest
     h.kit.acceptRequests = false
     h.coordinator.resuming(callId: "a")
     h.coordinator.held(callId: "a", held: false)
-    XCTAssertEqual(h.log.lines, ["request hold1 false"])
+    XCTAssertEqual(h.log.lines, ["request hold1 false", "engine keep on hold a"])
     h.coordinator.muteChanged(false)
     h.coordinator.connected(callId: "a")
     XCTAssertEqual(h.log.lines, ["request hold1 false", "engine keep on hold a"])
+  }
+
+  /// Resumed on iOS's screen, and live on both sides: that tap is used up, also when the
+  /// engine never says that a later hold was refused.
+  func testAResumeOnIOSsScreenCountsOnce() {
+    let h = Harness()
+    h.connectedCall()
+    h.coordinator.cancelWaitingCall()
+    h.hold(1, true)
+    h.coordinator.resuming(callId: "a")
+    h.hold(1, false)
+    h.coordinator.held(callId: "a", held: false)
+    h.hold(1, true)
+    h.log.clear()
+    h.coordinator.held(callId: "a", held: false)
+    XCTAssertEqual(h.log.lines, ["engine keep on hold a"])
   }
 
   /// Answered in the app, and iOS hasn't taken the call yet: it isn't asked now, and
