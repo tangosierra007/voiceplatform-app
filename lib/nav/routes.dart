@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 
 import '../auth/auth.dart';
 import '../auth/version.dart';
+import '../calls/held_answer.dart';
 import '../engine/engine_provider.dart';
 import '../screens/calls/call_widgets.dart' show callNoticeProvider;
 import '../screens/calls/in_call_screen.dart';
@@ -217,6 +218,10 @@ final routerProvider = Provider<GoRouter>((ref) {
     }
   });
   ref.onDispose(calls.cancel);
+  // So does an answer whose call isn't here yet (iPhone).
+  ref.listen(heldAnswerProvider, (_, _) {
+    if (ref.read(updateRequiredProvider) != null) gate.ping();
+  });
 
   final router = GoRouter(
     initialLocation: Routes.starting,
@@ -226,7 +231,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       auth: ref.read(authProvider),
       updateRequired: ref.read(updateRequiredProvider) != null,
       hasPendingEmail: ref.read(pendingSignInProvider) != null,
-      liveCallRoute: liveCallRoute(ref.read(callEngineProvider).activeCalls),
+      liveCallRoute: liveCallRoute(
+        ref.read(callEngineProvider).activeCalls,
+        held: ref.read(heldAnswerProvider),
+      ),
     ),
     routes: [
       StatefulShellRoute.indexedStack(
@@ -459,10 +467,16 @@ String? transferringCall(String location) {
 /// Where a live call wants the app: the incoming screen of the first call
 /// ringing, else the call screen of the first call up, one that is on hold here
 /// only when there is no other; null with no call.
-String? liveCallRoute(List<CallSnapshot> calls) {
+///
+/// One the user has answered already ([held], iPhone) doesn't ring any more, and
+/// comes before those that were up.
+String? liveCallRoute(List<CallSnapshot> calls, {HeldAnswer? held}) {
   for (final c in calls) {
-    if (c.state == CallState.incoming) return Routes.incoming(c.id);
+    if (c.state == CallState.incoming && c.id != held?.callId) {
+      return Routes.incoming(c.id);
+    }
   }
+  if (held != null) return Routes.inCall(held.callId ?? held.id);
   final up = calls.where((c) => c.state != CallState.ended);
   final call =
       up.where((c) => c.state != CallState.heldByMe).firstOrNull ??

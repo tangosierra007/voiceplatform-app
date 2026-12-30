@@ -11,6 +11,7 @@ import '../../api/models/caller_id.dart';
 import '../../calls/call_actions.dart';
 import '../../calls/calls_together.dart';
 import '../../calls/directory.dart';
+import '../../calls/held_answer.dart';
 import '../../calls/me_state.dart';
 import '../../calls/numbers.dart';
 import '../../engine/engine_provider.dart';
@@ -77,12 +78,21 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final call = ref.watch(callSnapshotProvider(widget.callId)).value;
+    // iPhone: answered, and not here or not connected yet.
+    ref.watch(heldAnswerProvider);
+    final answered = ref.read(heldAnswerProvider.notifier).of(widget.callId);
+    final waits = answered?.id == widget.callId;
+    final call = waits
+        ? answered!.snapshot
+        : ref.watch(callSnapshotProvider(widget.callId)).value;
     if (call == null) return const CallScaffold(child: SizedBox.expand());
     final calls = ref.watch(activeCallsProvider).value ?? const [];
     final others = [
       for (final c in calls)
-        if (c.id != call.id && c.state != CallState.ended) c,
+        if (c.id != call.id &&
+            c.id != answered?.callId &&
+            c.state != CallState.ended)
+          c,
     ];
     final book = ref.watch(callBookProvider);
     final matcher = ref.watch(contactMatcherProvider);
@@ -103,7 +113,8 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     final title = Semantics(
       header: true,
       child: VpWordSafeText(
-        callTitle(call, local),
+        // iOS's screen says no more either.
+        waits ? 'Incoming call' : callTitle(call, local),
         textAlign: TextAlign.center,
         style: callName,
       ),
@@ -133,7 +144,11 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           iconSize: 30,
           background: VpCallColours.hangUp,
           iconColour: VpCallColours.onControl,
-          onPressed: () => together.hangUp(call.id),
+          onPressed: !waits
+              ? () => together.hangUp(call.id)
+              : answered!.over == null
+              ? () => ref.read(heldAnswerProvider.notifier).hangUp(call.id)
+              : null,
         ),
       ),
       children: [
@@ -165,7 +180,8 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           const VpFit.gap(16, least: 10),
         ],
         Text(
-          _lineCalled(call, book),
+          // Not twice: the title says it.
+          waits ? ' ' : _lineCalled(call, book),
           textAlign: TextAlign.center,
           style: callEyebrow(),
         ),
@@ -196,7 +212,8 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           ),
         ],
         if (!mergedLarge) ...[const VpFit.gap(10 + 8, least: 4), title],
-        if (callSubtitle(call, local) case final sub?) ...[
+        // Room for the caller's number, so that the line under it stays where it is.
+        if (waits ? ' ' : callSubtitle(call, local) case final sub?) ...[
           const VpFit.gap(10, least: 2),
           Text(sub, style: callText(16, colour: VpCallColours.soft)),
         ],
@@ -204,8 +221,9 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
         CallStateSpoken(
           // Kept as the keypad opens and closes, so nothing is said twice.
           key: const ValueKey('state'),
-          callId: call.id,
-          words: _spokenState(call.state),
+          // Said once for the wait, though the call gets another id in it.
+          callId: answered?.id ?? call.id,
+          words: answered?.words ?? _spokenState(call.state),
           child: Wrap(
             alignment: WrapAlignment.center,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -220,7 +238,8 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
               else
                 ExcludeSemantics(
                   child: Text(
-                    _stateText(call.state),
+                    answered?.words ?? _stateText(call.state),
+                    textAlign: TextAlign.center,
                     style: callText(18, weight: FontWeight.w700),
                   ),
                 ),
@@ -258,6 +277,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
               others: others,
               audio: audio,
               isConsult: isConsult,
+              answered: answered != null,
               onKeypad: connected ? () => setState(() => _keypad = true) : null,
               onCompleteTransfer: isConsult
                   ? () => ref
@@ -379,6 +399,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
     required List<CallSnapshot> others,
     required AudioState? audio,
     required bool isConsult,
+    required bool answered,
     required VoidCallback? onKeypad,
     required VoidCallback? onCompleteTransfer,
   }) {
@@ -417,7 +438,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
         on: speakerOn,
         semanticLabel: simpleRoutes ? null : 'Audio: ${audioRouteName(route)}',
         // One route (an iPad has no earpiece): nothing to change to.
-        onPressed: routes.length == 1
+        onPressed: routes.length == 1 || answered
             ? null
             : () => simpleRoutes
                   ? notice.guard(

@@ -685,3 +685,15 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **A call that begins within 30 minutes of the app opening the dialler** counts as one that was there then, as nothing tells the app when the dialler is done. Answering, calling, Hold and Resume are as ever, also for somebody who cancelled the dialler. What it costs them is one tap on Resume in the cases above.
 - **Before this,** such a call could show as connected and be silent both ways.
 - **Date:** 30 Dec 2026
+
+## IOS-75. A call that is answered and not here yet has the app's call screen
+
+- **Seen on an iPhone:** the user answers a pushed call on iOS's screen, and the platform hasn't sent it yet. That can take up to 13 seconds (IOS-46). On a locked phone iOS says "connecting", and "call failed" if it never comes. On an unlocked one iOS shows only a small green mark, and the app showed its keypad and never a word.
+- **Decision:** the app's call screen opens at once. It says "Incoming call" and "Connecting", and only Hang up works. When the call comes the same screen goes on with its name and number. Approved by the owner.
+- **No name before that:** a push never says who calls (APP5).
+- **If it never comes,** the screen says "The call didn't connect" for 3 seconds. If the caller gives up it says "Call ended" for 1.5 seconds. Then the app is back where it was, or at the call that was up before.
+- **It is no call of the engine's.** `CallCoordinator` tells the app of it beside the engine's events (`HeldAnswer`, over `voiceplatform/push`), and it never gets into `CallState` or `activeCalls`. So nobody can hold, merge or transfer a call that isn't there.
+- **What comes first:** the emergency sheet, then a call that rings, then this, then calls that were up. When the emergency sheet closes, the screen shows what is true by then.
+- **App not up yet:** Swift keeps the news until Dart asks for it.
+- **Android** has none of it: a call can't be answered there before it is on the phone.
+- **Date:** 30 Dec 2026

@@ -117,6 +117,8 @@ import Foundation
     var reportedAt: TimeInterval?
     /// CallKit's answer, not completed until the INVITE is here.
     var heldAnswer: ((Bool) -> Void)?
+    /// `onHeldAnswer` has said that it waits, and not yet what became of it.
+    var isShownHeld = false
     var cancelTimeout: (() -> Void)?
     /// When the wait for its INVITE began: at its push, or the last one taken for it.
     var waitsSince: TimeInterval = 0
@@ -263,6 +265,9 @@ import Foundation
   /// user can answer first, and then the INVITE, the answer and the call's audio
   /// come in one go (IOS-67).
   public var onCallComing: (@MainActor () -> Void)?
+
+  /// An answer waits for its INVITE, or no longer does.
+  public var onHeldAnswer: (@MainActor (HeldAnswer) -> Void)?
 
   /// The call log. An answer on iOS's screen can be lost in many ways, and each of them
   /// says so here.
@@ -632,7 +637,10 @@ import Foundation
     if let answer = waiting.heldAnswer {
       waiting.heldAnswer = nil
       log?("held answer: its INVITE is here, call \(callId), \(sincePush(waiting))")
+      tellHeld(waiting, .came)
       answerInEngine(waiting, answer)
+      // The engine wouldn't have it, and perhaps says nothing of it to anybody.
+      if !has(waiting) { onHeldAnswer?(HeldAnswer(waiting.uuid, .ended)) }
     }
   }
 
@@ -870,6 +878,7 @@ import Foundation
       call.heldAnswer?(false)
       call.intent = .answer
       call.heldAnswer = done
+      tellHeld(call, .waiting)
       return waitForInvite(call)
     }
     answerInEngine(call, done)
@@ -883,6 +892,22 @@ import Foundation
     call.heldAnswer = nil
     if call.callId == nil { lapse(call) }
     finish(call, .failed, endInEngine: true)
+  }
+
+  private func tellHeld(_ call: Entry, _ what: HeldAnswer.What) {
+    guard call.isShownHeld || what == .waiting else { return }
+    call.isShownHeld = what == .waiting
+    onHeldAnswer?(HeldAnswer(call.uuid, what, callId: call.callId))
+  }
+
+  /// Hang up on our own screen, while an answer waits or as its INVITE comes.
+  public func endHeldAnswer(_ id: String) {
+    guard let call = calls.first(where: { $0.uuid.uuidString == id }), call.intent == .answer else { return }
+    if call.callId != nil { return finish(call, .remoteEnded, endInEngine: true) }
+    failHeldAnswer(call, "hung up in the app")
+    declineLater(call)
+    // Its report came first: the user has answered it.
+    kit.reportEnded(call.uuid, .remoteEnded)
   }
 
   public func performEnd(_ uuid: UUID, _ done: @escaping (Bool) -> Void) {
@@ -1267,6 +1292,7 @@ import Foundation
   /// Stays in `calls`, off the screen, so the INVITE is declined when it comes:
   /// 486, for this phone only.
   private func declineLater(_ call: Entry) {
+    tellHeld(call, .ended)
     call.intent = .decline
     // Only the push the user was shown: one taken for a repeat may be another
     // call's.
@@ -1285,6 +1311,7 @@ import Foundation
   private func finish(_ call: Entry, _ reason: CallKitEndReason, endInEngine: Bool = false) {
     guard has(call) else { return }
     failHeldAnswer(call)
+    tellHeld(call, reason == .remoteEnded ? .cancelled : .failed)
     if call.reported {
       kit.reportEnded(call.uuid, reason)
     } else {
@@ -1296,6 +1323,7 @@ import Foundation
   /// Out of the list first, so what the engine reports while it ends the call
   /// changes nothing.
   private func remove(_ call: Entry, endInEngine end: Bool = false) {
+    tellHeld(call, .failed)
     cancelTimers(call)
     calls.removeAll { $0 === call }
     // One call is no group.

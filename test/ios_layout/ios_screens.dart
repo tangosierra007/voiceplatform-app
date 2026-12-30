@@ -27,6 +27,7 @@ import 'package:voiceplatform_app/shell/full_screen_sheet.dart';
 
 import '../../tool/mock_server/fixtures.dart' as fx;
 import '../support/app_harness.dart';
+import '../support/held_answers_channel.dart';
 
 const _account = SipAccount(
   authUsername: 'mock-202-iphone',
@@ -253,9 +254,11 @@ Future<void> _signedIn(
   bool offline = false,
   bool notConnected = false,
   FakeMic? mic,
+  FakeHeldAnswers? held,
 }) => s.start(
   (e) => appUnderTest(
     engine: e,
+    held: held?.dart,
     clock: () => iosNow,
     api: _api(),
     offline: offline,
@@ -314,6 +317,14 @@ Future<void> _contacts(Stage s, ContactsTab tab) async {
   if (tab == ContactsTab.phone) {
     await s.container.read(phoneAccessProvider.notifier).onTabOpened();
   }
+  await s.settle();
+}
+
+/// On iOS's screen, before the platform has sent the call.
+Future<void> _answered(Stage s) async {
+  final swift = FakeHeldAnswers();
+  await _signedIn(s, held: swift);
+  await swift.say('h1', 'waiting');
   await s.settle();
 }
 
@@ -562,6 +573,14 @@ final iosScreens = <IosScreen>[
     atOnceLarge: ['Hang up'],
     ink: true,
     _call,
+  ),
+  IosScreen(
+    'In call, answered and not here yet',
+    iosOnly: true,
+    atOnce: ['Incoming call', 'Mute', 'Add call', 'Hang up'],
+    atOnceLarge: ['Incoming call', 'Hang up'],
+    ink: true,
+    _answered,
   ),
   IosScreen('In call, long names', ink: true, (s) async {
     await _call(s, name: longName, info: _long);

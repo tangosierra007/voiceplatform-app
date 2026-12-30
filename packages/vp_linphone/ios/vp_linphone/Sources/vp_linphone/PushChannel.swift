@@ -10,6 +10,7 @@ import VpCore
   static let shared = PushChannel()
 
   private let channel = NewestOwner<FlutterMethodChannel>()
+  let heldAnswers = HeldAnswerBox()
   private var alerts: AlertNotifications { .shared }
 
   func attach(_ messenger: FlutterBinaryMessenger, for owner: AnyObject) {
@@ -18,6 +19,14 @@ import VpCore
       MainActor.assumeIsolated { PushChannel.shared.handle(call, result) }
     }
     self.channel.attach(channel, for: owner)
+    heldAnswers.send = { [weak self] news, took in
+      guard let channel = self?.channel.current else { return took(false) }
+      channel.invokeMethod("onHeldAnswer", arguments: news.channelMap) { answer in
+        // Nobody listening there yet is an answer too.
+        let isTaken = !(answer is FlutterError) && (answer as? NSObject) != FlutterMethodNotImplemented
+        MainActor.assumeIsolated { took(isTaken) }
+      }
+    }
   }
 
   func detach(_ owner: AnyObject) { channel.detach(owner)?.setMethodCallHandler(nil) }
@@ -28,6 +37,11 @@ import VpCore
       return result(voipMessage(VpCallSystem.shared.token.current))
     }
     if call.method == "hasPushedCall" { return result(VpCallSystem.shared.coordinator?.hasCalls ?? false) }
+    if call.method == "takeHeldAnswers" { return result(heldAnswers.take().map(\.channelMap)) }
+    if call.method == "endHeldAnswer" {
+      (call.arguments as? String).map { VpCallSystem.shared.coordinator?.endHeldAnswer($0) }
+      return result(nil)
+    }
     if call.method == "registerStored" {
       let deviceId = (call.arguments as? [String: Any])?["deviceId"] as? String
       return result(deviceId.map { LinphoneEngine.shared.useStored(deviceId: $0) } ?? false)
