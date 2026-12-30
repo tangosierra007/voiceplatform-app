@@ -73,6 +73,15 @@ final class WiringSourceTests: XCTestCase {
     }
   }
 
+  /// An answer whose call never comes has a log of its own, whether or not Dart listens.
+  func testAHeldAnswerReachesTheCallLogAndTheApp() throws {
+    try inOrder(
+      ["coordinator.onHeldAnswer = {", "LinphoneEngine.shared.callLog.held($0)", "PushChannel.shared.heldAnswers.add($0)", "}"],
+      in: plugin("CallKitProvider.swift"))
+    let engine = try plugin("LinphoneEngine.swift")
+    try inOrder(["onFirstCallStarted:", "callLog.callStarted()", "onLastCallEnded:", "callLog.callsEnded()"], in: engine)
+  }
+
   /// What Dart's refresh waits for. Neither the scene's state nor Flutter's, but
   /// iOS's own for the app, as `AppFront` reads it. The engine's is another question.
   func testTheBackgroundIsWhatIOSSays() throws {

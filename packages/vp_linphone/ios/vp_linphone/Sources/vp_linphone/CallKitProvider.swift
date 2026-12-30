@@ -250,7 +250,10 @@ private func onMain(_ work: @escaping @MainActor () -> Void) {
     provider.coordinator = coordinator
     coordinator.control = control
     coordinator.onCallComing = { PushChannel.shared.callComing() }
-    coordinator.onHeldAnswer = { PushChannel.shared.heldAnswers.add($0) }
+    coordinator.onHeldAnswer = {
+      LinphoneEngine.shared.callLog.held($0)
+      PushChannel.shared.heldAnswers.add($0)
+    }
     coordinator.log = { LinphoneEngine.shared.log($0) }
     coordinator.hasOtherCall = { [weak self] in self?.hasOtherCall ?? false }
     #if DEBUG

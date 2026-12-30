@@ -698,5 +698,6 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **What comes first:** the emergency sheet, then a call that rings, then this, then calls that were up. When the emergency sheet closes, the screen shows what is true by then.
 - **With a first call up,** the user can swap back to that one. A bar on its screen then says that the other is still connecting, and leads to it. If that one ends meanwhile, the first call has the screen at once, and says "The other call didn't connect." or "The other call ended." for a few seconds. One that is over never covers a call.
 - **App not up yet:** Swift keeps the news until Dart asks for it.
+- **The call log:** an answer that waits counts as a call, from the answer to its end. So "Send call logs" straight after one whose call never came sends that one, with the push before it, and it is on disk if iOS ends the app. It is one of the last 5 kept. When the call comes, or another is up beside it, all of it is in one log.
 - **Android** has none of it: a call can't be answered there before it is on the phone.
 - **Date:** 30 Dec 2026

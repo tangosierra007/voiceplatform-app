@@ -23,7 +23,7 @@ import XCTest
     said = []
     h.clock.advance(2)
     h.invite("a", push: "p1")
-    XCTAssertEqual(said, ["held answer: its INVITE is here, call a, 3000 ms after its push", "answer: call a answered"])
+    XCTAssertEqual(said, ["held answer: its INVITE is here, 3000 ms after its push, call a", "answer: call a answered"])
     said = []
     h.answer(1)
     XCTAssertEqual(said.last, "answer: call a was answered already")

@@ -65,7 +65,7 @@ All are in `packages/vp_linphone/android/src/main/kotlin/au/com/voiceplatform/vp
 | `CallActionGate.kt`: `CallActionGate` | Not needed | Its tokens stop other apps answering through an intent. Only iOS can call our CallKit delegate |
 | `CallActionGate.kt`: `PendingUiRequest` | `EngineInbox` | Kept: an answer can come before Flutter is running, so the request to show the call waits for it |
 | `CallActionGate.kt`: `LockScreenPolicy` | Not needed | An app can't show itself over the iPhone's lock screen. CallKit does it |
-| `CallLogFile.kt` | `CallLogFile` | Same limits (5 calls, 10 MB) and sealing at sign-out. Also takes the app's lines about failed requests (IOS-69). Left out of backups. Not written before the first unlock |
+| `CallLogFile.kt` | `CallLogFile` | Same limits (5 calls, 10 MB) and sealing at sign-out. Also takes the app's lines about failed requests (IOS-69). An answer that waits for its INVITE counts as a call (IOS-75). Left out of backups. Not written before the first unlock |
 | `ConnectionMachine.kt` | `CallCoordinator` | Same idea: engine states in, CallKit reports out. Maps end reasons to [`CXCallEndedReason`](https://developer.apple.com/documentation/callkit/cxcallendedreason) |
 | `CredentialStore.kt` | `CredentialStore`, record in `EngineAccountRecord` | A keychain item, this device only, readable after the first unlock |
 | `EngineLifecycle.kt` | Not needed | No service to wait for: the Core starts and stops in one step on the main thread |

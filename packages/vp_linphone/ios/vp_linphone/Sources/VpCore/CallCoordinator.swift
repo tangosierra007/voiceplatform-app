@@ -636,7 +636,9 @@ import Foundation
     show(waiting, display)
     if let answer = waiting.heldAnswer {
       waiting.heldAnswer = nil
-      log?("held answer: its INVITE is here, call \(callId), \(sincePush(waiting))")
+      // The time first: after an id that ends in digits it reads as a phone number,
+      // and the log's scrubber takes it out.
+      log?("held answer: its INVITE is here, \(sincePush(waiting)), call \(callId)")
       tellHeld(waiting, .came)
       answerInEngine(waiting, answer)
       // The engine wouldn't have it, and perhaps says nothing of it to anybody.
