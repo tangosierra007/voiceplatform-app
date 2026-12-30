@@ -262,6 +262,9 @@ import XCTest
   /// The phone's dialler is open for an emergency call, and the user has done
   /// nothing here since: nothing of ours may go out.
   var emergency = false
+  /// An ordinary mobile call is up, on hold or not.
+  var mobileCall = false { didSet { hadMobileCall = hadMobileCall || mobileCall } }
+  private(set) var hadMobileCall = false
 
   /// The number every call has, in and out: one company's line. The rules must
   /// not notice. A call's own `number` stays the test's name for it, and travels
@@ -319,6 +322,7 @@ import XCTest
         uptime: { [clock] in MainActor.assumeIsolated { clock.now.timeIntervalSince(start) } }))
     signedIn = { [unowned self] in isSignedIn }
     coordinator.control = self
+    coordinator.hasOtherCall = { [unowned self] in emergency || mobileCall }
     calls.reporting = coordinator
   }
 
@@ -759,7 +763,7 @@ extension CallsTogether: CallKitPresenting {
     case .hold(let id, false), .answer(let id): asked = id
     default: break
     }
-    if countsTaps, let s = screens.first(where: { $0.id == asked }), s.keepsQuiet {
+    if countsTaps, let s = screens.first(where: { $0.id == asked }), s.keepsQuiet || mobileCall {
       if !s.isTapped { fault("iOS is asked, and nobody has tapped") }
       s.isTapped = false
     }

@@ -677,5 +677,6 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **For the rest of that call,** as nothing tells the app when the dialler is done.
 - **On hold for the far end too, when it can be:** a call that came back by itself is held again. A far end that says no is asked once more. If it still says no, its call goes on without sound: it hears silence and not the hold music, our microphone is off, and nothing is heard here. So on hold is what the app shows. Resume starts the sound again.
 - **Two merged calls** keep their sound as long as iOS has one of them live. Left alone, the last one is on hold. If iOS has both on hold, the merge is.
+- **The same while iOS lists a call that isn't ours,** an ordinary mobile call for example: the app never asks by itself for any call of ours, also one that came later. What the person taps, and what iOS does itself, is as ever. So a call whose far end won't take the hold no longer comes back over the mobile call, and the last of two merged calls, left alone beside one, waits for a tap on Resume.
 - **Before this,** such a call could show as connected and be silent both ways.
 - **Date:** 30 Dec 2026

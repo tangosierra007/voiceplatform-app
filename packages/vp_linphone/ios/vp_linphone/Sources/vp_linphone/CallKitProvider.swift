@@ -251,6 +251,7 @@ private func onMain(_ work: @escaping @MainActor () -> Void) {
     coordinator.control = control
     coordinator.onCallComing = { PushChannel.shared.callComing() }
     coordinator.log = { LinphoneEngine.shared.log($0) }
+    coordinator.hasOtherCall = { [weak self] in self?.hasOtherCall ?? false }
     #if DEBUG
     if case .report(let how) = PushProof.shared?.mode { coordinator.repeatReport = how }
     #endif

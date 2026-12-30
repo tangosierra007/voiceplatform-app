@@ -35,7 +35,7 @@ import XCTest
 
   private static let troubles = [
     "plain", "reset", "signed out", "signed out in a call", "cancelled", "late session", "refused end", "interrupted",
-    "rang out",
+    "rang out", "mobile call",
   ]
 
   private func tell(more: Bool, oneNumber: String? = nil, _ kinds: [String] = []) {
@@ -92,6 +92,8 @@ private struct StoryDice: RandomNumberGenerator {
   private let tracing = ProcessInfo.processInfo.environment["TRACE"] != nil
 
   private let more: Bool
+  /// For a part of the story: iOS holds ours for it, or not, as in any other.
+  private let hasMobileCall: Bool
   /// Pushes whose call may still come.
   private var pushed: [String] = []
   /// And how much each had been told before.
@@ -103,6 +105,7 @@ private struct StoryDice: RandomNumberGenerator {
     phone.countsTaps = true
     dice = StoryDice(state: seed)
     phone.keepsSession = seed % 4 == 0
+    hasMobileCall = seed % 3 == 0
     phone.onFailure = { [unowned self] id, command in
       self.note("failed: \(id) \(command)")
       if command == .hold { self.held.remove(id) }
@@ -135,7 +138,13 @@ private struct StoryDice: RandomNumberGenerator {
   private func name(_ leg: CallsTogether.Leg) -> String { phone.id(leg) ?? "?\(leg.number)" }
 
   func run() -> [String] {
-    for _ in 0..<40 {
+    for step in 0..<40 {
+      // Not by the dice, or every seed would tell another story than before.
+      if hasMobileCall, step == 12 || step == 28 {
+        note("a mobile call \(step == 12)")
+        seen.insert("mobile call")
+        phone.mobileCall = step == 12
+      }
       act()
       phone.turn()
       check()
@@ -530,7 +539,7 @@ private struct StoryDice: RandomNumberGenerator {
     let asked = phone.requests.compactMap { if case .hold(let id, false) = $0 { return id } else { return nil } }
     // One with plain media is being ended.
     for leg in phone.legs where phone.state(leg) == .connected && leg.encryption == .srtp {
-      guard let s = phone.screen(leg), s.keepsQuiet, s.held, s.active else { continue }
+      guard let s = phone.screen(leg), s.keepsQuiet || phone.mobileCall, s.held, s.active else { continue }
       // Merged, it has its sound with the other one's.
       let hasSound = leg.conference != nil && phone.screens.contains { $0.active && (!$0.held || asked.contains($0.id)) }
       // The user's merge still waits for a far end, and iOS hears of it all with that,
@@ -586,13 +595,13 @@ private struct StoryDice: RandomNumberGenerator {
         continue
       }
       // Merged since the dialler was opened: it has its sound with the other one's.
-      let isLeft = screen.keepsQuiet && phone.leg(call.id)?.conference != nil && phone.screens.contains { !$0.held && $0.active }
+      let isLeft = (screen.keepsQuiet || phone.hadMobileCall) && phone.leg(call.id)?.conference != nil && phone.screens.contains { !$0.held && $0.active }
       if screen.held != (call.state == .heldByMe), !isLeft {
         fault(call.state == .heldByMe ? "on hold here, live on iOS's screen" : "live here, on hold on iOS's screen")
       }
       if screen.muted != phone.isMuted { fault("iOS's screen says muted \(screen.muted), and it is \(phone.isMuted)") }
       // One that was dropped for the dialler is undone there with the next Resume.
-      if screen.group != nil, !screen.keepsQuiet, app.count == 2, phone.leg(call.id)?.conference == nil {
+      if screen.group != nil, !screen.keepsQuiet, !phone.hadMobileCall, app.count == 2, phone.leg(call.id)?.conference == nil {
         fault("merged on iOS's screen only")
       }
     }

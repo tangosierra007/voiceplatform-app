@@ -92,6 +92,7 @@ final class WiringSourceTests: XCTestCase {
     let provider = try plugin("CallKitProvider.swift")
     // Before the first push can come.
     try inOrder(["coordinator.log = { LinphoneEngine.shared.log($0) }", "pushes = PushKitReceiver("], in: provider)
+    try inOrder(["coordinator.hasOtherCall = { [weak self] in self?.hasOtherCall ?? false }", "pushes = PushKitReceiver("], in: provider)
   }
 
   /// Nothing without the session, or while a mobile call has the sound; and it comes

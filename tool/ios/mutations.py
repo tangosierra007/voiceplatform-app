@@ -1688,11 +1688,11 @@ f("call-hold-refused-echo", "after a hold CallKit refused once, a resume on iOS'
 # ---- the phone's dialler has the line (IOS-74)
 
 f("call-dialler-hold", "iOS is asked to resume by itself while the phone's dialler has the line",
-  "    if !held, !call.mayAsk { return leaveOnHold(call) }\n", "")
+  "    if !held, !mayLift(call) { return leaveOnHold(call) }\n", "")
 f("call-dialler-merge", "the last call of a merge shows as live, and is silent",
-  "    if call.keepsQuiet { return leaveOnHold(call) }\n", "    if call.keepsQuiet { return }\n")
+  "    if call.keepsQuiet || !mayLift(call) { return leaveOnHold(call) }\n", "    if call.keepsQuiet || !mayLift(call) { return }\n")
 f("call-dialler-answer", "iOS is asked to answer by itself while the phone's dialler has the line",
-  "      if call.mayAsk { requestAnswer(call) }", "      if true { requestAnswer(call) }")
+  "      if !call.keepsQuiet || call.isResumed { requestAnswer(call) }", "      if true { requestAnswer(call) }")
 f("call-dialler-resume", "Resume does nothing on iOS's screen after the dialler",
   "    call.isResumed = true\n", "")
 f("call-dialler-once", "one Resume lets iOS be asked for ever",
@@ -1718,10 +1718,16 @@ f("hold-back-tap", "one tap on Resume counts twice",
   "if let back, back.state == .heldByMe { try? takeOffHold(back) }", "if let back, back.state == .heldByMe { try? resume(back.id) }")
 f = file("CallCoordinator.swift")
 f("call-dialler-group", "iOS is asked to split a merge as the dialler opens",
-  "if both.contains(where: { !$0.mayAsk }) { last.staysGrouped = true } else { group(last, with: nil) }", "group(last, with: nil)")
+  "if both.contains(where: { !mayLift($0) }) { last.staysGrouped = true } else { group(last, with: nil) }", "group(last, with: nil)")
 f("call-dialler-group-later", "a merge that was dropped stays on iOS's screen",
   "      grouped.staysGrouped = false\n      group(grouped, with: nil)\n", "      grouped.staysGrouped = false\n")
 f("call-dialler-moment", "a merge that iOS has on hold looks live until iOS performs it",
-  "    if !held, !call.mayAsk { return leaveOnHold(call) }\n    // Joined", "    if !held, !call.mayAsk, !call.joining { return leaveOnHold(call) }\n    // Joined")
+  "    if !held, !mayLift(call) { return leaveOnHold(call) }\n    // Joined", "    if !held, !mayLift(call), !call.joining { return leaveOnHold(call) }\n    // Joined")
 f("call-dialler-joining", "a merge that iOS has yet to perform looks live as the dialler opens",
   "    calls.filter(\\.joining).forEach(bringUpToDate)\n    dropSystemCall()", "    dropSystemCall()")
+f("call-other-lift", "iOS is asked to resume by itself over a mobile call",
+  "!(call.keepsQuiet || hasOtherCall?() == true)", "!call.keepsQuiet")
+f("call-other-tap", "Resume does nothing during a mobile call",
+  "    call.isResumed || !(call.keepsQuiet", "    !(call.keepsQuiet")
+f("call-other-answer", "a call answered in the app during a mobile call has no sound",
+  "      if !call.keepsQuiet || call.isResumed { requestAnswer(call) }", "      if mayLift(call) { requestAnswer(call) }")

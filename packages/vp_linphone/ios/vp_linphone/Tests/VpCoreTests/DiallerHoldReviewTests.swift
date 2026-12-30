@@ -13,6 +13,33 @@ import XCTest
     requests.filter { if case .group = $0 { return true } else { return false } }.count
   }
 
+  /// iOS holds it, and its far end says no twice. Nobody taps Resume.
+  private func isAsked(_ phone: CallsTogether, _ leg: Leg) throws -> Int {
+    phone.settle()
+    let before = phone.resumesAsked
+    phone.perform(.hold(try XCTUnwrap(phone.screen(leg)).id, true))
+    phone.answers(leg, false)
+    phone.answers(leg, false)
+    phone.turn()
+    return phone.resumesAsked - before
+  }
+
+  /// It rang as the dialler opened, or came in after, and is answered on iOS's screen.
+  func testACallAnsweredWhileTheDiallerHasTheLine() throws {
+    for when in ["rang as it opened", "came in after", "waited for its INVITE"] {
+      let phone = CallsTogether()
+      var leg: Leg?
+      if when == "rang as it opened" { leg = phone.invited("201") }
+      if when.hasPrefix("waited") { phone.coordinator.pushArrived(.incomingCall(pushId: "p1", sentAt: nil)) {} }
+      phone.opensDiallerForEmergency()
+      if when == "came in after" { leg = phone.invited("201") }
+      if when.hasPrefix("waited") { leg = phone.invited("201", push: "p1") }
+      let a = try XCTUnwrap(leg)
+      phone.perform(.answer(try XCTUnwrap(phone.screen(a), when).id))
+      XCTAssertEqual(try isAsked(phone, a), 0, "asked by itself: \(when)")
+    }
+  }
+
   /// A merge that iOS asked for and that still waits is dropped as the dialler opens.
   func testNoGroupRequestAsTheDiallerOpens() throws {
     let phone = CallsTogether()

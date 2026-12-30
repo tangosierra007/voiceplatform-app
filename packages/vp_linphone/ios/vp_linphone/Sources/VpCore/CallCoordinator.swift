@@ -146,7 +146,6 @@ import Foundation
     /// it or to take it off hold only as somebody resumes it, and once for each time.
     var keepsQuiet = false
     var isResumed = false
-    var mayAsk: Bool { !keepsQuiet || isResumed }
     /// On hold and being merged. CallKit learns of that resume from the merge.
     var joining = false
     var cancelJoining: (() -> Void)?
@@ -264,6 +263,15 @@ import Foundation
   /// The call log. An answer on iOS's screen can be lost in many ways, and each of them
   /// says so here.
   public var log: (@MainActor (String) -> Void)?
+
+  /// Whether iOS lists a call that isn't ours (`hasOther`).
+  public var hasOtherCall: (@MainActor () -> Bool)?
+
+  /// Whether CallKit may be asked to take a call off hold. While the phone has a call
+  /// that isn't ours, only as somebody resumes it: nothing of ours competes with that one.
+  private func mayLift(_ call: Entry) -> Bool {
+    call.isResumed || !(call.keepsQuiet || hasOtherCall?() == true)
+  }
 
   /// Whether CallKit may offer "merge calls".
   public var canMerge: Bool { control is VpCallMerging }
@@ -785,7 +793,7 @@ import Foundation
       mergedCalls = []
       if let last = both.last, both.count == 2 {
         // Not while the phone's dialler has the line: as somebody resumes one of them.
-        if both.contains(where: { !$0.mayAsk }) { last.staysGrouped = true } else { group(last, with: nil) }
+        if both.contains(where: { !mayLift($0) }) { last.staysGrouped = true } else { group(last, with: nil) }
       }
     }
     both.forEach(bringUpToDate)
@@ -1025,7 +1033,7 @@ import Foundation
   /// was opened for an emergency number: see `leaveOnHold`.
   private func liftHold(_ call: Entry) {
     guard call.leftHeld, !call.engineHeld, call.holdEchoes.isEmpty else { return }
-    if call.keepsQuiet { return leaveOnHold(call) }
+    if call.keepsQuiet || !mayLift(call) { return leaveOnHold(call) }
     if call.askedToLift { return }
     call.askedToLift = true
     call.holdEchoes.append(false)
@@ -1035,7 +1043,7 @@ import Foundation
     }
   }
 
-  /// On hold in CallKit and live in the engine, while the phone's dialler has the line.
+  /// On hold in CallKit and live in the engine, while the phone has a call of its own.
   /// CallKit isn't asked to change that, so the engine is, and the app shows a call on
   /// hold with Resume to tap. Not one merged with a call that is live in CallKit: it has
   /// its sound with that one's.
@@ -1149,7 +1157,7 @@ import Foundation
         kit.reportOutgoingConnected(call.uuid)
       }
     } else if call.connected && !call.answered && !call.answerRequested {
-      if call.mayAsk { requestAnswer(call) } else if !call.engineHeld { call.engineHeld = keepInEngine(call) }
+      if !call.keepsQuiet || call.isResumed { requestAnswer(call) } else if !call.engineHeld { call.engineHeld = keepInEngine(call) }
     }
     guard call.up else { return }
     syncHold(call)
@@ -1173,7 +1181,7 @@ import Foundation
       if !held { notJoining(call) }
       return
     }
-    if !held, !call.mayAsk { return leaveOnHold(call) }
+    if !held, !mayLift(call) { return leaveOnHold(call) }
     // Joined calls are both live, and count as that once CallKit has merged them. So
     // a held one that is on its way back isn't held there again, and one that is back
     // isn't resumed there before: that would hold the other. With a request under
