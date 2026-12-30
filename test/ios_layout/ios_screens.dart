@@ -590,6 +590,18 @@ final iosScreens = <IosScreen>[
     ink: true,
     _answered,
   ),
+  IosScreen(
+    'In call, another answered and not here yet',
+    iosOnly: true,
+    atOnce: _controls,
+    atOnceLarge: ['Hang up'],
+    ink: true,
+    (s) async {
+      await _answered(s);
+      await s.incoming(name: 'Westgate Supplies');
+      await s.answer();
+    },
+  ),
   IosScreen('In call, long names', ink: true, (s) async {
     await _call(s, name: longName, info: _long);
   }),

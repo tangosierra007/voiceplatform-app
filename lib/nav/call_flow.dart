@@ -97,8 +97,12 @@ class _CallFlowState extends ConsumerState<CallFlow> {
       for (final id in [before?.id, before?.callId])
         if (id != null) Routes.inCall(id),
     ];
-    // Gone, and the user is with another call.
-    if (now == null && isCallRoute(here) && !own.contains(here)) return;
+    // Over, and the user has gone to another call.
+    if ((now == null || now.over != null) &&
+        isCallRoute(here) &&
+        !own.contains(here)) {
+      return;
+    }
     _returnTo ??= isCallRoute(here) ? null : here;
     final live = _live(calls);
     if (live == null) return _backFrom(here);
@@ -379,10 +383,10 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     }
     switch (c.state) {
       case CallState.incoming:
-        if (prev == null) {
-          final answered = ref.read(heldAnswerProvider.notifier).of(c.id);
+        final held = ref.read(heldAnswerProvider.notifier);
+        if (prev == null && !held.wasHungUp(c.id)) {
           router.go(
-            answered == null ? Routes.incoming(c.id) : Routes.inCall(c.id),
+            held.of(c.id) == null ? Routes.incoming(c.id) : Routes.inCall(c.id),
           );
         }
       case CallState.dialling:

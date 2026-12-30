@@ -79,7 +79,7 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
   @override
   Widget build(BuildContext context) {
     // iPhone: answered, and not here or not connected yet.
-    ref.watch(heldAnswerProvider);
+    final shown = ref.watch(heldAnswerProvider);
     final answered = ref.read(heldAnswerProvider.notifier).of(widget.callId);
     final waits = answered?.id == widget.callId;
     final call = waits
@@ -94,6 +94,11 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
             c.state != CallState.ended)
           c,
     ];
+    // Answered after this one, which the user has come back to.
+    final waiting =
+        answered == null && shown?.callId == null && shown?.over == null
+        ? shown
+        : null;
     final book = ref.watch(callBookProvider);
     final matcher = ref.watch(contactMatcherProvider);
     final local = callerName(call, matcher);
@@ -167,6 +172,18 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           ),
           const VpFit.gap(10, least: 6),
         ],
+        if (waiting != null) ...[
+          _HeldBar(
+            key: ValueKey(waiting.id),
+            call: waiting.snapshot,
+            matcher: matcher,
+            isTransfer: false,
+            isMerged: false,
+            canEnd: false,
+            waits: true,
+          ),
+          const VpFit.gap(10, least: 6),
+        ],
         // Both callers and their Ends come first, in view without a scroll and
         // far from Hang up.
         if (mergedLarge) ...[
@@ -179,11 +196,14 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
           ),
           const VpFit.gap(16, least: 10),
         ],
-        Text(
-          // Not twice: the title says it.
-          waits ? ' ' : _lineCalled(call, book),
-          textAlign: TextAlign.center,
-          style: callEyebrow(),
+        // Not twice: the title says it.
+        ExcludeSemantics(
+          excluding: waits,
+          child: Text(
+            waits ? ' ' : _lineCalled(call, book),
+            textAlign: TextAlign.center,
+            style: callEyebrow(),
+          ),
         ),
         // With the keypad open the avatar and the waveform make way, so
         // the keys and Hide keypad fit above Hang up on a phone.
@@ -215,7 +235,10 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
         // Room for the caller's number, so that the line under it stays where it is.
         if (waits ? ' ' : callSubtitle(call, local) case final sub?) ...[
           const VpFit.gap(10, least: 2),
-          Text(sub, style: callText(16, colour: VpCallColours.soft)),
+          ExcludeSemantics(
+            excluding: waits,
+            child: Text(sub, style: callText(16, colour: VpCallColours.soft)),
+          ),
         ],
         const VpFit.gap(10 + 4, least: 4),
         CallStateSpoken(
@@ -237,11 +260,16 @@ class _InCallScreenState extends ConsumerState<InCallScreen> {
                 )
               else
                 ExcludeSemantics(
-                  child: Text(
-                    answered?.words ?? _stateText(call.state),
-                    textAlign: TextAlign.center,
-                    style: callText(18, weight: FontWeight.w700),
-                  ),
+                  child: answered != null
+                      ? VpWordSafeText(
+                          answered.words,
+                          textAlign: TextAlign.center,
+                          style: callText(18, weight: FontWeight.w700),
+                        )
+                      : Text(
+                          _stateText(call.state),
+                          style: callText(18, weight: FontWeight.w700),
+                        ),
                 ),
               if (held || call.state == CallState.heldByRemote)
                 ExcludeSemantics(
@@ -658,10 +686,14 @@ class _HeldBar extends ConsumerWidget {
     required this.isTransfer,
     required this.isMerged,
     required this.canEnd,
+    this.waits = false,
   });
   final CallSnapshot call;
   final ContactMatcher matcher;
   final bool isTransfer;
+
+  /// iPhone: answered, and not here yet ([HeldAnswer]).
+  final bool waits;
 
   /// With the call on the screen, if this one is live.
   final bool isMerged;
@@ -671,12 +703,16 @@ class _HeldBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final name = callTitle(call, callerName(call, matcher));
+    final name = waits
+        ? 'Incoming call'
+        : callTitle(call, callerName(call, matcher));
 
     final live = call.state == CallState.connected;
     final calling =
         call.state == CallState.dialling || call.state == CallState.ringing;
-    final text = isTransfer && !live
+    final text = waits
+        ? '$name · connecting'
+        : isTransfer && !live
         ? '$name · on hold, to transfer'
         : live
         ? isMerged
@@ -685,13 +721,13 @@ class _HeldBar extends ConsumerWidget {
         : calling
         ? '$name · calling'
         : '$name · on hold';
-    final action = live ? 'Show' : 'Swap';
+    final action = live || waits ? 'Show' : 'Swap';
     // Large text with an End: the name has the bar to itself, on two lines if
     // it needs them, and how the call stands is under it.
-    final stacked = canEnd && _large(context);
+    final stacked = (canEnd || waits) && _large(context);
     final bar = Semantics(
       button: true,
-      label: live ? '$text. Show this call' : '$text. Swap to this call',
+      label: '$text. $action${live || waits ? '' : ' to'} this call',
       excludeSemantics: true,
       onTap: () => _swap(context, ref),
       child: Material(
@@ -709,7 +745,7 @@ class _HeldBar extends ConsumerWidget {
                 : Row(
                     children: [
                       VpSvgIcon(
-                        live || calling ? VpIcon.phone : VpIcon.hold,
+                        live || calling || waits ? VpIcon.phone : VpIcon.hold,
                         size: 18,
                         colour: VpCallColours.muted,
                       ),
@@ -799,6 +835,8 @@ class _HeldBar extends ConsumerWidget {
   }
 
   Future<void> _swap(BuildContext context, WidgetRef ref) async {
+    // There is no call yet to put this one on hold for.
+    if (waits) return context.go(Routes.inCall(call.id));
     // Holding one of two merged calls holds both (IOS-33).
     if (call.state == CallState.connected) {
       return backToCall(context, ref, call.id);

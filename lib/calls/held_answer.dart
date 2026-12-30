@@ -71,6 +71,10 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
   final _all = <HeldAnswer>[];
   final _timers = <Timer>[];
 
+  /// Hung up here, and then their calls: Swift is ending those.
+  final _hungUp = <String>{};
+  bool wasHungUp(String callId) => _hungUp.contains(callId);
+
   @override
   HeldAnswer? build() {
     final channel = ref.watch(heldAnswersChannelProvider);
@@ -115,6 +119,7 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
       _all.where((h) => h.id == id || h.callId == id).firstOrNull;
 
   void hangUp(String id) {
+    _hungUp.add(id);
     _drop(id);
     unawaited(ref.read(heldAnswersChannelProvider)?.end(id));
   }
@@ -123,6 +128,7 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
     final held = of(n.id);
     if (held?.over != null) return;
     if (held == null) {
+      if (_hungUp.contains(n.id)) _hungUp.add(n.callId ?? n.id);
       // Hung up here, or the engine has it by now.
       if (n.news != VpHeldAnswerNews.waiting) return;
       _all.add(HeldAnswer(n.id));

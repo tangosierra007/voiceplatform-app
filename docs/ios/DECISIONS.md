@@ -696,6 +696,7 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **When the note waits:** the app isn't in front, another call is up, or the emergency sheet is open. It shows once, over the tabs. A call that rings takes it away, as that may be the very call, late. It is kept in memory only, and goes with a sign-out or when iOS ends the app.
 - **It is no call of the engine's.** `CallCoordinator` tells the app of it beside the engine's events (`HeldAnswer`, over `voiceplatform/push`), and it never gets into `CallState` or `activeCalls`. So nobody can hold, merge or transfer a call that isn't there.
 - **What comes first:** the emergency sheet, then a call that rings, then this, then calls that were up. When the emergency sheet closes, the screen shows what is true by then.
+- **With a first call up,** the user can swap back to that one. A bar on its screen then says that the other is still connecting, and leads to it. If that one ends meanwhile, the app stays with the live call.
 - **App not up yet:** Swift keeps the news until Dart asks for it.
 - **Android** has none of it: a call can't be answered there before it is on the phone.
 - **Date:** 30 Dec 2026
