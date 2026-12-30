@@ -316,6 +316,25 @@ void main() {
       });
     }
 
+    for (final (how, words) in [
+      ('failed', "The other call didn't connect."),
+      ('cancelled', 'The other call ended.'),
+    ]) {
+      _test('the second one $how: said on the first one, at once', (t) async {
+        final a = await _App.open(t);
+        final first = await a.firstCall();
+        await a.engine.hold(first);
+        await a.say('h1', 'waiting');
+        await a.say('h1', how);
+        expect(a.here, '/in-call/$first');
+        expect(find.text(words), findsOneWidget);
+        await t.pump(const Duration(seconds: 1));
+        expect(a.enabled('Hang up'), isTrue);
+        await t.pump(const Duration(seconds: 4));
+        expect(find.text(words), findsNothing);
+      });
+    }
+
     _test('the first ends while the second waits', (t) async {
       final a = await _App.open(t);
       final first = await a.firstCall();
@@ -342,6 +361,36 @@ void main() {
     a.showsConnecting();
     final id = await a.comes('h2');
     expect(a.here, '/in-call/$id');
+  });
+
+  _test('one that is here and not up yet never rings for the next', (t) async {
+    final a = await _App.open(t);
+    await a.say('h1', 'waiting');
+    final id = await a.comes('h1');
+    await a.say('h2', 'waiting');
+    expect(a.here, '/in-call/h2');
+    await a.say('h2', 'ended');
+    expect(a.here, '/in-call/$id');
+    expect(a.went, isNot(contains('/incoming/$id')));
+  });
+
+  _test('one that failed, and the next is answered in the same moment', (
+    t,
+  ) async {
+    final a = await _App.open(t);
+    await a.say('h1', 'waiting');
+    await a.say('h1', 'failed');
+    await a.say('h2', 'waiting');
+    a.showsConnecting();
+    final id = await a.comes('h2');
+    await a.engine.answer(id);
+    await a.settle();
+    expect(a.here, '/in-call/$id');
+    expect(a.enabled('Hang up'), isTrue);
+    a.engine.remoteHangup(id);
+    await a.settle();
+    await t.pump(const Duration(milliseconds: 600));
+    expect(find.byType(NotConnectedSheet), findsOneWidget);
   });
 
   group('the push started the app', () {

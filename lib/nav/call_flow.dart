@@ -84,36 +84,33 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     ref.listenManual<HeldAnswer?>(heldAnswerProvider, _onHeld);
   }
 
-  /// iPhone: a call answered on iOS's screen shows before it is here, and until its
-  /// screen has said that it didn't come.
+  /// iPhone, all that have been here: each takes the screen once.
+  final _heldSeen = <String>{};
+
+  /// iPhone: a call answered on iOS's screen shows before it is here. After that only
+  /// the user moves, or the end of the one on the screen.
   void _onHeld(HeldAnswer? before, HeldAnswer? now) {
-    if (!mounted || _emergencyOpen) return;
-    final router = ref.read(routerProvider);
-    final here = router.routerDelegate.currentConfiguration.uri.path;
-    final calls = ref.read(callEngineProvider).activeCalls;
-    // Its call takes over with the first that the engine says of it.
-    if (now?.callId != null && !calls.any((c) => c.id == now!.callId)) return;
-    final own = [
-      for (final id in [before?.id, before?.callId])
-        if (id != null) Routes.inCall(id),
-    ];
-    // Over, and the user has gone to another call.
-    if ((now == null || now.over != null) &&
-        isCallRoute(here) &&
-        !own.contains(here)) {
+    if (!mounted) return;
+    final isNew = now != null && _heldSeen.add(now.id);
+    if (_emergencyOpen) {
+      if (isNew) _waiting.add(now.id);
       return;
     }
+    final router = ref.read(routerProvider);
+    final here = router.routerDelegate.currentConfiguration.uri.path;
+    final held = ref.read(heldAnswerProvider.notifier);
+    if (!isNew && !held.isEmptyScreen(here)) return;
     _returnTo ??= isCallRoute(here) ? null : here;
-    final live = _live(calls);
+    final live = _live(ref.read(callEngineProvider).activeCalls);
     if (live == null) return _backFrom(here);
     if (here == live) return;
     // The buttons of another call come to where these were.
-    final another = now == null && !own.contains(live);
-    router.go(live, extra: another ? afterAnotherCall : null);
+    final goesOn = isNew || live == Routes.inCall(before?.callId ?? '');
+    router.go(live, extra: goesOn ? null : afterAnotherCall);
   }
 
   String? _live(List<CallSnapshot> calls) =>
-      liveCallRoute(calls, held: ref.read(heldAnswerProvider));
+      liveCallRoute(calls, held: ref.read(heldAnswerProvider.notifier));
 
   /// Nothing takes the place of the emergency sheet: only the person closes it.
   bool get _emergencyOpen => ref.read(emergencyOpenProvider);
@@ -129,7 +126,7 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     final calls = ref.read(callEngineProvider).activeCalls;
     final waited =
         calls.any((c) => _waiting.contains(c.id)) ||
-        ref.read(heldAnswerProvider) != null;
+        _waiting.contains(ref.read(heldAnswerProvider)?.id);
     _waiting.clear();
     final over =
         isCallRoute(here) && !calls.any((c) => c.id == here.split('/')[2]);
@@ -286,7 +283,7 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         .read(callEngineProvider)
         .activeCalls
         .where((o) => o.id != callId && o.state == CallState.incoming)
-        .where((o) => ref.read(heldAnswerProvider.notifier).of(o.id) == null)
+        .where((o) => !ref.read(heldAnswerProvider.notifier).wasAnswered(o.id))
         .firstOrNull;
     return other == null ? Routes.inCall(callId) : Routes.incoming(other.id);
   }

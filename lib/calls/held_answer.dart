@@ -9,6 +9,7 @@ import 'package:vp_linphone/vp_linphone.dart';
 import '../auth/auth.dart';
 import '../emergency/emergency.dart' show emergencyOpenProvider;
 import '../engine/engine_provider.dart';
+import '../screens/calls/call_widgets.dart' show callNoticeProvider;
 
 /// Swift's news of them. Null on Android, where a call can't be answered before it
 /// is here: nothing in this file then does anything.
@@ -71,6 +72,19 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
   final _all = <HeldAnswer>[];
   final _timers = <Timer>[];
 
+  /// Every one there has been, and their calls.
+  final _known = <String>{};
+
+  /// Whether [location] is the screen of one that is over: nothing on it could ever
+  /// lead away from there.
+  bool isEmptyScreen(String location) {
+    if (!location.startsWith('/in-call/')) return false;
+    final id = location.split('/')[2];
+    return _known.contains(id) &&
+        of(id) == null &&
+        !ref.read(callEngineProvider).activeCalls.any((c) => c.id == id);
+  }
+
   /// Hung up here, and then their calls: Swift is ending those.
   final _hungUp = <String>{};
   bool wasHungUp(String callId) => _hungUp.contains(callId);
@@ -114,23 +128,30 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
 
   void _lost(bool lost) => ref.read(heldAnswerLostProvider.notifier).set(lost);
 
+  HeldAnswer? get last => state;
+
+  /// Its call may still ring for the engine, but not for the user.
+  bool wasAnswered(String callId) => of(callId) != null || wasHungUp(callId);
+
   /// The one with this [id], or whose call is [id] now.
   HeldAnswer? of(String id) =>
       _all.where((h) => h.id == id || h.callId == id).firstOrNull;
 
   void hangUp(String id) {
-    _hungUp.add(id);
+    _hungUp.addAll([id, ?of(id)?.callId]);
     _drop(id);
     unawaited(ref.read(heldAnswersChannelProvider)?.end(id));
   }
 
   void _heard(VpHeldAnswer n) {
+    _known.addAll([n.id, ?n.callId]);
     final held = of(n.id);
     if (held?.over != null) return;
     if (held == null) {
       if (_hungUp.contains(n.id)) _hungUp.add(n.callId ?? n.id);
       // Hung up here, or the engine has it by now.
       if (n.news != VpHeldAnswerNews.waiting) return;
+      _endWords();
       _all.add(HeldAnswer(n.id));
     }
     switch (n.news) {
@@ -147,7 +168,8 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
     }
   }
 
-  /// Said on its screen for a moment, if the user is looking at that.
+  /// Said on its screen for a moment, if the user is looking at the app. With another
+  /// call up that one has the screen at once, and it is said there.
   void _over(String id, String words, Duration time, {bool lost = false}) {
     void done() {
       if (lost) _lost(true);
@@ -162,6 +184,14 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
     if (state?.id != id || !inFront || ref.read(emergencyOpenProvider)) {
       return done();
     }
+    if (ref.read(callEngineProvider).activeCalls.isNotEmpty) {
+      ref
+          .read(callNoticeProvider.notifier)
+          .say(
+            lost ? "The other call didn't connect." : 'The other call ended.',
+          );
+      return done();
+    }
     _put(HeldAnswer(id, over: words));
     _timers.add(
       Timer(time, () {
@@ -170,17 +200,24 @@ class HeldAnswers extends Notifier<HeldAnswer?> {
     );
   }
 
+  /// Something new comes before what is over.
+  void _endWords() {
+    if (_all.any((h) => h.over == HeldAnswer.didntConnect)) _lost(true);
+    _all.removeWhere((h) => h.over != null);
+  }
+
   void _onCall(CallSnapshot c) {
+    if (c.state != CallState.ended) _endWords();
     final held = of(c.id);
-    if (held != null) {
+    if (held == null) {
+      // Perhaps the very call, late.
+      final rings = c.state == CallState.incoming && !wasHungUp(c.id);
+      if (rings) _lost(false);
+    } else if (c.state != CallState.incoming) {
       // From here on it is a call like any other.
-      if (c.state != CallState.incoming) _drop(held.id);
-    } else if (c.state == CallState.incoming) {
-      // Perhaps the very call, late. What rings comes before what is over.
-      _lost(false);
-      _all.removeWhere((h) => h.over != null);
-      state = _all.lastOrNull;
+      _all.remove(held);
     }
+    state = _all.lastOrNull;
   }
 
   void _put(HeldAnswer h) {

@@ -226,16 +226,25 @@ final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: Routes.starting,
     refreshListenable: gate,
-    redirect: (context, state) => gateRedirect(
-      location: state.matchedLocation,
-      auth: ref.read(authProvider),
-      updateRequired: ref.read(updateRequiredProvider) != null,
-      hasPendingEmail: ref.read(pendingSignInProvider) != null,
-      liveCallRoute: liveCallRoute(
-        ref.read(callEngineProvider).activeCalls,
-        held: ref.read(heldAnswerProvider),
-      ),
-    ),
+    redirect: (context, state) {
+      final held = ref.read(heldAnswerProvider.notifier);
+      final calls = ref.read(callEngineProvider).activeCalls;
+      final live = liveCallRoute(calls, held: held);
+      final gate = gateRedirect(
+        location: state.matchedLocation,
+        auth: ref.read(authProvider),
+        updateRequired: ref.read(updateRequiredProvider) != null,
+        hasPendingEmail: ref.read(pendingSignInProvider) != null,
+        liveCallRoute: live,
+      );
+      if (gate != null) return gate;
+      final here = state.matchedLocation;
+      // A tap in the moment that it ended.
+      if (held.isEmptyScreen(here)) return live ?? Routes.keypad;
+      // Alone, one that waits always has the screen: the tabs don't show it.
+      final alone = calls.isEmpty && held.last != null && !isCallRoute(here);
+      return alone ? live : null;
+    },
     routes: [
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => AppShell(shell: shell),
@@ -427,8 +436,10 @@ void backToCall(BuildContext context, WidgetRef ref, String callId) {
   if (!calls.any((c) => c.id == callId)) return;
   // One that began to ring in the same moment comes first: nothing else would
   // answer it.
+  final held = ref.read(heldAnswerProvider.notifier);
   final ringing = calls
       .where((c) => c.id != callId && c.state == CallState.incoming)
+      .where((c) => !held.wasAnswered(c.id))
       .firstOrNull;
   context.go(
     ringing == null ? Routes.inCall(callId) : Routes.incoming(ringing.id),
@@ -468,15 +479,20 @@ String? transferringCall(String location) {
 /// ringing, else the call screen of the first call up, one that is on hold here
 /// only when there is no other; null with no call.
 ///
-/// One the user has answered already ([held], iPhone) doesn't ring any more, and
-/// comes before those that were up.
-String? liveCallRoute(List<CallSnapshot> calls, {HeldAnswer? held}) {
+/// iPhone: those answered on iOS's screen ([held]) don't ring any more, and the last of
+/// them comes before the calls that were up.
+String? liveCallRoute(List<CallSnapshot> calls, {HeldAnswers? held}) {
   for (final c in calls) {
-    if (c.state == CallState.incoming && c.id != held?.callId) {
+    if (c.state == CallState.incoming && !(held?.wasAnswered(c.id) ?? false)) {
       return Routes.incoming(c.id);
     }
   }
-  if (held != null) return Routes.inCall(held.callId ?? held.id);
+  final waits = held?.last;
+  if (waits != null) {
+    // Its own until the engine speaks of the call.
+    final here = calls.any((c) => c.id == waits.callId);
+    return Routes.inCall(here ? waits.callId! : waits.id);
+  }
   final up = calls.where((c) => c.state != CallState.ended);
   final call =
       up.where((c) => c.state != CallState.heldByMe).firstOrNull ??
