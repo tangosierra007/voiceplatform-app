@@ -80,6 +80,15 @@ import XCTest
     XCTAssertEqual(said, ["iOS gave up on an answer held for the INVITE"])
   }
 
+  func testDroppedForTheDialler() {
+    let h = harness()
+    h.push("p1")
+    h.answer(1)
+    said = []
+    h.coordinator.cancelWaitingCall()
+    XCTAssertEqual(said, ["held answer dropped: the phone's dialler has the line, 0 ms after its push, and no INVITE came"])
+  }
+
   /// The person has answered, and the INVITE rings as a call of its own.
   func testAnInviteThatIsNotJoined() {
     let h = harness()

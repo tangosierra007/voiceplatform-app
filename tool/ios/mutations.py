@@ -1236,10 +1236,10 @@ f("call-start-not-sent", "an outgoing call is never sent", "      let sent = tel
 f("call-start-failed", "a call that wasn't sent stays on screen", "        remove(call)\n        return done(false)\n      }\n    }\n    call.reported = true\n", "        return done(false)\n      }\n    }\n    call.reported = true\n")
 f("call-start-hang-up", "a call iOS refused is hung up, not refused", "      control?.startRefused(callId: callId)\n      return\n", "      _ = control\n")
 f("system-dialler-waiting", "a call from Siri that waits goes out behind the dialler", "        cancelWaitingCall()\n        return done(.useDialler", "        return done(.useDialler")
-f("system-cancel-system", "a call from Siri that waits is kept", "(true, false) }\n    dropSystemCall()\n", "(true, false) }\n")
+f("system-cancel-system", "a call from Siri that waits is kept", "    dropSystemCall()\n    for call in calls where call.callId == nil", "    for call in calls where call.callId == nil")
 f("system-cancel-answer", "a call answered before its INVITE connects later",
   "    for call in calls where call.callId == nil && call.intent == .answer {\n", "    for call in calls where call.callId != nil && call.intent == .answer {\n")
-f("system-cancel-held", "CallKit's answer is never completed", "      failHeldAnswer(call)\n      declineLater(call)\n", "      declineLater(call)\n")
+f("system-cancel-held", "CallKit's answer is never completed", "      failHeldAnswer(call, \"the phone's dialler has the line\")\n      declineLater(call)\n", "      declineLater(call)\n")
 f("system-cancel-screen", "a dropped call stays on screen", "if call.reported { kit.reportEnded(call.uuid, .failed) } else { call.endReason = .failed }", "if !call.reported { call.endReason = .failed }")
 f("system-cancel-late", "a dropped call comes on screen later", "if call.reported { kit.reportEnded(call.uuid, .failed) } else { call.endReason = .failed }", "if call.reported { kit.reportEnded(call.uuid, .failed) }")
 
@@ -1705,8 +1705,23 @@ f("hold-kept-shown", "a call kept on hold shows as live", "    if t.keptOnHold |
 f("hold-kept-silent", "Resume on a call whose hold was refused brings no sound",
   "    keepOthersHeld(t)\n    soundIsBack(t)\n", "    keepOthersHeld(t)\n    mute(t, false)\n    refresh(t)\n")
 f("hold-kept-both", "Resume on such a call leaves another one live as well",
-  "      try hold(other.id)\n    }\n    keepOthersHeld(t)\n", "      _ = other\n    }\n    keepOthersHeld(t)\n")
+  "      try hold(other.id)\n    }\n    // Not before", "      _ = other\n    }\n    // Not before")
 f("hold-kept-last", "the last of a merge isn't held for its far end",
   "case .joined: t.heldInMerge = t.keptOnHold", "case .joined: t.heldInMerge = false")
 f("hold-kept-told", "the app hears that a call is live, and that it is on hold after",
   "if !t.awaitingMedia, t.state == call.state { host?.emit(call) }", "if !t.awaitingMedia { host?.emit(call) }")
+f("hold-kept-early", "Resume that fails leaves a call live and silent",
+  "    if t.keptOnHold {\n      if t.hold.isIdle", "    if t.keptOnHold {\n      t.keptOnHold = false\n      if t.hold.isIdle")
+f("hold-kept-lost", "Resume just after the other caller left is lost",
+  "      if t.leg.merged == .joined, t.leg.state != .paused {\n        // The last", "      if false {\n        // The last")
+f("hold-back-tap", "one tap on Resume counts twice",
+  "if let back, back.state == .heldByMe { try? takeOffHold(back) }", "if let back, back.state == .heldByMe { try? resume(back.id) }")
+f = file("CallCoordinator.swift")
+f("call-dialler-group", "iOS is asked to split a merge as the dialler opens",
+  "if both.contains(where: { !$0.mayAsk }) { last.staysGrouped = true } else { group(last, with: nil) }", "group(last, with: nil)")
+f("call-dialler-group-later", "a merge that was dropped stays on iOS's screen",
+  "      grouped.staysGrouped = false\n      group(grouped, with: nil)\n", "      grouped.staysGrouped = false\n")
+f("call-dialler-moment", "a merge that iOS has on hold looks live until iOS performs it",
+  "    if !held, !call.mayAsk { return leaveOnHold(call) }\n    // Joined", "    if !held, !call.mayAsk, !call.joining { return leaveOnHold(call) }\n    // Joined")
+f("call-dialler-joining", "a merge that iOS has yet to perform looks live as the dialler opens",
+  "    calls.filter(\\.joining).forEach(bringUpToDate)\n    dropSystemCall()", "    dropSystemCall()")

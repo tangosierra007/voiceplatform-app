@@ -159,6 +159,8 @@ import Foundation
     var muteInDoubt = false
     /// With which call; nil to be on its own again.
     var groupEchoes: [UUID?] = []
+    /// Merged on iOS's screen only, and CallKit hasn't been asked to undo that yet.
+    var staysGrouped = false
 
     init(uuid: UUID, outgoing: Bool, callId: String?, display: CallKitDisplay) {
       self.uuid = uuid
@@ -699,6 +701,10 @@ import Foundation
     guard let call = find(callId) else { return }
     call.isResumed = true
     if mergedCalls.contains(callId) { calls.forEach { $0.isResumed = true } }
+    for grouped in calls where grouped.staysGrouped {
+      grouped.staysGrouped = false
+      group(grouped, with: nil)
+    }
     if call.silent, call.connected { startInstead(call) }
   }
 
@@ -778,7 +784,8 @@ import Foundation
     if mergedCalls == [callIdA, callIdB] {
       mergedCalls = []
       if let last = both.last, both.count == 2 {
-        group(last, with: nil)
+        // Not while the phone's dialler has the line: as somebody resumes one of them.
+        if both.contains(where: { !$0.mayAsk }) { last.staysGrouped = true } else { group(last, with: nil) }
       }
     }
     both.forEach(bringUpToDate)
@@ -1166,12 +1173,12 @@ import Foundation
       if !held { notJoining(call) }
       return
     }
+    if !held, !call.mayAsk { return leaveOnHold(call) }
     // Joined calls are both live, and count as that once CallKit has merged them. So
     // a held one that is on its way back isn't held there again, and one that is back
     // isn't resumed there before: that would hold the other. With a request under
     // way the resume has to follow it.
     if call.joining, held || (!mergeIsShown && call.holdEchoes.isEmpty) { return }
-    if !held, !call.mayAsk { return leaveOnHold(call) }
     call.isResumed = false
     call.kitHeld = held
     call.holdEchoes.append(held)
@@ -1235,9 +1242,9 @@ import Foundation
     unmuteWhenIdle()
   }
 
-  private func failHeldAnswer(_ call: Entry) {
+  private func failHeldAnswer(_ call: Entry, _ why: String = "its call is over") {
     guard let answer = call.heldAnswer else { return }
-    log?("held answer dropped: its call is over, \(sincePush(call)), and no INVITE came")
+    log?("held answer dropped: \(why), \(sincePush(call)), and no INVITE came")
     call.heldAnswer = nil
     answer(false)
   }
@@ -1328,9 +1335,11 @@ import Foundation
   public func cancelWaitingCall() {
     // A resume from before it no longer counts.
     for call in calls where call.up || call.connected { (call.keepsQuiet, call.isResumed) = (true, false) }
+    // On its way back for a merge that CallKit has yet to perform.
+    calls.filter(\.joining).forEach(bringUpToDate)
     dropSystemCall()
     for call in calls where call.callId == nil && call.intent == .answer {
-      failHeldAnswer(call)
+      failHeldAnswer(call, "the phone's dialler has the line")
       declineLater(call)
       // For a report still on its way as well.
       if call.reported { kit.reportEnded(call.uuid, .failed) } else { call.endReason = .failed }

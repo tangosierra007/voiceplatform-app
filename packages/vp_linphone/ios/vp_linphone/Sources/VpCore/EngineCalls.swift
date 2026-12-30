@@ -526,8 +526,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   /// Sign-out, or the user goes to the phone's dialler for an emergency number.
   /// Nothing the user tapped before may go out behind that: a transfer or merge
   /// that waits is dropped, a resume that isn't out yet is a hold again, and a call
-  /// whose answer waits is refused. Connected later it would take the sound, and
-  /// iOS could hold the emergency call for it.
+  /// whose answer waits is refused, so nothing of ours competes with the phone's own
+  /// call.
   public func cancelWaiting() {
     endWaiting(.local)
     for t in calls where t.answering { refuseAnswered(t) }
@@ -661,7 +661,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     let back = t.holdsWhenUp ? calls.first { $0 !== t && !$0.isHidden && $0.state == .connected && $0.leg.merged == .none } : nil
     do {
       try t.leg.accept()
-      if let back, back.state == .heldByMe { try? resume(back.id) }
+      if let back, back.state == .heldByMe { try? takeOffHold(back) }
     } catch {
       log("call \(t.id): Answer failed, ending it", level: "ERROR")
       refuseAnswered(t)
@@ -850,6 +850,11 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     let t = try tracked(callId)
     guard t.state == .heldByMe else { throw VpEngineError.invalidState("Call is not on hold") }
     reporting?.resuming(callId: t.id)
+    try takeOffHold(t)
+  }
+
+  /// Also for a tap from before that liblinphone has undone since. It counts once.
+  private func takeOffHold(_ t: Tracked) throws {
     // The merge that waits brings it back. By itself it would put the other one on
     // hold first.
     if let merge = steps.first(where: { $0.command == .merge && $0.calls.contains { $0 === t } }) {
@@ -857,8 +862,15 @@ public struct EngineCallSnapshot: Equatable, Sendable {
       return
     }
     if t.keptOnHold {
-      t.keptOnHold = false
       if t.hold.isIdle, t.leg.merged == .none, t.leg.state != .paused { return try startSoundAgain(t) }
+      t.keptOnHold = false
+      if t.leg.merged == .joined, t.leg.state != .paused {
+        // The last one of a merge that liblinphone hasn't ended yet. It has its sound.
+        t.heldInMerge = false
+        holdIsSettled(t)
+        mute(t, false)
+        return refresh(t)
+      }
     }
     if t.leg.merged == .left {
       return try perform("Resume failed", on: t) { [weak self] in
@@ -895,7 +907,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
   public func keepOnHold(_ callId: String) throws {
     let t = try tracked(callId)
     guard Self.up.contains(t.state) || t.state == .heldByRemote else { throw VpEngineError.invalidState("Call isn't up") }
-    log("call \(t.id) stays on hold until it is resumed")
+    log("call \(t.id) kept on hold")
     // All of a merge, by leaving it. No far end can refuse that.
     if t.leg.merged != .none, calls.contains(where: { $0 !== t && $0.state != .ended && $0.leg.merged != .none }) {
       return try hold(callId)
@@ -909,6 +921,8 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     for other in calls where other !== t && (other.state == .connected || other.state == .heldByRemote) {
       try hold(other.id)
     }
+    // Not before: it stays as it is when the other one can't be held.
+    t.keptOnHold = false
     keepOthersHeld(t)
     soundIsBack(t)
   }
@@ -1192,7 +1206,7 @@ public struct EngineCallSnapshot: Equatable, Sendable {
     for step in gone {
       step.cancelTimeout?()
       if t.intent == .hangUp { step.undo() } else { fail(step) }
-      if let back = step.resumed, back !== t, back.state == .heldByMe { try? resume(back.id) }
+      if let back = step.resumed, back !== t, back.state == .heldByMe { try? takeOffHold(back) }
     }
   }
 

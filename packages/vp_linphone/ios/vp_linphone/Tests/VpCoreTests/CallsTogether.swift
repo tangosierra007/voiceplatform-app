@@ -176,6 +176,8 @@ import XCTest
     /// The dialler was opened for an emergency number while this call was up, or one
     /// it was merged with later.
     var keepsQuiet = false
+    /// Resumed or merged by the user since then, and iOS hasn't been asked for it yet.
+    var isTapped = false
     var muted = false
     var group: Int?
     /// When iOS was told of it.
@@ -237,6 +239,8 @@ import XCTest
   private(set) var ends: [String: Int] = [:]
   private(set) var failures: [String] = []
   var onFailure: ((String, EngineCommand) -> Void)?
+  /// iOS may be asked once for each tap (`isTapped`): for a model that says when.
+  var countsTaps = false
   /// Each state the app hears of.
   var onEmit: ((VpCallState) -> Void)?
   var onDecline: ((Leg) -> Void)?
@@ -432,9 +436,11 @@ import XCTest
     for s in screens where s.active || shown.values.contains(where: { $0.number == s.number && $0.connectedAt != nil }) {
       s.keepsQuiet = true
     }
+    screens.forEach { $0.isTapped = false }
+    // Nothing goes out as it opens either.
+    emergency = true
     coordinator.cancelWaitingCall()
     calls.cancelWaiting()
-    emergency = true
     turn()
   }
 
@@ -748,8 +754,18 @@ extension CallsTogether: CallKitPresenting {
       if !on { resumesAsked += 1 }
       if refusesHolds { return done(false) }
     }
+    var asked: UUID?
+    switch request {
+    case .hold(let id, false), .answer(let id): asked = id
+    default: break
+    }
+    if countsTaps, let s = screens.first(where: { $0.id == asked }), s.keepsQuiet {
+      if !s.isTapped { fault("iOS is asked, and nobody has tapped") }
+      s.isTapped = false
+    }
     // Whatever it comes from.
     switch request {
+    case .group: sends("a group request to iOS")
     case .hold(_, false): sends("a resume to iOS")
     case .answer: sends("an answer to iOS")
     case .start: sends("a start to iOS")

@@ -454,7 +454,7 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 
 - **Decision:** when the phone's dialler opens for an emergency number, an answer that hasn't gone through yet is dropped, and that call ends in CallKit. It covers an answer that waits for another call to settle, and one given on iOS's screen before the INVITE is here. A call that only rings goes on ringing, and calls that are up are left alone.
 - **The caller** gets 486, now or when the INVITE comes, so the user's other phones go on ringing. An answer that fails late gets 486 too. It used to be 603, which stops them all.
-- **Reason:** either answer could connect up to 10 seconds later. The app would then ask iOS to answer that call, and iOS might hold the emergency call for it.
+- **Reason:** either answer could connect up to 10 seconds later. It is dropped so nothing of ours competes with the phone's own call.
 - **The dialler never waits for this.** Which numbers count is unchanged. This adds to IOS-42 and IOS-55.
 - **Date:** 23 Dec 2026
 
