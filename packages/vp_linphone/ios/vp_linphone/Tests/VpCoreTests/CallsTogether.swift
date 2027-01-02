@@ -176,9 +176,13 @@ import XCTest
     /// The dialler was opened for an emergency number while this call was up, or one
     /// it was merged with later.
     var keepsQuiet = false
-    /// Left on hold by a merge, and never put right by itself for that reason: the
-    /// call goes silent when it's the only one left, as before the resume was added.
-    var staysHeld = false
+    /// Resumed or merged by the user since then, and iOS hasn't been asked for it yet.
+    var isTapped = false
+    /// The app may have left it on hold on this screen, though it has its sound with the
+    /// one it is merged with: see `waitsForTap`.
+    var wasLeft = false
+    /// Since iOS merged it.
+    var isResumed = false
     var muted = false
     var group: Int?
     /// When iOS was told of it.
@@ -240,6 +244,10 @@ import XCTest
   private(set) var ends: [String: Int] = [:]
   private(set) var failures: [String] = []
   var onFailure: ((String, EngineCommand) -> Void)?
+  /// iOS may be asked once for each tap (`isTapped`): for a model that says when.
+  var countsTaps = false
+  /// Each state the app hears of.
+  var onEmit: ((VpCallState) -> Void)?
   var onDecline: ((Leg) -> Void)?
 
   // CallKit
@@ -250,6 +258,8 @@ import XCTest
   /// iOS refuses the next start.
   var refusesStart = false
   var refusesHolds = false
+  /// And only to take a call off hold.
+  var refusesResumes = false
   /// How often iOS was asked to resume a call.
   private(set) var resumesAsked = 0
   /// liblinphone won't end a call with plain media just now.
@@ -259,6 +269,16 @@ import XCTest
   /// The phone's dialler is open for an emergency call, and the user has done
   /// nothing here since: nothing of ours may go out.
   var emergency = false
+  /// An ordinary mobile call is up, on hold or not.
+  var mobileCall = false { didSet { marksLeft() } }
+  /// The rules must not depend on it: see `CallCoordinator.diallerLasts`.
+  var listsDialler = true
+  private var diallerOpened: Date?
+  /// iOS is asked to take it off hold only as somebody resumes it.
+  func waitsForTap(_ s: Screen) -> Bool {
+    s.keepsQuiet || mobileCall || diallerOpened.map { s.since < $0 + CallCoordinator.diallerLasts } ?? false
+  }
+  private func marksLeft() { for s in screens where s.group != nil && waitsForTap(s) { s.wasLeft = true } }
 
   /// The number every call has, in and out: one company's line. The rules must
   /// not notice. A call's own `number` stays the test's name for it, and travels
@@ -316,6 +336,7 @@ import XCTest
         uptime: { [clock] in MainActor.assumeIsolated { clock.now.timeIntervalSince(start) } }))
     signedIn = { [unowned self] in isSignedIn }
     coordinator.control = self
+    coordinator.hasOtherCall = { [unowned self] in (emergency && listsDialler) || mobileCall }
     calls.reporting = coordinator
   }
 
@@ -430,13 +451,16 @@ import XCTest
 
   /// As the app does it before the dialler opens (`willOpenDialler`).
   func opensDiallerForEmergency() {
-    for s in screens where s.active {
+    for s in screens where s.active || shown.values.contains(where: { $0.number == s.number && $0.connectedAt != nil }) {
       s.keepsQuiet = true
-      if s.held, let leg = legs.first(where: { $0.number == s.number }), !leg.microphoneOff { s.staysHeld = true }
     }
+    screens.forEach { $0.isTapped = false }
+    diallerOpened = clock.now
+    marksLeft()
+    // Nothing goes out as it opens either.
+    emergency = true
     coordinator.cancelWaitingCall()
     calls.cancelWaiting()
-    emergency = true
     turn()
   }
 
@@ -455,7 +479,10 @@ import XCTest
       holdOthers(than: id)
       coordinator.performStart(id, handle.value) { ok in
         took.append(ok)
-        if ok { self.screens.append(Screen(id, outgoing: true, number: number)) }
+        if ok {
+          self.screens.append(Screen(id, outgoing: true, number: number))
+          self.screens.last?.since = self.clock.now
+        }
       }
     case .answer(let id):
       guard let s = screens.first(where: { $0.id == id }) else { return false }
@@ -469,7 +496,7 @@ import XCTest
       if !on { holdOthers(than: id) }
       coordinator.performHold(id, on) { ok in
         took.append(ok)
-        if ok { (s.held, s.staysHeld) = (on, false) }
+        if ok { (s.held, s.wasLeft) = (on, s.wasLeft && on) }
       }
     case .mute(let id, let on):
       guard let s = screens.first(where: { $0.id == id }) else { return false }
@@ -495,10 +522,8 @@ import XCTest
         self.groups += 1
         // Whoever was on hold still is (an iPhone on iOS 26.5, 27 Dec 2026).
         let quiet = a.keepsQuiet || b.keepsQuiet
-        for s in [a, b] {
-          (s.group, s.keepsQuiet) = (self.groups, quiet)
-          if s.keepsQuiet, s.held { s.staysHeld = true }
-        }
+        for s in [a, b] { (s.group, s.keepsQuiet, s.isResumed) = (self.groups, quiet, false) }
+        self.marksLeft()
       }
     }
     if took.count > 1 { fault("an action completed twice") }
@@ -640,6 +665,9 @@ extension CallsTogether: EngineCallHost {
     let conference = Conference()
     both.forEach { $0.conference = conference }
     for leg in both where leg.state == .paused { leg.go(.resuming) }
+    // One that runs is sent a new offer, which starts its sound again after a refused
+    // hold (ServerConference::addParticipant, StreamsRunning).
+    for leg in both where leg.soundStopped && leg.state == .streamsRunning { leg.go(.updating) }
   }
   func speakerAgain() {
     speakerAgains += 1
@@ -676,6 +704,7 @@ extension CallsTogether: EngineCallHost {
       call.number = name
     }
     shown[call.id] = call
+    onEmit?(call.state)
     if !calls.hasLiveCall { earlyClose.callsEnded() }
   }
   func log(_ message: String, level: String) {}
@@ -704,6 +733,7 @@ extension CallsTogether: VpCallControlling, VpCallMerging {
   func hangUp(callId: String) throws { try calls.hangUp(callId) }
   func rangOut(callId: String) throws { try calls.ringOut(callId) }
   func setHeld(callId: String, held: Bool) throws { try calls.setHeld(callId, held) }
+  func keepOnHold(callId: String) throws { try calls.keepOnHold(callId) }
   func setMuted(_ muted: Bool) { try? calls.setMuted(muted) }
   func sendDtmf(callId: String, digits: String) throws {}
   func audioSessionActivated() {
@@ -747,13 +777,32 @@ extension CallsTogether: CallKitPresenting {
       if refusesStart || screens.count >= CallCoordinator.maximumCalls { return done(false) }
       starting[id] = oneNumber == nil ? handle.value : dialled
     }
+    var isRefused = false
     if case .hold(_, let on) = request {
       if !on { resumesAsked += 1 }
       if refusesHolds { return done(false) }
+      isRefused = !on && refusesResumes
     }
-    // iOS could hold the emergency call for it.
-    if case .hold(let id, false) = request, screens.contains(where: { $0.id == id && $0.staysHeld }) {
-      sends("a resume to iOS after a merge")
+    var asked: UUID?
+    switch request {
+    case .hold(let id, false), .answer(let id): asked = id
+    default: break
+    }
+    if countsTaps, let s = screens.first(where: { $0.id == asked }), waitsForTap(s) {
+      if !s.isTapped { fault("iOS is asked, and nobody has tapped") }
+      s.isTapped = false
+    }
+    // Whatever it comes from.
+    switch request {
+    case .group: sends("a group request to iOS")
+    case .hold(_, false): sends("a resume to iOS")
+    case .answer: sends("an answer to iOS")
+    case .start: sends("a start to iOS")
+    default: break
+    }
+    if isRefused {
+      screens.first { $0.id == asked }?.wasLeft = true
+      return done(false)
     }
     requests.append(request)
     done(true)

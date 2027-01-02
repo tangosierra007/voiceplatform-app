@@ -454,7 +454,7 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 
 - **Decision:** when the phone's dialler opens for an emergency number, an answer that hasn't gone through yet is dropped, and that call ends in CallKit. It covers an answer that waits for another call to settle, and one given on iOS's screen before the INVITE is here. A call that only rings goes on ringing, and calls that are up are left alone.
 - **The caller** gets 486, now or when the INVITE comes, so the user's other phones go on ringing. An answer that fails late gets 486 too. It used to be 603, which stops them all.
-- **Reason:** either answer could connect up to 10 seconds later. The app would then ask iOS to answer that call, and iOS might hold the emergency call for it.
+- **Reason:** either answer could connect up to 10 seconds later. It is dropped so nothing of ours competes with the phone's own call.
 - **The dialler never waits for this.** Which numbers count is unchanged. This adds to IOS-42 and IOS-55.
 - **Date:** 23 Dec 2026
 
@@ -669,4 +669,35 @@ Decisions for the iPhone app. Each one stands until a later entry here replaces 
 - **Not left on our own screen** to be answered there, as a call that a Focus keeps quiet is (IOS-38). iOS may suspend the app before the CANCEL comes, and then a call that is long over would stay on the screen.
 - **Answered in the app just before, and still waiting for another call's sound** (10 seconds at most): declined, as before. CallKit has no call left to give it sound with.
 - **No INVITE yet:** this takes one push after another. The waiting call is forgotten and nobody is declined, so an INVITE that still comes rings.
+- **Date:** 30 Dec 2026
+
+## IOS-74. While the phone's dialler has the line, a call of ours stays on hold until somebody resumes it
+
+- **Decision:** for a call that was up when the dialler was opened, the app never asks iOS by itself to take it off hold or to answer it, whatever happened: a merge, a caller who left, or a far end that wouldn't take the hold. The app shows the call on hold, with Resume to tap. A tap on Resume, in the app or on iOS's screen, lets the app ask once.
+- **For the rest of that call,** as nothing tells the app when the dialler is done.
+- **On hold for the far end too, when it can be:** a call that came back by itself is held again. A far end that says no is asked once more. If it still says no, its call goes on without sound: it hears silence and not the hold music, our microphone is off, and nothing is heard here. So on hold is what the app shows. Resume starts the sound again.
+- **Two merged calls** keep their sound as long as iOS has one of them live. Left alone, the last one is on hold. If iOS has both on hold, the merge is.
+- **The same while iOS lists a call that isn't ours,** an ordinary mobile call for example: the app never asks by itself for any call of ours, also one that came later. What the person taps, and what iOS does itself, is as ever. So a call whose far end won't take the hold no longer comes back over the mobile call, and the last of two merged calls, left alone beside one, waits for a tap on Resume.
+- **Two calls that are both on hold, and are merged beside a mobile call,** wait for a tap on Resume as well.
+- **A merge that fails there** goes on showing on iOS's screen, as undoing it is a request too. The next Resume undoes it, and so does merging the two again.
+- **iOS refuses a Resume:** the app shows the call on hold again, and the next tap asks once more. That is so for every call, with or without another one on the phone.
+- **Not covered:** both calls are on hold, somebody taps Merge, and a far end refuses its hold only then. For up to 10 seconds, until the merge goes through or is given up, that call can show as connected. There is no sound either way, and iOS isn't asked for anything.
+- **A call that begins within 30 minutes of the app opening the dialler** counts as one that was there then, as nothing tells the app when the dialler is done. Answering, calling, Hold and Resume are as ever, also for somebody who cancelled the dialler. What it costs them is one tap on Resume in the cases above.
+- **Before this,** such a call could show as connected and be silent both ways.
+- **Date:** 30 Dec 2026
+
+## IOS-75. A call that is answered and not here yet has the app's call screen
+
+- **Seen on an iPhone:** the user answers a pushed call on iOS's screen, and the platform hasn't sent it yet. That can take up to 13 seconds (IOS-46). On a locked phone iOS says "connecting", and "call failed" if it never comes. On an unlocked one iOS shows only a small green mark, and the app showed its keypad and never a word.
+- **Decision:** the app's call screen opens at once. It says "Incoming call" and "Connecting", and only Hang up works. When the call comes the same screen goes on with its name and number. Approved by the owner.
+- **No name before that:** a push never says who calls (APP5).
+- **If it never comes,** the screen says "The call didn't connect" for 3 seconds. If the caller gives up it says "Call ended" for 1.5 seconds. Then the app is back where it was, or at the call that was up before.
+- **A note follows when it never came:** "You answered a call, but it never reached this phone. Recents may show who it was.", with Open Recents and Close. Open Recents shows every call, fetched again: one that went on to voicemail isn't among the missed. "May", because the platform writes a call down only once it is over, and a caller can hide their number. No Call back: nobody knows the number.
+- **When the note waits:** the app isn't in front, another call is up, or the emergency sheet is open. It shows once, over the tabs. A call that rings takes it away, as that may be the very call, late. It is kept in memory only, and goes with a sign-out or when iOS ends the app.
+- **It is no call of the engine's.** `CallCoordinator` tells the app of it beside the engine's events (`HeldAnswer`, over `voiceplatform/push`), and it never gets into `CallState` or `activeCalls`. So nobody can hold, merge or transfer a call that isn't there.
+- **What comes first:** the emergency sheet, then a call that rings, then this, then calls that were up. When the emergency sheet closes, the screen shows what is true by then.
+- **With a first call up,** the user can swap back to that one. A bar on its screen then says that the other is still connecting, and leads to it. If that one ends meanwhile, the first call has the screen at once, and says "The other call didn't connect." or "The other call ended." for a few seconds. One that is over never covers a call.
+- **App not up yet:** Swift keeps the news until Dart asks for it.
+- **The call log:** an answer that waits counts as a call, from the answer to its end. So "Send call logs" straight after one whose call never came sends that one, with the push before it, and it is on disk if iOS ends the app. It is one of the last 5 kept. When the call comes, or another is up beside it, all of it is in one log.
+- **Android** has none of it: a call can't be answered there before it is on the phone.
 - **Date:** 30 Dec 2026

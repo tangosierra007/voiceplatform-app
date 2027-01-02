@@ -62,7 +62,7 @@ CALLS
 - Answer from the lock screen, like any other call.
 - Choose which of your work numbers people see when you call out.
 - Transfer a call to a colleague, talk to them first if you like, or add a third person.
-- Mute, keypad, speaker, hold, Bluetooth and car audio.
+- Mute, keypad, speaker and hold.
 - Calls are always encrypted between your phone and VoicePlatform. The app ends a call that isn't.
 
 VOICEMAIL AND CALL HISTORY
@@ -91,7 +91,7 @@ OPEN SOURCE
 The source code is public at github.com/tangosierra007/voiceplatform-app.
 ```
 
-Every line must be true of the build that goes to review. Transfer, adding a person, Bluetooth, car audio and the lock screen all still need their handset tests on iPhone.
+Every line must be true of the build that goes to review. The lock screen and adding a person passed on an iPhone in December. Transfer still needs its handset test. Bluetooth and car audio are left out until somebody has tried them on an iPhone, and can come back with a later version.
 
 ## Support URL
 

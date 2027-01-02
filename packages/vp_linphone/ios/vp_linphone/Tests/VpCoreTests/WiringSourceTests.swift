@@ -73,6 +73,15 @@ final class WiringSourceTests: XCTestCase {
     }
   }
 
+  /// An answer whose call never comes has a log of its own, whether or not Dart listens.
+  func testAHeldAnswerReachesTheCallLogAndTheApp() throws {
+    try inOrder(
+      ["coordinator.onHeldAnswer = {", "LinphoneEngine.shared.callLog.held($0)", "PushChannel.shared.heldAnswers.add($0)", "}"],
+      in: plugin("CallKitProvider.swift"))
+    let engine = try plugin("LinphoneEngine.swift")
+    try inOrder(["onFirstCallStarted:", "callLog.callStarted()", "onLastCallEnded:", "callLog.callsEnded()"], in: engine)
+  }
+
   /// What Dart's refresh waits for. Neither the scene's state nor Flutter's, but
   /// iOS's own for the app, as `AppFront` reads it. The engine's is another question.
   func testTheBackgroundIsWhatIOSSays() throws {
@@ -85,6 +94,14 @@ final class WiringSourceTests: XCTestCase {
     }
     XCTAssertTrue(
       try plugin("LinphoneEngine.swift").contains("inFront: UIApplication.shared.applicationState != .background)"))
+  }
+
+  /// What becomes of an answer is in the call log the user can send.
+  func testTheCoordinatorHasTheCallLog() throws {
+    let provider = try plugin("CallKitProvider.swift")
+    // Before the first push can come.
+    try inOrder(["coordinator.log = { LinphoneEngine.shared.log($0) }", "pushes = PushKitReceiver("], in: provider)
+    try inOrder(["coordinator.hasOtherCall = { [weak self] in self?.hasOtherCall ?? false }", "pushes = PushKitReceiver("], in: provider)
   }
 
   /// Nothing without the session, or while a mobile call has the sound; and it comes

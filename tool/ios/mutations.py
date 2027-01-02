@@ -26,10 +26,10 @@ AREAS = {
     "dial": "EngineDialOnly",
     "reg": "Engine(Rules|WaitingCall|Refresh)",
     "link": "EngineLink",
-    "hold": "EngineHold",
+    "hold": "EngineHold|DiallerHold",
     "push": "CallCoordinator(Push|Cancel|Strength)|PushCall",
     "token": "PushCall",
-    "call": "CallCoordinator",
+    "call": "CallCoordinator|DiallerHold",
     "system": "CallCoordinator",
     "scrub": "LogScrubber",
     "log": "CallLog",
@@ -309,16 +309,16 @@ f("push-wake-first", "the engine is woken before the report",
   "    let age = clock.age(sentAt: sentAt)\n",
   "    control?.wakeForPush(pushId: pushId)\n    let age = clock.age(sentAt: sentAt)\n")
 f("push-no-wake", "the engine isn't woken",
-  "    stayAwake()\n    control?.wakeForPush(pushId: pushId)\n", "    stayAwake()\n")
+  "    stayAwake(for: Self.inviteTimeout)\n    control?.wakeForPush(pushId: pushId)\n", "    stayAwake(for: Self.inviteTimeout)\n")
 f("push-no-timeout", "a push with no INVITE rings for ever",
-  "      calls.append(call)\n      startTimeout(call)\n", "      calls.append(call)\n")
+  "      begin(call)\n      startTimeout(call)\n", "      begin(call)\n")
 f("push-long-timeout", "a caller who has gone rings for 30 s",
   "inviteTimeout: TimeInterval = 10", "inviteTimeout: TimeInterval = 30")
 f("push-timeout-not-restarted", "a second push doesn't restart the wait",
   "      startTimeout(waiting)\n", "      _ = waiting\n")
-f("push-old-timeout-runs", "the first wait still ends the call",
-  "    cancelTimers(call)\n    call.cancelTimeout = scheduler",
-  "    call.cancelTimeout = scheduler")
+f("push-old-timeout-runs", "the first wait still ends a call that has been answered",
+  "    call.cancelTimeout?()\n    call.cancelTimeout = scheduler.after(max",
+  "    call.cancelTimeout = scheduler.after(max")
 f("push-invite-timeout-runs", "a ringing call ends when the push's wait is over",
   "    cancelTimers(waiting)\n    waiting.callId = callId\n",
   "    waiting.callId = callId\n")
@@ -364,9 +364,9 @@ f("push-late-end-lost", "a call that ended before the report stays on screen",
 f("push-late-end-not-kept", "an end before the report is accepted is lost",
   "    } else {\n      call.endReason = reason\n    }\n", "    }\n")
 f("push-decline-forgotten", "a call declined before its INVITE rings",
-  "    if waiting.intent == .decline { return remove(waiting, endInEngine: true) }\n", "")
+  "      return remove(waiting, endInEngine: true)\n    }\n", "    }\n")
 f("push-decline-not-sent", "a call declined before its INVITE keeps ringing for the caller",
-  "return remove(waiting, endInEngine: true) }", "return remove(waiting) }")
+  "return remove(waiting, endInEngine: true)\n", "return remove(waiting)\n")
 f("push-answer-forgotten", "an answer before the INVITE is lost",
   "      answerInEngine(waiting, answer)\n", "      _ = answer\n")
 
@@ -395,7 +395,7 @@ f("call-answer-fails-open", "a refused answer leaves the call on screen",
 f("call-answer-claims", "a refused answer is reported as answered",
   "      call.answered = false\n      done(false)\n", "      call.answered = false\n      done(true)\n")
 f("call-answer-gone", "an answer to a call that ended meanwhile is reported as good",
-  "    guard has(call) else { return done(false) }\n", "")
+  "ended meanwhile\")\n      return done(false)\n", "ended meanwhile\")\n      return done(true)\n")
 f("call-end-not-sent", "ending in CallKit leaves the call up",
   "      call.awaitsStart = false\n      remove(call, endInEngine: true)\n",
   "      call.awaitsStart = false\n      remove(call)\n")
@@ -733,7 +733,7 @@ f("engine-emergency-answer", "an answer that waits goes on behind it",
 f("engine-emergency-steps", "a transfer or merge that waits goes on behind it",
   "    drop { _ in true }\n", "")
 f("engine-emergency-resume", "a call on its way back from hold goes live behind it",
-  "    for t in calls where t.hold.wanted == false && t.leg.state != .resuming { holdAgain(t) }\n", "")
+  "else { holdAgain(t) }\n    }\n  }\n\n  /// Steps", "\n    }\n  }\n\n  /// Steps")
 f("engine-emergency-undo", "a dropped transfer still shows as one", "      step.cancelTimeout?()\n      step.undo()\n", "      step.cancelTimeout?()\n")
 f("engine-emergency-drop-timer", "a dropped step is reported as failed later",
   "      step.cancelTimeout?()\n      step.undo()\n", "      step.undo()\n",
@@ -1075,7 +1075,7 @@ f("hold-merge-gone", "the call left from a merge on hold goes live by itself",
 f("hold-merge-gone-insists", "a hold refused behind liblinphone's own isn't asked again", "          t.insists = true\n", "")
 f("hold-merge-busy", "a hold is taken from the middle of a merge", "    if merging { return }\n", "",
   harmless="a merge that fails half way leaves its call on hold either way (LinphoneEngine.merge)")
-f("hold-merge-forgets", "a merge that is live again counts as held", "case .joined: t.heldInMerge = false", "case .joined: break")
+f("hold-merge-forgets", "a merge that is live again counts as held", "case .joined: t.heldInMerge = t.keptOnHold", "case .joined: break")
 f("hold-settled-heard", "a call that is live again can't be heard by the far end", "      if t.leg.state != .paused { mute(t, false) }\n", "")
 f("hold-settled-early", "a held caller hears us", "      if t.leg.state != .paused { mute(t, false) }\n", "      mute(t, false)\n")
 f("hold-refused-muted", "a refused hold leaves the microphone off",
@@ -1089,9 +1089,9 @@ f("hold-far-refused-heard", "a resume the far end refuses leaves the microphone 
   "if hold { soundIsBack(t) } else { mute(t, true) }", "if hold { soundIsBack(t) }")
 f("hold-far-refused-silent", "a hold the far end refuses leaves the call without sound",
   "if hold { soundIsBack(t) } else { mute(t, true) }", "if !hold { mute(t, true) }")
-f("hold-far-refused-unsaid", "a hold the far end refuses isn't said", "      if stillWanted { failed(t, hold ? .hold : .resume) }\n", "      _ = stillWanted\n")
+f("hold-far-refused-unsaid", "a hold the far end refuses isn't said", "      if stillWanted, !t.keptOnHold { failed(t, hold ? .hold : .resume) }\n", "      _ = stillWanted\n")
 f("hold-far-refused-wrong", "a refused resume is told as a refused hold", "failed(t, hold ? .hold : .resume)", "failed(t, .hold)")
-f("hold-back-muted", "a call whose hold was refused can't be heard", "    refresh(t)\n    mute(t, false)\n    do {\n      try t.leg.restoreSound", "    refresh(t)\n    do {\n      try t.leg.restoreSound")
+f("hold-back-muted", "a call whose hold was refused can't be heard", "    if t.keptOnHold { return }\n    mute(t, false)\n    do {\n      try t.leg.restoreSound", "    if t.keptOnHold { return }\n    do {\n      try t.leg.restoreSound")
 f("hold-timeout-hold", "a hold nobody answers is given up", "    guard t.hold.wanted == false else {\n      return log", "    guard t.hold.wanted == false || true else {\n      return log")
 f("hold-timeout-heard", "an answer to a resume that comes late goes live unseen",
   "    mute(t, true)\n    t.hold.want(true)\n    log(\"call \\(t.id): no answer to the resume", "    t.hold.want(true)\n    log(\"call \\(t.id): no answer to the resume")
@@ -1100,8 +1100,8 @@ f("hold-timeout-live", "a resume nobody answered goes live later",
 f("hold-timeout-unsaid", "a resume nobody answers isn't said", "    failed(t, .resume)\n    refresh(t)\n    settleSoon()\n", "    refresh(t)\n    settleSoon()\n")
 f("hold-merge-quiet", "a resume that failed is said twice", "      return log(\"call \\(t.id): \\(command) failed, and a merge waits\")\n", "      log(\"call \\(t.id): \\(command) failed, and a merge waits\")\n")
 f("hold-shown-early", "a call shows as live before its sound runs", "    case .resuming: return .heldByMe\n", "    case .resuming: return .connected\n")
-f("hold-shown-late", "a hold shows only when the far end has answered", "if merged == .left || (merged == .none && t.hold.wanted == true) { return .heldByMe }", "if merged == .left { return .heldByMe }")
-f("hold-shown-merge", "a merge on hold shows as live", "if merged == .left || (merged == .none", "if (merged == .none")
+f("hold-shown-late", "a hold shows only when the far end has answered", "merged == .left || (merged == .none && t.hold.wanted == true) { return .heldByMe }", "merged == .left { return .heldByMe }")
+f("hold-shown-merge", "a merge on hold shows as live", "|| merged == .left || (merged == .none", "|| (merged == .none")
 f("hold-shown-offer", "a far end's offer shows a held call as live", "Self.up.contains(t.state) || t.state == .heldByRemote ? t.state : state", "state")
 f("hold-adopt", "a hold of liblinphone's own leaves the microphone on",
   "    if t.hold.wanted == nil {\n      mute(t, true)\n      t.hold.want(true)\n    }\n", "    if t.hold.wanted == nil {\n      t.hold.want(true)\n    }\n")
@@ -1188,13 +1188,13 @@ f("push-age-lost", "a push's age is never known", "sentAt: text(payload[\"sentAt
 f = file("CallCoordinator.swift")
 f("push-register-early", "a call rings on for the whole wait though the caller has gone", "inviteAfterRegistering: TimeInterval = 4", "inviteAfterRegistering: TimeInterval = 9")
 f("push-register-soon", "a call is given up before the edge can send it", "inviteAfterRegistering: TimeInterval = 4", "inviteAfterRegistering: TimeInterval = 1")
-f("push-register-not", "registering changes nothing", "        if let call { self?.stopWaiting(call, .remoteEnded) }\n", "        _ = call\n")
+f("push-register-not", "registering changes nothing", "        if let call, call.intent != .answer { self?.stopWaiting(call, .remoteEnded) }\n", "        _ = call\n")
 f("push-register-again", "the first registration's wait still ends the call", "      call.cancelEarlyEnd?()\n      call.cancelEarlyEnd = scheduler", "      call.cancelEarlyEnd = scheduler")
 f("push-ended-lifetime", "a late push for a call that is over rings", "endedPushLifetime: TimeInterval = 60", "endedPushLifetime: TimeInterval = 6")
 f("push-ended-for-ever", "a push id is taken for an ended call's for an hour", "endedPushLifetime: TimeInterval = 60", "endedPushLifetime: TimeInterval = 3600")
 f("push-not-news-forgets", "a repeated push forgets a decline", "    if isNews { forgetDeclined() }\n", "    _ = isNews\n    forgetDeclined()\n")
 f("push-decline-taken", "an old decline takes another caller's INVITE", "    if isNews { forgetDeclined() }\n", "    _ = isNews\n")
-f("push-asleep", "iOS suspends the app before the INVITE is here", "    stayAwake()\n    control?.wakeForPush(pushId: pushId)\n", "    control?.wakeForPush(pushId: pushId)\n")
+f("push-asleep", "iOS suspends the app before the INVITE is here", "    stayAwake(for: Self.inviteTimeout)\n    control?.wakeForPush(pushId: pushId)\n", "    control?.wakeForPush(pushId: pushId)\n")
 f("push-cancel-wrong-call", "a cancel ends a call matched by order only",
   "return call.ringing && call.invitePushId == pushId", "return call.ringing")
 f("push-cancel-answered", "a cancel ends a call that was answered", "return call.ringing && call.invitePushId == pushId", "return call.invitePushId == pushId",
@@ -1228,7 +1228,7 @@ f("push-declined-id", "a declined call rings when its INVITE comes late", "    i
 f("push-invite-other", "an INVITE that names a push takes another push's call", "      return $0.intent != .decline && $0.has(pushId: pushId)\n", "      return true\n")
 f("push-refused-again", "a Focus silences a caller it would let through",
   "      call.uuid = newId()\n      report(call)\n    } else if call.connected", "      call.silent = true\n    } else if call.connected")
-f("push-refused-connected", "a call answered in the app during a Focus has no sound", "    } else if call.connected {\n      startInstead(call)\n", "    } else if call.connected {\n      call.silent = true\n")
+f("push-refused-connected", "a call answered in the app during a Focus has no sound", " else { startInstead(call) }\n", " else { call.silent = true }\n")
 f("push-refused-any", "a Focus declines a call for every device", "    } else if refusal == .blocked {\n", "    } else if refusal != .unknown {\n")
 f("push-silent-answered", "a silent call answered in the app has no sound", "    if call.silent { startInstead(call) } else { bringUpToDate(call) }\n", "    bringUpToDate(call)\n")
 f("push-invite-after-end", "a late push for a declined call rings again", "    if let pushId = call.invitePushId { rememberEnded(pushId) }\n    if end", "    if end")
@@ -1236,10 +1236,10 @@ f("call-start-not-sent", "an outgoing call is never sent", "      let sent = tel
 f("call-start-failed", "a call that wasn't sent stays on screen", "        remove(call)\n        return done(false)\n      }\n    }\n    call.reported = true\n", "        return done(false)\n      }\n    }\n    call.reported = true\n")
 f("call-start-hang-up", "a call iOS refused is hung up, not refused", "      control?.startRefused(callId: callId)\n      return\n", "      _ = control\n")
 f("system-dialler-waiting", "a call from Siri that waits goes out behind the dialler", "        cancelWaitingCall()\n        return done(.useDialler", "        return done(.useDialler")
-f("system-cancel-system", "a call from Siri that waits is kept", "    for call in calls where call.up { call.keepsQuiet = true }\n    dropSystemCall()\n", "    for call in calls where call.up { call.keepsQuiet = true }\n")
+f("system-cancel-system", "a call from Siri that waits is kept", "    dropSystemCall()\n    for call in calls where call.callId == nil", "    for call in calls where call.callId == nil")
 f("system-cancel-answer", "a call answered before its INVITE connects later",
   "    for call in calls where call.callId == nil && call.intent == .answer {\n", "    for call in calls where call.callId != nil && call.intent == .answer {\n")
-f("system-cancel-held", "CallKit's answer is never completed", "      failHeldAnswer(call)\n      declineLater(call)\n", "      declineLater(call)\n")
+f("system-cancel-held", "CallKit's answer is never completed", "      failHeldAnswer(call, \"dropped on this phone\")\n      declineLater(call)\n", "      declineLater(call)\n")
 f("system-cancel-screen", "a dropped call stays on screen", "if call.reported { kit.reportEnded(call.uuid, .failed) } else { call.endReason = .failed }", "if !call.reported { call.endReason = .failed }")
 f("system-cancel-late", "a dropped call comes on screen later", "if call.reported { kit.reportEnded(call.uuid, .failed) } else { call.endReason = .failed }", "if call.reported { kit.reportEnded(call.uuid, .failed) }")
 
@@ -1352,7 +1352,7 @@ f("engine-voicemail-reason", "a call sent to voicemail looks missed", "    t.int
 f("engine-hang-up-refused", "hanging up a refused call stops the user's other phones", "if t.state == .ended || t.refused { return }", "if t.state == .ended { return }")
 f("engine-hang-up-reason", "a hang up looks like the far end's", "    t.intent = .hangUp\n    t.referred = false\n", "    t.referred = false\n")
 f("engine-hang-up-waiting", "a call that waits can't be hung up", "    if waiting?.id == callId { return endWaiting(.local) }\n    let t", "    let t")
-f("engine-end-all-ringing", "ending the app stops the user's other phones", "    endWaiting(.local)\n    refuseRinging()\n", "    endWaiting(.local)\n")
+f("engine-end-all-ringing", "ending the app stops the user's other phones", "    endWaiting(.local)\n    refuseRinging(calls)\n", "    endWaiting(.local)\n")
 f("engine-end-all-waiting", "ending the app leaves a call that waits", "  public func endAll() {\n    endWaiting(.local)\n", "  public func endAll() {\n")
 f("engine-refuse-ringing-busy", "a phone that goes away says that the user is busy", "        try t.leg.declineUnavailable()\n", "        try t.leg.declineBusy()\n")
 f("engine-leave-603", "a hang up before the 200 stops the user's other phones", "    if isUnanswered(t) { try t.leg.declineBusy() } else { try t.leg.terminate() }\n", "    try t.leg.terminate()\n")
@@ -1635,7 +1635,7 @@ f("engine-emergency-place-tap", "another check comes first",
   "    if waiting?.askedCallKit != nil { throw VpEngineError.invalidState(\"Another call is starting\") }\n"
   "    try refuseEmergency(number)\n    try refuseOutsideTest(number)\n    try refuseBelowMinimum()\n    let callerId")
 f("engine-emergency-live-held", "the dialler puts a live call on hold",
-  "where t.hold.wanted == false && t.leg.state != .resuming { holdAgain", "where t.leg.state != .resuming { holdAgain")
+  "    for t in calls where t.hold.wanted == false {\n      // One that is out", "    for t in calls {\n      // One that is out")
 f("engine-hold-drops-transfer", "a second tap on Hold drops the transfer that waits",
   "for step in steps where step.command == .merge && step.calls", "for step in steps where step.calls")
 f("engine-hold-late-said", "a hold or resume refused after it waited is never said",
@@ -1679,8 +1679,79 @@ f("push-clock-named", "a wrong clock isn't learnt from an INVITE that names its 
 f("push-clock-first", "a wrong clock isn't learnt from an INVITE that names none",
   "      clock.callCame(age: age)\n      let call = find", "      let call = find")
 f("call-merge-again", "a merge that failed once is never shown by CallKit again",
-  "      mergedCalls = []\n      if let last", "      if let last")
+  "      mergedCalls = []\n      if let first", "      if let first")
 f("call-mute-refused-echo", "after a mute CallKit refused once, an unmute on iOS's screen is lost",
   "      call.muteEchoes.remove(at: echo)\n      call.kitMuted", "      _ = echo\n      call.kitMuted")
 f("call-hold-refused-echo", "after a hold CallKit refused once, a resume on iOS's screen is lost",
   "      call.holdEchoes.remove(at: echo)\n      call.kitHeld", "      _ = echo\n      call.kitHeld")
+
+# ---- the phone's dialler has the line (IOS-74)
+
+f("call-dialler-hold", "iOS is asked to resume by itself while the phone's dialler has the line",
+  "    if !held, !mayLift(call) { return leaveOnHold(call) }\n", "")
+f("call-dialler-merge", "the last call of a merge shows as live, and is silent",
+  "    if call.keepsQuiet || !mayLift(call) { return leaveOnHold(call) }\n", "    if call.keepsQuiet || !mayLift(call) { return }\n")
+f("call-dialler-answer", "iOS is asked to answer by itself while the phone's dialler has the line",
+  "      if !call.keepsQuiet || call.isResumed { requestAnswer(call) }", "      if true { requestAnswer(call) }")
+f("call-dialler-resume", "Resume does nothing on iOS's screen after the dialler",
+  "    call.isResumed = true\n", "")
+f("call-dialler-once", "one Resume lets iOS be asked for ever",
+  "    call.isResumed = false\n    call.kitHeld = held\n", "    call.kitHeld = held\n")
+f("call-dialler-both", "a merge that iOS has on hold shows as live",
+  "$0.up && !$0.kitHeld && !$0.leftHeld", "$0.up")
+f = file("EngineCalls.swift")
+f("hold-kept-heard", "a call kept on hold is heard", "    let on = on || t.keptOnHold\n", "")
+f("hold-kept-shown", "a call kept on hold shows as live", "    if t.keptOnHold || merged == .left", "    if merged == .left")
+f("hold-kept-silent", "Resume on a call whose hold was refused brings no sound",
+  "    keepOthersHeld(t)\n    soundIsBack(t)\n", "    keepOthersHeld(t)\n    mute(t, false)\n    refresh(t)\n")
+f("hold-kept-both", "Resume on such a call leaves another one live as well",
+  "      try hold(other.id)\n    }\n    // Not before", "      _ = other\n    }\n    // Not before")
+f("hold-kept-last", "the last of a merge isn't held for its far end",
+  "case .joined: t.heldInMerge = t.keptOnHold", "case .joined: t.heldInMerge = false")
+f("hold-kept-told", "the app hears that a call is live, and that it is on hold after",
+  "if !t.awaitingMedia, t.state == call.state { host?.emit(call) }", "if !t.awaitingMedia { host?.emit(call) }")
+f("hold-kept-early", "Resume that fails leaves a call live and silent",
+  "    if t.keptOnHold {\n      if t.hold.isIdle", "    if t.keptOnHold {\n      t.keptOnHold = false\n      if t.hold.isIdle")
+f("hold-kept-lost", "Resume just after the other caller left is lost",
+  "      if t.leg.merged == .joined, t.leg.state != .paused {\n        // The last", "      if false {\n        // The last")
+f("hold-back-tap", "one tap on Resume counts twice",
+  "if let back, back.state == .heldByMe { try? takeOffHold(back) }", "if let back, back.state == .heldByMe { try? resume(back.id) }")
+f = file("CallCoordinator.swift")
+f("call-dialler-group", "iOS is asked to split a merge as the dialler opens",
+  "if both.contains(where: { !mayLift($0) }) { last.staysGrouped = first.uuid } else { group(last, with: nil) }", "group(last, with: nil)")
+f("call-dialler-group-later", "a merge that was dropped stays on iOS's screen",
+  "      grouped.staysGrouped = nil\n      group(grouped, with: nil)\n", "      grouped.staysGrouped = nil\n")
+f("call-dialler-moment", "a merge that iOS has on hold looks live until iOS performs it",
+  "    if !held, !mayLift(call) { return leaveOnHold(call) }\n    // Joined", "    if !held, !mayLift(call), !call.joining { return leaveOnHold(call) }\n    // Joined")
+f("call-dialler-joining", "a merge that iOS has yet to perform looks live as the dialler opens",
+  "    calls.filter(\\.joining).forEach(bringUpToDate)\n    dropSystemCall()", "    dropSystemCall()")
+f("call-other-lift", "iOS is asked to resume by itself over a mobile call",
+  "isNearDialler || hasOtherCall?() == true)", "isNearDialler)")
+f("call-other-tap", "Resume does nothing during a mobile call",
+  "    return call.isResumed || !(call.keepsQuiet", "    return !(call.keepsQuiet")
+f("call-other-answer", "a call answered in the app during a mobile call has no sound",
+  "      if !call.keepsQuiet || call.isResumed { requestAnswer(call) }", "      if mayLift(call) { requestAnswer(call) }")
+f("call-again-app", "iOS is asked to split two calls that have been merged again",
+  "    calls.forEach { $0.staysGrouped = nil }\n    mergedCalls = both\n", "    mergedCalls = both\n")
+f("call-again-screen", "the same, merged again on iOS's screen",
+  "      calls.forEach { $0.staysGrouped = nil }\n      // It may", "      // It may")
+f("call-again-left", "iOS is asked to split a merge that has ended",
+  "where other.staysGrouped == call.uuid { other", "where other.staysGrouped == nil { other")
+f("call-again-other", "a call that is refused leaves two others merged on iOS's screen",
+  "where other.staysGrouped == call.uuid { other", "where other.staysGrouped != nil { other")
+f("call-again-lift", "one Resume lets iOS be asked twice for the last one of a merge",
+  "    (call.askedToLift, call.isResumed) = (true, false)\n", "    call.askedToLift = true\n")
+f = file("EngineCalls.swift")
+f("hold-refused-late", "a resume the far end refuses goes out again behind the dialler",
+  "if t.leg.state == .resuming { t.hold.ask(false) } else { holdAgain(t) }", "if t.leg.state != .resuming { holdAgain(t) }")
+f = file("CallCoordinator.swift")
+f("call-again-tap", "a Resume that has done its work counts for a later hold",
+  "if !held, !call.leftHeld, call.holdEchoes.isEmpty { call.isResumed = false }", "")
+f("call-refused-lift", "iOS refuses Resume, and the call looks live and is silent",
+  "      if !held { self?.notLifted(call) }\n", "")
+f("call-refused-last", "the same for the last one of a merge",
+  "      call.holdEchoes.remove(at: echo)\n      self?.notLifted(call)\n", "      call.holdEchoes.remove(at: echo)\n")
+f("call-near-dialler", "a call that begins after the dialler was opened isn't covered",
+  "call.keepsQuiet || isNearDialler || has", "call.keepsQuiet || has")
+f("call-near-ends", "it is for ever", "call.began < $0 + Self.diallerLasts", "call.began < .infinity || $0 < 0")
+f("call-near-begins", "every call counts as one from the start", "    call.began = clock.uptime()\n", "")

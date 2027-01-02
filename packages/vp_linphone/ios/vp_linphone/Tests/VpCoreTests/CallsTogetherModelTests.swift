@@ -8,13 +8,14 @@ import XCTest
 /// (`CallsTogether`). After each step:
 /// - nobody hears the microphone while the user's last word on that call was Hold,
 ///   while the app shows it as on hold or over, or after a Mute;
-/// - nothing goes out once the phone's dialler has an emergency number;
+/// - nothing goes out once the phone's dialler has an emergency number, and iOS isn't
+///   asked to resume, answer or start a call of ours;
 /// - a call the user answers is not declined.
 /// And when all is quiet, a call shown as connected has its sound, the app and iOS's screen show the same calls, each
 /// on hold, muted and merged alike, each ended once, and no timer is left.
 @MainActor final class CallsTogetherModelTests: XCTestCase {
-  /// `SEED=n` for one, `SEEDS=n` for more than the usual 3,000, `TRACE=1` to read
-  /// its story.
+  /// `SEED=n` for one, `SEEDS=n` for more than the usual 3,000, `FROM=n` for others,
+  /// `TRACE=1` to read its story.
   func testAnyOrder() { tell(more: false) }
 
   /// The same, and with it what goes wrong around a call: media that isn't SRTP, an
@@ -34,12 +35,13 @@ import XCTest
 
   private static let troubles = [
     "plain", "reset", "signed out", "signed out in a call", "cancelled", "late session", "refused end", "interrupted",
-    "rang out",
+    "rang out", "mobile call",
   ]
 
   private func tell(more: Bool, oneNumber: String? = nil, _ kinds: [String] = []) {
     let env = ProcessInfo.processInfo.environment
-    let seeds = env["SEED"].flatMap(Int.init).map { $0...$0 } ?? 1...(env["SEEDS"].flatMap(Int.init) ?? 3000)
+    let from = env["FROM"].flatMap(Int.init) ?? 1
+    let seeds = env["SEED"].flatMap(Int.init).map { $0...$0 } ?? from...(from - 1 + (env["SEEDS"].flatMap(Int.init) ?? 3000))
     var faults: [String: (count: Int, first: Int)] = [:]
     var seen: [String: Int] = [:]
     for seed in seeds {
@@ -83,11 +85,16 @@ private struct StoryDice: RandomNumberGenerator {
   /// Answered by the user, and not ended by them.
   private var answered: Set<String> = []
   private var answeredAt: [String: Date] = [:]
+  /// The user has merged two calls, and that may still wait.
+  private var isMerging = false
   private var pushes = 0
   private var refusing = false
   private let tracing = ProcessInfo.processInfo.environment["TRACE"] != nil
 
   private let more: Bool
+  /// For a part of the story: iOS holds ours for it, or not, as in any other.
+  private let hasMobileCall: Bool
+  private let refusesResumes: Bool
   /// Pushes whose call may still come.
   private var pushed: [String] = []
   /// And how much each had been told before.
@@ -96,8 +103,12 @@ private struct StoryDice: RandomNumberGenerator {
   init(seed: UInt64, more: Bool, oneNumber: String?) {
     self.more = more
     phone.oneNumber = oneNumber
+    phone.countsTaps = true
     dice = StoryDice(state: seed)
     phone.keepsSession = seed % 4 == 0
+    hasMobileCall = seed % 3 == 0
+    refusesResumes = seed % 5 == 0
+    phone.listsDialler = seed % 2 == 0
     phone.onFailure = { [unowned self] id, command in
       self.note("failed: \(id) \(command)")
       if command == .hold { self.held.remove(id) }
@@ -130,7 +141,17 @@ private struct StoryDice: RandomNumberGenerator {
   private func name(_ leg: CallsTogether.Leg) -> String { phone.id(leg) ?? "?\(leg.number)" }
 
   func run() -> [String] {
-    for _ in 0..<40 {
+    for step in 0..<40 {
+      // Not by the dice, or every seed would tell another story than before.
+      if hasMobileCall, step == 12 || step == 28 {
+        note("a mobile call \(step == 12)")
+        seen.insert("mobile call")
+        phone.mobileCall = step == 12
+      }
+      if refusesResumes, step == 18 || step == 30 {
+        note("iOS refuses resumes \(step == 18)")
+        phone.refusesResumes = step == 18
+      }
       act()
       phone.turn()
       check()
@@ -140,8 +161,34 @@ private struct StoryDice: RandomNumberGenerator {
         if isLost { return phone.faults }
       }
     }
+    mergesAgain()
+    if isLost { return phone.faults }
     end()
     return phone.faults
+  }
+
+  /// iOS's screen still shows two calls merged that aren't. Merged again, held and resumed.
+  private func mergesAgain() {
+    let up = live
+    guard up.count == 2, up.allSatisfy({ $0.conference == nil && phone.screen($0)?.group != nil }) else { return }
+    seen.insert("merged again")
+    merge()
+    quiet()
+    for on in [true, false] where !isLost {
+      guard let id = up.first.flatMap(phone.id), up.allSatisfy({ $0.conference != nil }) else { return }
+      user()
+      note("\(on ? "hold" : "resume") \(id), merged again")
+      if on {
+        if (try? calls.hold(id)) != nil { held.formUnion(merges(id)) }
+      } else {
+        held.subtract(merges(id))
+        tapsResume(merges(id))
+        try? calls.resume(id)
+      }
+      phone.turn()
+      check()
+      quiet()
+    }
   }
 
   /// What follows from a fault is no fault of its own. A lost call is only lost.
@@ -369,6 +416,7 @@ private struct StoryDice: RandomNumberGenerator {
       phone.perform(.answer(screen.id))
     } else {
       note("answer \(id) in the app")
+      taps([id])
       if (try? calls.answer(id)) != nil {
         answered.insert(id)
         answeredAt[id] = phone.clock.now
@@ -392,11 +440,24 @@ private struct StoryDice: RandomNumberGenerator {
     if took, phone.state(leg) == .heldByMe { held.formUnion(all) }
   }
 
+  private func taps(_ ids: [String]) {
+    for leg in ids.compactMap(phone.leg) { phone.screen(leg)?.isTapped = true }
+  }
+  /// One of a merge that was dropped, too: iOS's screen is put right with it.
+  private func tapsResume(_ ids: [String]) {
+    taps(ids)
+    // On a call that isn't on hold it does nothing.
+    let isOnHold = ids.contains { phone.leg($0).flatMap(phone.state) == .heldByMe }
+    if !isMerging, isOnHold { phone.screens.forEach { $0.isResumed = true } }
+  }
+
   private func resume() {
     guard let leg = pick(live), let id = phone.id(leg) else { return }
     user()
     let all = merges(id)
     held.subtract(all)
+    // Of a merge that waits as well: both come back.
+    tapsResume(isMerging ? live.compactMap(phone.id) : all)
     let took = (try? calls.resume(id)) != nil
     note("resume \(id): \(took)")
   }
@@ -414,7 +475,10 @@ private struct StoryDice: RandomNumberGenerator {
       let on = !screen.held
       note("iOS: hold \(id ?? "-") \(on)")
       let all = id.map(merges) ?? []
-      if !on { held.subtract(all) }
+      if !on {
+        held.subtract(all)
+        tapsResume(isMerging ? live.compactMap(phone.id) : all)
+      }
       if phone.perform(.hold(screen.id, on)), on, let leg, phone.state(leg) == .heldByMe { held.formUnion(all) }
     case 2:
       let on = !screen.muted
@@ -424,7 +488,7 @@ private struct StoryDice: RandomNumberGenerator {
       guard let other = up.first(where: { $0 !== screen }), screen.group == nil else { return }
       note("iOS: merge")
       held = []
-      phone.perform(.group(screen.id, with: other.id))
+      isMerging = phone.perform(.group(screen.id, with: other.id))
     }
   }
 
@@ -445,9 +509,11 @@ private struct StoryDice: RandomNumberGenerator {
     let up = live
     guard up.count == 2, let a = phone.id(up[0]), let b = phone.id(up[1]), up[0].conference == nil else { return }
     user()
+    taps([a, b])
     let took = (try? calls.merge(a, b)) != nil
     note("merge \(a) \(b): \(took)")
     if took {
+      isMerging = true
       seen.insert("merged")
       held.subtract([a, b])
     } else {
@@ -493,6 +559,7 @@ private struct StoryDice: RandomNumberGenerator {
   // MARK: What must be so
 
   private func check() {
+    if phone.legs.contains(where: { $0.conference != nil }) { isMerging = false }
     // Not even when another call is hung up, or the user taps on what is gone.
     if rangOut.contains(where: { $0.leg.did.dropFirst($0.did).contains { $0 != "480" } }) { fault("a call that rang out got an answer") }
     for leg in phone.legs {
@@ -508,6 +575,19 @@ private struct StoryDice: RandomNumberGenerator {
         if held.contains(id) { fault("heard after a tap on Hold") }
         if state == .heldByMe || state == .ended { fault("heard while the app shows \(state)") }
       }
+    }
+    let asked = phone.requests.compactMap { if case .hold(let id, false) = $0 { return id } else { return nil } }
+    // One with plain media is being ended.
+    for leg in phone.legs where phone.state(leg) == .connected && leg.encryption == .srtp {
+      guard let s = phone.screen(leg), phone.waitsForTap(s), s.held, s.active else { continue }
+      // Merged, it has its sound with the other one's.
+      let hasSound = leg.conference != nil && phone.screens.contains { $0.active && (!$0.held || asked.contains($0.id)) }
+      // The user's merge still waits for a far end, and iOS hears of it all with that,
+      // or for iOS, which has been asked.
+      let isGrouping = s.isTapped && phone.requests.contains {
+        if case .group(let one, let other?) = $0 { return one == s.id || other == s.id } else { return false }
+      }
+      if !hasSound, !asked.contains(s.id), !isMerging, !isGrouping { fault("live in the app and on hold on iOS's screen, for a moment") }
     }
     if phone.isBeeping, !phone.legs.contains(where: { $0.isRinging && phone.state($0) != .ended }) {
       fault("a beep for a call that nobody can see")
@@ -533,6 +613,7 @@ private struct StoryDice: RandomNumberGenerator {
     phone.settle()
     if phone.liblinphoneHasSession != phone.isAudioActive { fault("liblinphone has the audio session's state wrong") }
     if phone.story.contains("early") { seen.insert("early") }
+    isMerging = false
     check()
     for leg in phone.legs where phone.state(leg) == .connected {
       if leg.soundStopped { fault("connected, and no sound") }
@@ -553,13 +634,23 @@ private struct StoryDice: RandomNumberGenerator {
         fault("a call that iOS doesn't show")
         continue
       }
-      if screen.held != (call.state == .heldByMe), !screen.staysHeld {
+      // Merged meanwhile: it has its sound with the other one's.
+      let isLeft = (phone.waitsForTap(screen) || screen.wasLeft) && phone.leg(call.id)?.conference != nil && phone.screens.contains { !$0.held && $0.active }
+      if screen.held != (call.state == .heldByMe), !isLeft {
         fault(call.state == .heldByMe ? "on hold here, live on iOS's screen" : "live here, on hold on iOS's screen")
       }
       if screen.muted != phone.isMuted { fault("iOS's screen says muted \(screen.muted), and it is \(phone.isMuted)") }
-      if screen.group != nil, app.count == 2, phone.leg(call.id)?.conference == nil {
+      // One that was dropped meanwhile is undone there with the next Resume.
+      let isDropped = (phone.waitsForTap(screen) || screen.wasLeft) && !screen.isResumed
+      if screen.group != nil, !isDropped, app.count == 2, phone.leg(call.id)?.conference == nil {
         fault("merged on iOS's screen only")
       }
+    }
+    for leg in phone.legs {
+      guard let c = leg.conference, let other = phone.legs.first(where: { $0 !== leg && $0.conference === c }),
+        let a = phone.screen(leg), let b = phone.screen(other)
+      else { continue }
+      if a.group == nil || a.group != b.group { fault("merged in the app only") }
     }
     for screen in phone.screens where screen.active && !app.contains(where: { $0.number == screen.number }) {
       if phone.legs.contains(where: { $0.number == screen.number }) || screen.outgoing { fault("a call only iOS shows") }

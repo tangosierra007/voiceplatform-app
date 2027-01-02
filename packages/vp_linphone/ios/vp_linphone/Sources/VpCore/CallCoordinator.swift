@@ -34,7 +34,8 @@ import Foundation
 ///   didActivate, however early the call connects.
 /// - **Emergency numbers** never reach CallKit (APP6).
 ///
-/// Nothing here logs: a number, a push id or a token must never reach a log.
+/// `log` gets words and the engine's own call ids. A number, a name, a push id or a
+/// token must never reach it.
 @MainActor public final class CallCoordinator: VpCallReporting {
   /// How long a call reported for a push waits for its INVITE. The edge holds
   /// the INVITE for 8 s while the phone registers (PushHandler's
@@ -84,6 +85,7 @@ import Foundation
   static let systemCallRetry: TimeInterval = 0.5
   /// A merge resumes the held call within this, or it failed.
   static let joinTimeout: TimeInterval = 5
+  static let diallerLasts: TimeInterval = 30 * 60
   private static let rememberedPushes = 64
 
   /// One call in CallKit.
@@ -115,6 +117,8 @@ import Foundation
     var reportedAt: TimeInterval?
     /// CallKit's answer, not completed until the INVITE is here.
     var heldAnswer: ((Bool) -> Void)?
+    /// `onHeldAnswer` has said that it waits, and not yet what became of it.
+    var isShownHeld = false
     var cancelTimeout: (() -> Void)?
     /// When the wait for its INVITE began: at its push, or the last one taken for it.
     var waitsSince: TimeInterval = 0
@@ -141,8 +145,12 @@ import Foundation
     /// CallKit has been asked to resume it, and isn't asked again.
     var askedToLift = false
     /// The dialler was opened for an emergency number while this call was up, or one
-    /// it has been merged with since.
+    /// it has been merged with since. For the rest of that call CallKit is asked to answer
+    /// it or to take it off hold only as somebody resumes it, and once for each time.
     var keepsQuiet = false
+    var isResumed = false
+    /// By the same clock as `diallerOpened`.
+    var began: TimeInterval = 0
     /// On hold and being merged. CallKit learns of that resume from the merge.
     var joining = false
     var cancelJoining: (() -> Void)?
@@ -155,6 +163,9 @@ import Foundation
     var muteInDoubt = false
     /// With which call; nil to be on its own again.
     var groupEchoes: [UUID?] = []
+    /// Merged with this one on iOS's screen only, and CallKit hasn't been asked to undo
+    /// that yet.
+    var staysGrouped: UUID?
 
     init(uuid: UUID, outgoing: Bool, callId: String?, display: CallKitDisplay) {
       self.uuid = uuid
@@ -255,6 +266,26 @@ import Foundation
   /// come in one go (IOS-67).
   public var onCallComing: (@MainActor () -> Void)?
 
+  /// An answer waits for its INVITE, or no longer does.
+  public var onHeldAnswer: (@MainActor (HeldAnswer) -> Void)?
+
+  /// The call log. An answer on iOS's screen can be lost in many ways, and each of them
+  /// says so here.
+  public var log: (@MainActor (String) -> Void)?
+
+  /// Whether iOS lists a call that isn't ours (`hasOther`).
+  public var hasOtherCall: (@MainActor () -> Bool)?
+
+  /// Whether CallKit may be asked to take a call off hold. While the phone has a call
+  /// that isn't ours, only as somebody resumes it: nothing of ours competes with that one.
+  private func mayLift(_ call: Entry) -> Bool {
+    let isNearDialler = diallerOpened.map { call.began < $0 + Self.diallerLasts } ?? false
+    return call.isResumed || !(call.keepsQuiet || isNearDialler || hasOtherCall?() == true)
+  }
+  /// When the phone's dialler was last opened for an emergency number. Nothing says when
+  /// it is done, so a call that begins soon after counts as one that was there then.
+  private var diallerOpened: TimeInterval?
+
   /// Whether CallKit may offer "merge calls".
   public var canMerge: Bool { control is VpCallMerging }
 
@@ -280,7 +311,7 @@ import Foundation
       let call = Entry(uuid: newId(), outgoing: false, callId: nil, display: .waiting)
       call.pushId = pushId
       call.pushAge = age
-      calls.append(call)
+      begin(call)
       startTimeout(call)
       report(call, then: done)
       onCallComing?()
@@ -541,7 +572,7 @@ import Foundation
       call.uuid = newId()
       report(call)
     } else if call.connected {
-      startInstead(call)
+      if call.keepsQuiet { (call.silent, call.engineHeld) = (true, keepInEngine(call)) } else { startInstead(call) }
     } else if refusal == .blocked {
       remove(call, endInEngine: true)
     } else {
@@ -573,6 +604,7 @@ import Foundation
     }
     let pushId = PushCallPayload.text(pushId)
     if let pushId, declinedPushes.contains(pushId) {
+      log?("INVITE of call \(callId): declined here before it came")
       calls.first { $0.callId == nil && $0.pushId == pushId }.map { remove($0) }
       return endInEngine(callId, ringing: true)
     }
@@ -585,7 +617,8 @@ import Foundation
     guard let waiting = match else {
       let call = Entry(uuid: newId(), outgoing: false, callId: callId, display: display)
       call.invitePushId = pushId
-      calls.append(call)
+      sayNotJoined(callId, pushId)
+      begin(call)
       markRecent(call)
       if !takeLapsed(pushId) { expectPush(callId, pushId) }
       report(call)
@@ -594,14 +627,42 @@ import Foundation
     cancelTimers(waiting)
     waiting.callId = callId
     waiting.invitePushId = pushId
-    if waiting.intent == .decline { return remove(waiting, endInEngine: true) }
+    if waiting.intent == .decline {
+      log?("INVITE of call \(callId): declined here before it came")
+      return remove(waiting, endInEngine: true)
+    }
     clock.callCame(age: waiting.pushAge)
     markRecent(waiting)
     show(waiting, display)
     if let answer = waiting.heldAnswer {
       waiting.heldAnswer = nil
+      // The time first: after an id that ends in digits it reads as a phone number,
+      // and the log's scrubber takes it out.
+      log?("held answer: its INVITE is here, \(sincePush(waiting)), call \(callId)")
+      tellHeld(waiting, .came)
       answerInEngine(waiting, answer)
+      // The engine wouldn't have it, and perhaps says nothing of it to anybody.
+      if !has(waiting) { onHeldAnswer?(HeldAnswer(waiting.uuid, .ended)) }
     }
+  }
+
+  /// Why this INVITE is a new call. With a call on the screen that waits for one, that
+  /// call's answer waits on for nothing.
+  private func sayNotJoined(_ callId: String, _ pushId: String?) {
+    let waiting = calls.filter { $0.callId == nil }
+    if waiting.isEmpty {
+      let push = pushId.map { seenPushes.contains($0) ? "came before" : "not here yet" } ?? "not named"
+      log?("INVITE of call \(callId): no push call waits for it, its push: \(push)")
+    }
+    for call in waiting {
+      let ids = call.pushId == nil ? "the push had none" : pushId.map(call.has) == true ? "the same" : "they differ"
+      let how = call.intent == .answer ? "answered" : call.intent == .decline ? "declined" : "ringing"
+      log?("INVITE of call \(callId) not joined to a push call that waits (\(how)), push ids: \(ids)")
+    }
+  }
+
+  private func sincePush(_ call: Entry) -> String {
+    "\(Int(((clock.uptime() - call.waitsSince) * 1000).rounded())) ms after its push"
   }
 
   private func expectPush(_ callId: String, _ pushId: String?) {
@@ -623,8 +684,13 @@ import Foundation
     let call = Entry(
       uuid: newId(), outgoing: true, callId: callId, display: display(VpCallerDisplay(number: number, name: nil)))
     call.awaitsStart = true
-    calls.append(call)
+    begin(call)
     requestStart(call)
+  }
+
+  private func begin(_ call: Entry) {
+    call.began = clock.uptime()
+    calls.append(call)
   }
 
   private func requestStart(_ call: Entry) {
@@ -656,14 +722,27 @@ import Foundation
   public func held(callId: String, held: Bool) {
     guard let call = find(callId) else { return }
     call.engineHeld = held
+    if held { call.isResumed = false }
     if held { mergeIsHeld(callId) }
     bringUpToDate(call)
+  }
+
+  /// In the app or on iOS's screen, and merged calls come back together.
+  public func resuming(callId: String) {
+    guard let call = find(callId) else { return }
+    call.isResumed = true
+    if mergedCalls.contains(callId) { calls.forEach { $0.isResumed = true } }
+    for grouped in calls where grouped.staysGrouped != nil {
+      grouped.staysGrouped = nil
+      group(grouped, with: nil)
+    }
+    if call.silent, call.connected { startInstead(call) }
   }
 
   public func stayedOnHold(callId: String) {
     guard let call = find(callId) else { return }
     notJoining(call)
-    call.engineHeld = true
+    (call.engineHeld, call.isResumed) = (true, false)
     bringUpToDate(call)
   }
 
@@ -698,6 +777,7 @@ import Foundation
     // Also for a merge from CallKit, which knows of it already.
     for call in both.compactMap({ find($0) }) where call.kitHeld || call.engineHeld { join(call) }
     guard mergedCalls != both, let a = find(callIdA), let b = find(callIdB) else { return }
+    calls.forEach { $0.staysGrouped = nil }
     mergedCalls = both
     mergeIsShown = false
     group(b, with: a.uuid)
@@ -735,8 +815,9 @@ import Foundation
     both.forEach(notJoining)
     if mergedCalls == [callIdA, callIdB] {
       mergedCalls = []
-      if let last = both.last, both.count == 2 {
-        group(last, with: nil)
+      if let first = both.first, let last = both.last, both.count == 2 {
+        // Not while the phone's dialler has the line: as somebody resumes one of them.
+        if both.contains(where: { !mayLift($0) }) { last.staysGrouped = first.uuid } else { group(last, with: nil) }
       }
     }
     both.forEach(bringUpToDate)
@@ -788,11 +869,18 @@ import Foundation
   /// Before the INVITE, `done` is kept: CallKit shows the call as connecting
   /// until it is completed.
   public func performAnswer(_ uuid: UUID, _ done: @escaping (Bool) -> Void) {
-    guard let call = find(uuid), !call.outgoing, call.intent != .decline else { return done(false) }
+    log?("iOS hands over an answer, \(calls.count) calls here")
+    guard let call = find(uuid), !call.outgoing, call.intent != .decline else {
+      let why = find(uuid).map { $0.outgoing ? "an outgoing call" : "declined before its INVITE" } ?? "no such call here"
+      log?("answer refused: \(why)")
+      return done(false)
+    }
     guard call.callId != nil else {
+      log?("answer held for the INVITE, \(sincePush(call))\(call.heldAnswer == nil ? "" : ", once more")")
       call.heldAnswer?(false)
       call.intent = .answer
       call.heldAnswer = done
+      tellHeld(call, .waiting)
       return waitForInvite(call)
     }
     answerInEngine(call, done)
@@ -802,9 +890,26 @@ import Foundation
   /// must not be completed any more, and may already have ended the call.
   public func answerTimedOut(_ uuid: UUID) {
     guard let call = find(uuid) else { return }
+    log?("iOS gave up on an answer\(call.heldAnswer == nil ? "" : " held for the INVITE")")
     call.heldAnswer = nil
     if call.callId == nil { lapse(call) }
     finish(call, .failed, endInEngine: true)
+  }
+
+  private func tellHeld(_ call: Entry, _ what: HeldAnswer.What) {
+    guard call.isShownHeld || what == .waiting else { return }
+    call.isShownHeld = what == .waiting
+    onHeldAnswer?(HeldAnswer(call.uuid, what, callId: call.callId))
+  }
+
+  /// Hang up on our own screen, while an answer waits or as its INVITE comes.
+  public func endHeldAnswer(_ id: String) {
+    guard let call = calls.first(where: { $0.uuid.uuidString == id }), call.intent == .answer else { return }
+    if call.callId != nil { return finish(call, .remoteEnded, endInEngine: true) }
+    failHeldAnswer(call, "hung up in the app")
+    declineLater(call)
+    // Its report came first: the user has answered it.
+    kit.reportEnded(call.uuid, .remoteEnded)
   }
 
   public func performEnd(_ uuid: UUID, _ done: @escaping (Bool) -> Void) {
@@ -936,6 +1041,7 @@ import Foundation
     do {
       try merger.merge(callIdA: a, callIdB: b)
       done(true)
+      calls.forEach { $0.staysGrouped = nil }
       // It may wait its turn in the engine.
       for call in [a, b].compactMap({ find($0) }) where call.engineHeld && !call.joining { join(call) }
       mergeIsShown = true
@@ -966,15 +1072,42 @@ import Foundation
   /// only that one left it closes the audio session: up, and silent both ways. So
   /// once the call is back in the engine, CallKit is asked to resume it: once, and
   /// if it refuses once more when the other call has gone. Never after the dialler
-  /// was opened for an emergency number: iOS could hold the emergency call for it.
+  /// was opened for an emergency number: see `leaveOnHold`.
   private func liftHold(_ call: Entry) {
-    guard call.leftHeld, !call.askedToLift, !call.keepsQuiet, !call.engineHeld, call.holdEchoes.isEmpty else { return }
-    call.askedToLift = true
+    guard call.leftHeld, !call.engineHeld, call.holdEchoes.isEmpty else { return }
+    if call.keepsQuiet || !mayLift(call) { return leaveOnHold(call) }
+    if call.askedToLift { return }
+    (call.askedToLift, call.isResumed) = (true, false)
     call.holdEchoes.append(false)
-    kit.request(.hold(call.uuid, false)) { accepted in
+    kit.request(.hold(call.uuid, false)) { [weak self] accepted in
       guard !accepted, let echo = call.holdEchoes.firstIndex(of: false) else { return }
       call.holdEchoes.remove(at: echo)
+      self?.notLifted(call)
     }
+  }
+
+  /// CallKit won't take it off hold. So it is on hold here as well, and Resume asks again.
+  private func notLifted(_ call: Entry) {
+    if has(call), call.holdEchoes.isEmpty, !call.engineHeld { leaveOnHold(call) }
+  }
+
+  /// On hold in CallKit and live in the engine, while the phone has a call of its own.
+  /// CallKit isn't asked to change that, so the engine is, and the app shows a call on
+  /// hold with Resume to tap. Not one merged with a call that is live in CallKit: it has
+  /// its sound with that one's.
+  private func leaveOnHold(_ call: Entry) {
+    let merged = calls.filter { $0 === call || ($0.callId.map(mergedCalls.contains) == true && mergedCalls.contains(call.callId ?? "")) }
+    if merged.contains(where: { $0 !== call && $0.up && !$0.kitHeld && !$0.leftHeld }) {
+      (call.kitHeld, call.leftHeld) = (false, true)
+      return
+    }
+    for held in merged where held === call || held.leftHeld { (held.kitHeld, held.leftHeld) = (true, false) }
+    call.engineHeld = keepInEngine(call)
+  }
+
+  private func keepInEngine(_ call: Entry) -> Bool {
+    guard let callId = call.callId else { return false }
+    return tell { try $0.keepOnHold(callId: callId) }
   }
 
   /// One of the merged calls has gone, and the other is a call like any other
@@ -1037,15 +1170,21 @@ import Foundation
     guard let callId = call.callId else { return done(false) }
     // Answered here already, or in our own screen and CallKit is catching up.
     let answering = !call.answered && !call.connected
+    if !answering { log?("answer: call \(callId) \(call.answered ? "was answered already" : "was answered in the app")") }
     call.answered = true
     if answering, !tell({ try $0.answer(callId: callId) }) {
+      log?("answer: the engine refused call \(callId), and it ends")
       call.answered = false
       done(false)
       finish(call, .failed, endInEngine: true)
       return
     }
     // The engine may have ended it while answering.
-    guard has(call) else { return done(false) }
+    guard has(call) else {
+      log?("answer: call \(callId) ended meanwhile")
+      return done(false)
+    }
+    if answering { log?("answer: call \(callId) answered") }
     // Fulfilled now, not at `connected`: CallKit activates the audio session
     // only after this, and the engine may be waiting for it.
     done(true)
@@ -1066,7 +1205,7 @@ import Foundation
         kit.reportOutgoingConnected(call.uuid)
       }
     } else if call.connected && !call.answered && !call.answerRequested {
-      requestAnswer(call)
+      if !call.keepsQuiet || call.isResumed { requestAnswer(call) } else if !call.engineHeld { call.engineHeld = keepInEngine(call) }
     }
     guard call.up else { return }
     syncHold(call)
@@ -1088,19 +1227,24 @@ import Foundation
     let held = call.engineHeld
     if held == call.kitHeld {
       if !held { notJoining(call) }
+      // Live on both sides: that tap has done its work.
+      if !held, !call.leftHeld, call.holdEchoes.isEmpty { call.isResumed = false }
       return
     }
+    if !held, !mayLift(call) { return leaveOnHold(call) }
     // Joined calls are both live, and count as that once CallKit has merged them. So
     // a held one that is on its way back isn't held there again, and one that is back
     // isn't resumed there before: that would hold the other. With a request under
     // way the resume has to follow it.
     if call.joining, held || (!mergeIsShown && call.holdEchoes.isEmpty) { return }
+    call.isResumed = false
     call.kitHeld = held
     call.holdEchoes.append(held)
-    kit.request(.hold(call.uuid, held)) { accepted in
+    kit.request(.hold(call.uuid, held)) { [weak self] accepted in
       guard !accepted, let echo = call.holdEchoes.firstIndex(of: held) else { return }
       call.holdEchoes.remove(at: echo)
       call.kitHeld = !held
+      if !held { self?.notLifted(call) }
     }
   }
 
@@ -1150,6 +1294,7 @@ import Foundation
   /// Stays in `calls`, off the screen, so the INVITE is declined when it comes:
   /// 486, for this phone only.
   private func declineLater(_ call: Entry) {
+    tellHeld(call, .ended)
     call.intent = .decline
     // Only the push the user was shown: one taken for a repeat may be another
     // call's.
@@ -1157,16 +1302,18 @@ import Foundation
     unmuteWhenIdle()
   }
 
-  private func failHeldAnswer(_ call: Entry) {
-    let answer = call.heldAnswer
+  private func failHeldAnswer(_ call: Entry, _ why: String = "its call is over") {
+    guard let answer = call.heldAnswer else { return }
+    log?("held answer dropped: \(why), \(sincePush(call)), and no INVITE came")
     call.heldAnswer = nil
-    answer?(false)
+    answer(false)
   }
 
   /// The call is over: tells CallKit, now or as soon as it has the report.
   private func finish(_ call: Entry, _ reason: CallKitEndReason, endInEngine: Bool = false) {
     guard has(call) else { return }
     failHeldAnswer(call)
+    tellHeld(call, reason == .remoteEnded ? .cancelled : .failed)
     if call.reported {
       kit.reportEnded(call.uuid, reason)
     } else {
@@ -1178,8 +1325,11 @@ import Foundation
   /// Out of the list first, so what the engine reports while it ends the call
   /// changes nothing.
   private func remove(_ call: Entry, endInEngine end: Bool = false) {
+    tellHeld(call, .failed)
     cancelTimers(call)
     calls.removeAll { $0 === call }
+    // One call is no group.
+    for other in calls where other.staysGrouped == call.uuid { other.staysGrouped = nil }
     if let callId = call.callId, mergedCalls.contains(callId) {
       mergeIsOver()
     }
@@ -1247,10 +1397,14 @@ import Foundation
   /// dropped. So is one answered before its INVITE: it could connect up to ten
   /// seconds later. The engine does the same for an answer that waits there.
   public func cancelWaitingCall() {
-    for call in calls where call.up { call.keepsQuiet = true }
+    diallerOpened = clock.uptime()
+    // A resume from before it no longer counts.
+    for call in calls where call.up || call.connected { (call.keepsQuiet, call.isResumed) = (true, false) }
+    // On its way back for a merge that CallKit has yet to perform.
+    calls.filter(\.joining).forEach(bringUpToDate)
     dropSystemCall()
     for call in calls where call.callId == nil && call.intent == .answer {
-      failHeldAnswer(call)
+      failHeldAnswer(call, "dropped on this phone")
       declineLater(call)
       // For a report still on its way as well.
       if call.reported { kit.reportEnded(call.uuid, .failed) } else { call.endReason = .failed }

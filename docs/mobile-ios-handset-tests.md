@@ -388,6 +388,32 @@ iOS stops ringing 60 seconds after the push. The edge gives up on the phone 60 s
 - **Evidence:** the call log says "rang for iOS's minute" once for each call that rang out.
 - **Write down** how long after the push iOS stopped ringing, and the iOS version: on another one it may not be 60 seconds. Also whether anything flashes on the screen when the caller gives up.
 
+### C20. Answered before the call is here (P, L: RING, with the INVITE held back)
+L holds the INVITE back at the lab's edge for as long as each step says.
+
+- **Do,** each time answering on iOS's own screen as soon as it rings:
+  1. The iPhone unlocked with the app open on Recents. The INVITE comes after 5 seconds.
+  2. The same, and it never comes.
+  3. The same, and the caller hangs up after 5 seconds.
+  4. The same, and you tap Hang up in the app after 3 seconds.
+  5. The iPhone unlocked on the Home Screen with the app closed. Answer, then open the app. The INVITE comes after 8 seconds.
+  6. In a call: a second one rings, tap Hold & Accept. The INVITE never comes.
+  7. An ordinary call, with nothing held back.
+  8. As step 2 with the iPhone locked. Unlock it a minute later and open the app.
+- **Pass:**
+  - The app shows its call screen at once, with "Incoming call" and "Connecting". Only Hang up can be tapped. There is no timer until the call is connected.
+  - Steps 1 and 5: the same screen goes on when the call comes, and there is sound both ways.
+  - Step 2: "The call didn't connect" shows for about 3 seconds, about 13 seconds after the push. Then Recents is back, with a note over it. Open Recents fetches the list again and shows every call. The call is there once the caller has hung up.
+  - Step 3: "Call ended", then Recents. This needs the platform's cancel push. Without it, it is as step 2.
+  - Step 4: iOS's green mark goes as well, and the call doesn't ring again.
+  - Step 6: the first call is back on the screen, on hold, and Resume works.
+  - Steps 3 and 4: no note.
+  - Step 6: the note comes once the first call is over.
+  - Step 8: iOS says that the call failed, and the note is there when the app opens. Once.
+  - Step 7: the keypad doesn't show between the answer and the call, and "Connecting" goes as soon as the call is there.
+  - VoiceOver says "Connecting", and each later change, once.
+- **Write down** what iOS itself shows on the unlocked phone in step 2.
+
 ## N. Ordinary notifications
 
 Voicemail, message and sign-out notices. The design is [NOTIFICATIONS.md](ios/NOTIFICATIONS.md), and N1 to N6 are its section 11. The app's part is done. All but N7 need push. Every notice says only "New voicemail", "New message" or "You've been signed out".
@@ -428,7 +454,7 @@ Voicemail, message and sign-out notices. The design is [NOTIFICATIONS.md](ios/NO
 
 | Items | Why |
 |---|---|
-| 4, 5, 10, 13, 16 (the ringing part), C1, C2, C7, C9, C16, C19, R1, R2 | They need a real VoIP push and the system call screen. Apple's pages we checked don't say plainly what the simulator does with these, so we count only a phone |
+| 4, 5, 10, 13, 16 (the ringing part), C1, C2, C7, C9, C16, C19, C20, R1, R2 | They need a real VoIP push and the system call screen. Apple's pages we checked don't say plainly what the simulator does with these, so we count only a phone |
 | C8 | It needs a real restart and first unlock |
 | C10 (step 2), C11, C12 (ringing) | As the first row |
 | C13 | It needs the sensor at the ear |
@@ -448,7 +474,7 @@ The rest can run there first as a quick check: 1, 2 (code), 3, 7, 8, 9, 11, 14, 
 One sitting, with the iPhone, a headset and a second phone:
 1. Item 4, steps 1 and 2, with R1 first on the fresh install.
 2. Item 20, listening once, with C13 straight after.
-3. C1, C2, C3, C5 and C19.
+3. C1, C2, C3, C5, C19 and C20.
 4. M1 to M4.
 5. C10 with item 15, then C11.
 6. N1, N3, N4 and N6.

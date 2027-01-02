@@ -10,6 +10,7 @@ import 'package:vp_linphone/vp_linphone.dart'
 import '../auth/auth.dart';
 import '../calls/call_actions.dart';
 import '../calls/calls_together.dart';
+import '../calls/held_answer.dart';
 import '../emergency/emergency.dart' show emergencyOpenProvider;
 import '../engine/engine_provider.dart';
 import '../engine/phone_extras.dart';
@@ -80,7 +81,36 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     ref.listenManual<bool>(emergencyOpenProvider, (_, open) {
       if (!open && mounted) _afterEmergency();
     });
+    ref.listenManual<HeldAnswer?>(heldAnswerProvider, _onHeld);
   }
+
+  /// iPhone, all that have been here: each takes the screen once.
+  final _heldSeen = <String>{};
+
+  /// iPhone: a call answered on iOS's screen shows before it is here. After that only
+  /// the user moves, or the end of the one on the screen.
+  void _onHeld(HeldAnswer? before, HeldAnswer? now) {
+    if (!mounted) return;
+    final isNew = now != null && _heldSeen.add(now.id);
+    if (_emergencyOpen) {
+      if (isNew) _waiting.add(now.id);
+      return;
+    }
+    final router = ref.read(routerProvider);
+    final here = router.routerDelegate.currentConfiguration.uri.path;
+    final held = ref.read(heldAnswerProvider.notifier);
+    if (!isNew && !held.isEmptyScreen(here)) return;
+    _returnTo ??= isCallRoute(here) ? null : here;
+    final live = _live(ref.read(callEngineProvider).activeCalls);
+    if (live == null) return _backFrom(here);
+    if (here == live) return;
+    // The buttons of another call come to where these were.
+    final goesOn = isNew || live == Routes.inCall(before?.callId ?? '');
+    router.go(live, extra: goesOn ? null : afterAnotherCall);
+  }
+
+  String? _live(List<CallSnapshot> calls) =>
+      liveCallRoute(calls, held: ref.read(heldAnswerProvider.notifier));
 
   /// Nothing takes the place of the emergency sheet: only the person closes it.
   bool get _emergencyOpen => ref.read(emergencyOpenProvider);
@@ -94,11 +124,15 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     final router = ref.read(routerProvider);
     final here = router.routerDelegate.currentConfiguration.uri.path;
     final calls = ref.read(callEngineProvider).activeCalls;
-    final waited = calls.any((c) => _waiting.contains(c.id));
+    final waited =
+        calls.any((c) => _waiting.contains(c.id)) ||
+        _waiting.contains(ref.read(heldAnswerProvider)?.id) ||
+        // The other call ended behind the sheet, and this one waits on.
+        (calls.isEmpty && ref.read(heldAnswerProvider) != null);
     _waiting.clear();
     final over =
         isCallRoute(here) && !calls.any((c) => c.id == here.split('/')[2]);
-    final live = liveCallRoute(calls);
+    final live = _live(calls);
     if (live != null) {
       // Its buttons may be where the sheet was tapped last.
       if ((over || waited) && here != live) {
@@ -205,7 +239,7 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         : Routes.messages;
     final router = ref.read(routerProvider);
     final here = router.routerDelegate.currentConfiguration.uri.path;
-    final call = liveCallRoute(ref.read(callEngineProvider).activeCalls);
+    final call = _live(ref.read(callEngineProvider).activeCalls);
     if (isCallRoute(here) || (here == Routes.starting && call != null)) {
       _returnTo = to;
     } else {
@@ -251,6 +285,7 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         .read(callEngineProvider)
         .activeCalls
         .where((o) => o.id != callId && o.state == CallState.incoming)
+        .where((o) => !ref.read(heldAnswerProvider.notifier).wasAnswered(o.id))
         .firstOrNull;
     return other == null ? Routes.inCall(callId) : Routes.incoming(other.id);
   }
@@ -347,7 +382,12 @@ class _CallFlowState extends ConsumerState<CallFlow> {
     }
     switch (c.state) {
       case CallState.incoming:
-        if (prev == null) router.go(Routes.incoming(c.id));
+        final held = ref.read(heldAnswerProvider.notifier);
+        if (prev == null && !held.wasHungUp(c.id)) {
+          router.go(
+            held.of(c.id) == null ? Routes.incoming(c.id) : Routes.inCall(c.id),
+          );
+        }
       case CallState.dialling:
         if (!showing) router.go(_callOrRinging(c.id));
       case CallState.connected:
@@ -372,7 +412,7 @@ class _CallFlowState extends ConsumerState<CallFlow> {
         if (!showing && isCallRoute(here)) return;
         final engine = ref.read(callEngineProvider);
         // One still ringing before one that is up.
-        final next = liveCallRoute([
+        final next = _live([
           for (final o in engine.activeCalls)
             if (o.id != c.id) o,
         ]);

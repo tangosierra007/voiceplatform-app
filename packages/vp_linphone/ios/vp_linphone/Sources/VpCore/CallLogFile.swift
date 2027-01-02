@@ -8,6 +8,9 @@ import Foundation
 /// - Lines outside a call go to a small in-memory ring (the lead-in: REGISTER
 ///   and set-up just before the call). `callStarted()` starts the call's files
 ///   with that lead-in; lines go to them until 3 s after `callsEnded()`.
+/// - An answer that waits for its INVITE (`held`) counts as a call: when none
+///   comes, its log is the only trace of it. The call it becomes goes on in the
+///   same log. Android has no such answers.
 /// - A call's log is a series of segments `calls/<call>-<n>.log` (calls
 ///   numbered in order, not by the clock) of at most `segmentBytes`. The logs
 ///   of the last `maxCalls` calls are kept, within `maxTotalBytes` in all; the
@@ -73,6 +76,10 @@ public final class CallLogFile: @unchecked Sendable {
   /// Failed sign-ins, while the log is sealed.
   private var signIns: [String] = []
   private var current: Segment?
+  /// The engine has a call, also when its file couldn't be made.
+  private var engineInCall = false
+  /// The answers that wait for their INVITE, by `HeldAnswer.id`.
+  private var heldAnswers: Set<String> = []
   private var sealed: Bool
   /// Counts the sign-outs. A line belongs to the one it was handed in under.
   private var generation = 0
@@ -159,34 +166,36 @@ public final class CallLogFile: @unchecked Sendable {
     if !kept { append(message) }
   }
 
-  /// The first call is starting (ringing or dialling).
+  /// The engine's first call is starting (ringing or dialling).
   public func callStarted() {
     lock.withLock {
-      if sealed { return }
-      // A new call inside the last one's tail goes on in the same log, and
-      // the old tail must not cut it off.
-      tailRunning = nil
-      if current != nil { return }
-      do {
-        try makeCallsDir()
-        // Numbered, not timed: a clock that goes back or two starts in the
-        // same millisecond must not reorder or overwrite calls.
-        let last = try segments().last.flatMap { Int($0.call) } ?? 0
-        current = try newSegment(call: Self.padded(last + 1, to: 13), index: 0)
-      } catch {
-        return  // The lead-in stays in memory for the next call.
-      }
-      for line in ring { write(line) }
-      ring.removeAll()
-      enforceLimits()
+      engineInCall = true
+      startLog()
     }
   }
 
-  /// The last call has ended. The log stays open for `tail` seconds more, so
-  /// the call's teardown is in it.
+  /// The engine's last call has ended. The log stays open for `tail` seconds
+  /// more, so the call's teardown is in it.
   public func callsEnded() {
+    startTail { engineInCall = false }
+  }
+
+  /// What became of an answer that came before its INVITE. The call it turns into
+  /// may start in the engine just before this or just after: the tail covers both.
+  public func held(_ answer: HeldAnswer) {
+    if answer.what != .waiting { return startTail { heldAnswers.remove(answer.id) } }
+    lock.withLock {
+      if sealed { return }
+      heldAnswers.insert(answer.id)
+      startLog()
+    }
+  }
+
+  /// The tail runs once nothing is left that the log is for.
+  private func startTail(after ending: () -> Void) {
     let started: Int? = lock.withLock {
-      guard current != nil, tailRunning == nil else { return nil }
+      ending()
+      guard !engineInCall, heldAnswers.isEmpty, current != nil, tailRunning == nil else { return nil }
       tailCount += 1
       tailRunning = tailCount
       return tailCount
@@ -251,6 +260,7 @@ public final class CallLogFile: @unchecked Sendable {
       generation += 1
       stampLock.withLock { openGeneration = nil }
       closeCall()
+      heldAnswers.removeAll()
       ring.removeAll()
       signIns.removeAll()
       _ = deleteAll()
@@ -276,6 +286,26 @@ public final class CallLogFile: @unchecked Sendable {
   var keptFiles: [URL] { lock.withLock { ((try? segments()) ?? []).map(\.url) } }
 
   // MARK: - Files. The lock is held in all of these.
+
+  private func startLog() {
+    if sealed { return }
+    // A new call inside the last one's tail goes on in the same log, and
+    // the old tail must not cut it off.
+    tailRunning = nil
+    if current != nil { return }
+    do {
+      try makeCallsDir()
+      // Numbered, not timed: a clock that goes back or two starts in the
+      // same millisecond must not reorder or overwrite calls.
+      let last = try segments().last.flatMap { Int($0.call) } ?? 0
+      current = try newSegment(call: Self.padded(last + 1, to: 13), index: 0)
+    } catch {
+      return  // The lead-in stays in memory for the next call.
+    }
+    for line in ring { write(line) }
+    ring.removeAll()
+    enforceLimits()
+  }
 
   private func closeCall() {
     tailRunning = nil

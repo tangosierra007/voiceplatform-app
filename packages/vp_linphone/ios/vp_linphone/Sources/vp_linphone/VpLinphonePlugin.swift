@@ -74,6 +74,7 @@ public final class VpLinphonePlugin: NSObject, FlutterPlugin, FlutterSceneLifeCy
     PushKitReceiver.shared?.signedOut()
     AlertReceiver.shared.opening.clear()
     AlertNotifications.shared.signedOut()
+    PushChannel.shared.heldAnswers.clear()
   }
 
   /// The app is about to open the phone's dialler for `number`. For an emergency

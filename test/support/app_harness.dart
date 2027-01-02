@@ -9,6 +9,7 @@ import 'package:voiceplatform_app/app.dart';
 import 'package:voiceplatform_app/calls/call_actions.dart';
 import 'package:voiceplatform_app/calls/dial_only.dart';
 import 'package:voiceplatform_app/calls/directory.dart';
+import 'package:voiceplatform_app/calls/held_answer.dart';
 import 'package:voiceplatform_app/calls/me_state.dart';
 import 'package:voiceplatform_app/auth/app_lock.dart';
 import 'package:voiceplatform_app/auth/auth.dart';
@@ -35,7 +36,8 @@ import 'package:voiceplatform_app/net/events.dart';
 import 'package:voiceplatform_app/net/live_events.dart';
 import 'package:voiceplatform_app/shell/shell_status.dart';
 import 'package:voiceplatform_app/theme/theme_preference.dart';
-import 'package:vp_linphone/vp_linphone.dart' show VpCommandFailure;
+import 'package:vp_linphone/vp_linphone.dart'
+    show VpCommandFailure, VpHeldAnswers;
 
 import '../../tool/mock_server/fixtures.dart' as fx;
 import 'call_fakes.dart';
@@ -101,6 +103,9 @@ Future<Widget> appUnderTest({
 
   /// iPhone: ordinary notifications, over a faked channel.
   VpAlerts? alerts,
+
+  /// iPhone: calls answered before they are here, over a faked channel.
+  VpHeldAnswers? held,
   StatusStatus? myStatus = StatusStatus.available,
   MediaPlayer? player,
   FixedPhoneContacts? phoneSource,
@@ -230,6 +235,7 @@ Future<Widget> appUnderTest({
         otherPhoneCallProvider.overrideWithValue(otherPhoneCall),
       if (comings != null) callsComingProvider.overrideWithValue(comings),
       if (alerts != null) alertsProvider.overrideWithValue(alerts),
+      if (held != null) heldAnswersChannelProvider.overrideWithValue(held),
       deskPhoneCallProvider.overrideWithValue(
         deskPhone ?? (n, id) async => 'Desk phone 202',
       ),
